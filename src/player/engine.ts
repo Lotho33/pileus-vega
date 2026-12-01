@@ -9,6 +9,7 @@
 
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {loadDevicePrefs} from '../core/devicePrefs';
+import {FamilyCriteria} from './adaptationSet';
 import {capRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
 import {loadShaka} from './shakaSetup';
 import {CueStore} from './subtitles';
@@ -135,6 +136,12 @@ export class PlayerEngine {
         // Our displayer instead of the native captions view, which can't
         // be styled.
         this.shaka.configure({textDisplayFactory: () => this.cues});
+        // ABR's choice set, widened past guessed MIME types (adaptationSet.ts).
+        const baseCriteria = this.shaka.getConfiguration().adaptationSetCriteriaFactory;
+        this.shaka.configure({
+          adaptationSetCriteriaFactory: (...args: unknown[]) =>
+            new FamilyCriteria(baseCriteria(...args), shaka.media.AdaptationSet),
+        });
         this.shaka.addEventListener('error', (e: any) => {
           this.lastError = shakaErrorText(e?.detail);
           console.warn(`[player] shaka error ${this.lastError}`, JSON.stringify(e?.detail?.data ?? []).slice(0, 800));
@@ -144,22 +151,7 @@ export class PlayerEngine {
         this.shaka.addEventListener('variantchanged', () => this.emit('tracks'));
         this.shaka.addEventListener('adaptation', () => {
           this.emit('tracks');
-          // Which variant ABR picked and on what estimate: the quality often
-          // settled below the best one (see quality.ts).
-          try {
-            const st = this.shaka.getStats();
-            // The variants still playable (Shaka drops the ones the device's
-            // decodingInfo turns down), each as height@kbps/codecs.
-            const left = (this.shaka.getVariantTracks?.() ?? [])
-              .map((t: any) => `${t.height}@${Math.round(t.bandwidth / 1000)}k/${t.videoCodec}`)
-              .join(' ');
-            console.log(
-              `[pileus/perf] abr ${st.width}x${st.height} @${Math.round(st.streamBandwidth / 1000)}k ` +
-                `est=${Math.round(st.estimatedBandwidth / 1000)}k variants=[${left}]`,
-            );
-          } catch {
-            // No stats yet.
-          }
+          this.logAbr('switch');
         });
         this.shaka.addEventListener('textchanged', () => this.emit('tracks'));
       }
@@ -194,18 +186,29 @@ export class PlayerEngine {
           // (or the system's estimate): see quality.ts.
           defaultBandwidthEstimate: startBps,
           useNetworkInformation: false,
-          // mycelium's proxy sends a segment's headers only once it has the
-          // whole segment from upstream: counted in, that wait read as a slow
-          // network and ABR settled below the best quality almost every
-          // time. Without it Shaka measures the transfer itself, as
-          // ExoPlayer's DefaultBandwidthMeter does on Android TV (timing
-          // starts once the data source has opened, after the headers).
-          // Off by default in Amazon's Shaka build.
-          removeLatencyFromFirstPacketTime: true,
+          // Off, as in Amazon's build. React Native's fetch resolves only once
+          // the whole body is in (no ReadableStream on Hermes), so Shaka's
+          // "time to first byte" is nearly the whole download: with this on
+          // every sample came out ~0 ms, fell under cacheLoadThreshold and was
+          // dropped — ABR never measured anything and sat on the start
+          // estimate. A sample is the full request time, proxy wait
+          // included: what a segment really costs. Starting at the top
+          // variant (quality.ts) keeps segments large, so that wait doesn't
+          // dominate the way it did at the lowest quality.
+          removeLatencyFromFirstPacketTime: false,
+          // Samples from requests under 256 KB are dropped (Shaka: 16 KB).
+          // An audio segment (~100 KB) is all proxy round trip and next to
+          // no transfer: counted in, it read as a slow network and dragged
+          // the estimate down to a fraction of what the video segments
+          // measured.
+          advanced: {minTotalBytes: 128e3, minBytes: 256e3, fastHalfLife: 2, slowHalfLife: 5},
         },
       });
       await this.shaka.load(url, opts.startAt && opts.startAt > 0 ? opts.startAt : null);
       this.emit('tracks');
+      // The variant playback opened on: 'adaptation' fires only for later
+      // switches.
+      this.logAbr('start');
     } else {
       // A Shaka left from an HLS source (previous episode, or a language
       // switch onto an MP4/MKV) still owns the element through MSE: setting
@@ -235,6 +238,30 @@ export class PlayerEngine {
     this.applyRate();
     if (this.wantPlay || this.surface) {
       this.play();
+    }
+  }
+
+  /**
+   * Which variant ABR is on and on what estimate, with the variants still
+   * playable (Shaka drops the ones the device's decodingInfo turns down),
+   * each as height@kbps/codecs: the quality often settled below the best one
+   * (see quality.ts).
+   */
+  private logAbr(when: string) {
+    try {
+      const st = this.shaka?.getStats();
+      if (!st) {
+        return;
+      }
+      const left = (this.shaka.getVariantTracks?.() ?? [])
+        .map((t: any) => `${t.height}@${Math.round(t.bandwidth / 1000)}k/${t.videoCodec}`)
+        .join(' ');
+      console.log(
+        `[pileus/perf] abr ${when} ${st.width}x${st.height} @${Math.round(st.streamBandwidth / 1000)}k ` +
+          `est=${Math.round(st.estimatedBandwidth / 1000)}k variants=[${left}]`,
+      );
+    } catch {
+      // No stats yet.
     }
   }
 

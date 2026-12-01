@@ -26,10 +26,10 @@ describe('quality tiers', () => {
 
 describe('start bandwidth', () => {
   it('starts from the last measured throughput, never below the default', async () => {
-    expect(await startBandwidth()).toBe(10e6);
-    rememberBandwidth(42e6);
-    expect(await startBandwidth()).toBe(42e6);
+    expect(await startBandwidth()).toBe(50e6);
+    rememberBandwidth(80e6);
+    expect(await startBandwidth()).toBe(80e6);
     rememberBandwidth(2e6);
-    expect(await startBandwidth()).toBe(10e6);
+    expect(await startBandwidth()).toBe(50e6);
   });
 });

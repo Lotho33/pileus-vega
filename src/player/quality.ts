@@ -7,8 +7,12 @@
 //
 // Start: Shaka assumes 1 Mbps until it has measured something (and may read
 // the system's network estimate), so every video opened at the lowest
-// quality and climbed only after several seconds. It now starts from the
-// throughput measured during the last playback, but never below 10 Mbps.
+// quality and climbed only after several seconds. A 10 Mbps floor still
+// opened most films one tier down (a 1080p variant often declares more). It
+// now starts high enough for the best variant the cap allows — as on Android
+// TV — and the segments' real throughput takes it down from there if the
+// network can't keep up. (What really kept Vega low was ABR having a single
+// variant to choose from: adaptationSet.ts.)
 
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
 
@@ -37,8 +41,8 @@ export function capRestrictions(maxHeight: number): {maxHeight: number; maxWidth
 }
 
 const KEY = 'pileus.bandwidth.v1';
-/** With nothing measured yet: a home network, not a phone line. */
-export const DEFAULT_START_BPS = 10e6;
+/** Above any 1080p/4K variant's declared peak: open at the best quality. */
+export const DEFAULT_START_BPS = 50e6;
 const MIN_BPS = 1.5e6;
 const MAX_BPS = 200e6;
 
@@ -54,9 +58,8 @@ export async function startBandwidth(): Promise<number> {
       remembered = 0;
     }
   }
-  // Never below the default: a low reading (mycelium's proxy answers a
-  // segment only once it has fetched all of it, which reads as a slow
-  // network) made every next video start at 720p or lower.
+  // Never below the default: a low reading (one slow segment, a cold proxy
+  // cache) made every next video start at 720p or lower.
   return Math.max(remembered, DEFAULT_START_BPS);
 }
 
