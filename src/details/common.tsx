@@ -5,6 +5,7 @@ import {Image, Pressable, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {Gradient, GradientName} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
+import {Rating} from '../components/Rating';
 import {EPISODE_KIND_COLOR} from '../core/episodeKind';
 import {backdropSrc, posterSrc} from '../core/images';
 import {colors, scaledStyles} from '../theme';
@@ -108,10 +109,7 @@ export function MetaRow({
   return (
     <View style={styles.meta}>
       {rating > 0 ? (
-        <Text style={[styles.metaMid, {fontSize: fs}]}>
-          <Text style={styles.star}>★ </Text>
-          {rating.toFixed(1)}
-        </Text>
+        <Rating value={rating} fs={fs} textStyle={styles.metaMid} />
       ) : null}
       {year > 0 ? <Text style={[styles.metaLow, {fontSize: fs}]}>{year}</Text> : null}
       {runtime ? <Text style={[styles.metaLow, {fontSize: fs}]}>{runtime}</Text> : null}
@@ -186,7 +184,6 @@ const styles = scaledStyles({
   metaMid: {color: colors.textMid},
   metaLow: {color: 'rgba(255,255,255,0.54)'},
   metaKind: {color: EPISODE_KIND_COLOR, fontWeight: '600'},
-  star: {color: '#FFD700'},
   cr: {borderWidth: 1, borderColor: colors.textLow, borderRadius: 4},
   action: {
     flexDirection: 'row',

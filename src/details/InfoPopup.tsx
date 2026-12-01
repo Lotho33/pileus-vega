@@ -9,6 +9,7 @@ import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
+import {Rating} from '../components/Rating';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {posterSrc} from '../core/images';
@@ -126,10 +127,10 @@ export function InfoPopup({
   const posterW = (dialogH - barH) * (2 / 3);
   const fs = Math.min(22 * u, Math.max(12 * u, H * (15 / 1080)));
 
-  const meta: {icon?: string; text: string; star?: boolean}[] = [];
+  const meta: {text: string; star?: number}[] = [];
   if (info) {
     if (info.rating > 0) {
-      meta.push({text: info.rating.toFixed(1), star: true});
+      meta.push({text: '', star: info.rating});
     }
     for (const t of [info.year > 0 ? String(info.year) : '', info.runtime, info.contentRating, info.status, info.network]) {
       if (t) {
@@ -182,12 +183,15 @@ export function InfoPopup({
                 showsVerticalScrollIndicator={false}>
                 {meta.length ? (
                   <View style={[styles.metaRow, {gap: 10 * u}]}>
-                    {meta.map(m => (
-                      <Text key={m.text} style={[m.star ? styles.metaHigh : styles.meta, {fontSize: fs}]}>
-                        {m.star ? <Text style={styles.star}>★ </Text> : null}
-                        {m.text}
-                      </Text>
-                    ))}
+                    {meta.map(m =>
+                      m.star ? (
+                        <Rating key="rating" value={m.star} fs={fs} textStyle={styles.metaHigh} />
+                      ) : (
+                        <Text key={m.text} style={[styles.meta, {fontSize: fs}]}>
+                          {m.text}
+                        </Text>
+                      ),
+                    )}
                   </View>
                 ) : null}
                 {info?.genres.length ? (
@@ -254,7 +258,6 @@ const styles = scaledStyles({
   metaRow: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center'},
   meta: {color: colors.textLow},
   metaHigh: {color: colors.textMid},
-  star: {color: '#FFD700'},
   genres: {flexDirection: 'row', flexWrap: 'wrap'},
   plot: {color: 'rgba(255,255,255,0.63)'},
   cast: {color: colors.textMid},

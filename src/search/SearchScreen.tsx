@@ -10,6 +10,7 @@ import {Text} from '../components/Text';
 import {useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
 import {Icon, IconName} from '../components/Icon';
+import {Rating} from '../components/Rating';
 import {OnScreenKeyboard} from '../components/OnScreenKeyboard';
 import {mycelium} from '../core/api';
 import * as perf from '../core/perf';
@@ -102,7 +103,7 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
   const h = card.hero;
   const s = H / 1080;
   const year = h.year > 0 ? String(h.year) : '';
-  const rating = h.rating > 0 ? h.rating.toFixed(1) : '';
+  const rating = h.rating > 0 ? h.rating : 0;
   const meta = year || rating;
   return (
     <View style={{paddingHorizontal: hPad, marginTop: 8 * s}}>
@@ -110,13 +111,11 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
         {h.title}
       </Text>
       {meta ? (
-        <Text style={[styles.infoMeta, {fontSize: 20 * s}]}>
-          {year}
-          {year && rating ? '  ·  ' : ''}
-          {/* The star yellow, the number like the rest. */}
-          {rating ? <Text style={styles.star}>★ </Text> : null}
-          {rating}
-        </Text>
+        <View style={styles.infoMetaRow}>
+          {year ? <Text style={[styles.infoMeta, {fontSize: 20 * s}]}>{year}</Text> : null}
+          {year && rating ? <Text style={[styles.infoMeta, {fontSize: 20 * s}]}>{'  ·  '}</Text> : null}
+          {rating ? <Rating value={rating} fs={20 * s} textStyle={styles.infoMeta} /> : null}
+        </View>
       ) : null}
       {h.genres.length ? (
         <View style={styles.genres}>
@@ -546,8 +545,8 @@ const styles = scaledStyles({
   retry: {marginTop: 12},
   refreshing: {position: 'absolute', top: 0},
   infoTitle: {color: colors.textHigh, fontWeight: '800'},
-  infoMeta: {color: colors.textMid, marginTop: 6},
-  star: {color: '#FFD700'},
+  infoMetaRow: {flexDirection: 'row', alignItems: 'center', marginTop: 6},
+  infoMeta: {color: colors.textMid},
   genres: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10},
   genre: {
     paddingHorizontal: 10,

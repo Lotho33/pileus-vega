@@ -11,6 +11,7 @@ import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import {Gradient} from '../components/Gradient';
 import {Icon} from '../components/Icon';
+import {Rating} from '../components/Rating';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {episodeKindLabel} from '../core/episodeKind';
@@ -141,11 +142,7 @@ export function EpisodePopup({
             {meta.length || kind ? (
               <View style={styles.metaRow}>
                 {vote > 0 ? (
-                  <Text style={[styles.vote, {fontSize: 16 * s}]}>
-                    <Text style={styles.star}>★ </Text>
-                    {vote.toFixed(1)}
-                    {'   '}
-                  </Text>
+                  <Rating value={vote} fs={16 * s} textStyle={styles.vote} style={{marginRight: 12 * s}} />
                 ) : null}
                 <Text style={[styles.meta, {fontSize: 16 * s}]}>
                   <MetaWithKind parts={meta} kind={kind} at={meta.length} />
@@ -226,7 +223,6 @@ const styles = scaledStyles({
   },
   metaRow: {flexDirection: 'row', alignItems: 'center'},
   vote: {color: colors.textMid},
-  star: {color: '#FFD700'},
   meta: {color: 'rgba(255,255,255,0.54)'},
   plot: {color: 'rgba(242,242,240,0.8)'},
   credit: {color: colors.textMid},
