@@ -53,7 +53,7 @@ function MainPage({
       />
       <SectionHeader title="Connessione" />
       <Row
-        icon="info"
+        icon="lan"
         label="Server"
         subtitle="Indirizzo, versione e stato del server"
         nav
