@@ -123,7 +123,7 @@ export function InfoPopup({
   const u = H / 540;
   const dialogW = Math.min(W - 24 * u, Math.min(1000 * u, Math.max(520 * u, W * 0.6)));
   const dialogH = Math.min(H - 24 * u, Math.min(760 * u, Math.max(420 * u, H * 0.72)));
-  const barH = Math.min(74 * u, Math.max(46 * u, H * 0.055));
+  const barH = Math.round(Math.min(74 * u, Math.max(46 * u, H * 0.055)));
   const posterW = (dialogH - barH) * (2 / 3);
   const fs = Math.min(22 * u, Math.max(12 * u, H * (15 / 1080)));
 

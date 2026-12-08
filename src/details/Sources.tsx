@@ -124,7 +124,7 @@ export const ActionChip = forwardRef<
       }}
       onPress={onPress}
       style={[styles.chip, focused && styles.chipFocused]}>
-      <Icon name={icon} size={px(14)} color={color} />
+      <Icon name={icon} size={px(24)} color={color} />
       <Text style={[styles.chipText, {color}]}>{label}</Text>
     </Pressable>
   );
@@ -308,18 +308,20 @@ const styles = scaledStyles({
     backgroundColor: colors.primary,
   },
   popupText: {fontSize: 15, fontWeight: '600'},
+  // As tall as "Guarda" (bigBtn: 18 padding, 20 type, 24 icon): at 14 the
+  // labels read smaller than the genre chips above them.
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 12,
+    gap: 8,
+    paddingHorizontal: 26,
+    paddingVertical: 18,
+    borderRadius: 16,
     borderWidth: 2,
     borderColor: colors.textLow,
   },
   chipFocused: {backgroundColor: colors.primary, borderColor: colors.primary},
-  chipText: {fontSize: 14, fontWeight: '600'},
+  chipText: {fontSize: 20, fontWeight: '600'},
   // 11 type, w700, letterSpacing 1.5 units, 12 units above the buttons.
   header: {color: colors.textLow, fontSize: 11, fontWeight: '700', letterSpacing: 3, marginBottom: 24},
   note: {color: colors.textLow, marginBottom: 10},

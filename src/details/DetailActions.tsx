@@ -2,7 +2,8 @@
 // "La mia lista" (hidden on a server without it) and "Trailer" (only with a
 // trailer_url). Each may be missing; the D-pad moves on to the next one.
 
-import React from 'react';
+import React, {forwardRef} from 'react';
+import {View} from 'react-native';
 import {myList, myListItemFromDetails, myListMessage, useMyList} from '../core/myList';
 import {openTrailer, TRAILER_UNAVAILABLE} from '../core/trailer';
 import type {CatalogItem, DetailsResponse} from '../gen/media';
@@ -76,3 +77,12 @@ export function TrailerChip({
     />
   );
 }
+
+/** "Trama": the whole plot in a scrolling dialog (PlotDialog). */
+export const PlotChip = forwardRef<View, {s: number; onPress: () => void; onFocusChange?: (focused: boolean) => void}>(
+  function PlotChip({s, onPress, onFocusChange}, ref) {
+    return (
+      <ActionChip ref={ref} s={s} icon="notes" label="Trama" onFocusChange={onFocusChange} onPress={onPress} />
+    );
+  },
+);

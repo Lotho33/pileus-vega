@@ -159,7 +159,9 @@ export function MediaInfoPopup({
       <TVFocusGuideView
         style={[
           styles.card,
-          {width: W - 2 * W * (60 / 1920), maxHeight: H - 2 * H * (40 / 1080)},
+          // 62% of the screen with the dialogs' thin outline: edge to edge
+          // and borderless it outweighed every other popup of the app.
+          {width: W * 0.62, maxHeight: H - 2 * H * (40 / 1080)},
         ]}
         trapFocusLeft
         trapFocusRight
@@ -252,7 +254,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  card: {borderRadius: 18, overflow: 'hidden', backgroundColor: BG},
+  card: {borderRadius: 18, overflow: 'hidden', backgroundColor: BG, borderWidth: 1, borderColor: '#2A2A4A'},
   loading: {height: 200, alignItems: 'center', justifyContent: 'center'},
   error: {color: '#E57373', fontSize: 11},
   flexible: {flexGrow: 0, flexShrink: 1},

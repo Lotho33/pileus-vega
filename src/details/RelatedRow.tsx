@@ -11,7 +11,7 @@ import {useFocusGate} from '../core/focus';
 import {captionBlock, CarouselRow} from '../home/CarouselRow';
 import type {HomeLayout} from '../home/layout';
 import type {CardModel} from '../home/model';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import {RelatedEntry, relLabel} from './format';
 
 export function relatedCards(pluginId: string, entries: RelatedEntry[]): CardModel[] {
@@ -34,7 +34,7 @@ export function RelatedRow({
   pluginId,
   lists,
   L,
-  cardH,
+  height,
   hPad,
   onOpen,
   covered,
@@ -50,9 +50,10 @@ export function RelatedRow({
   covered: boolean;
   pluginId: string;
   lists: {related: RelatedEntry[]; similar: RelatedEntry[]};
-  /** Home layout, resized so the posters are `cardH` tall. */
+  /** Home layout; the row resizes the posters to fit `height`. */
   L: HomeLayout;
-  cardH: number;
+  /** The height the page leaves the row (header, cards, titles). */
+  height: number;
   hPad: number;
   onOpen: (card: CardModel) => void;
 }) {
@@ -66,13 +67,19 @@ export function RelatedRow({
   const [swapping, setSwapping] = useState(false);
   const active = idx === 0 ? lists.related : lists.similar;
   const cards = useMemo(() => relatedCards(pluginId, active), [pluginId, active]);
-  // Flutter: titleFs = clamp(16.2/1080 of the height, 13, 26); the poster
-  // takes what the two title lines leave of the card height.
-  const captionFs = Math.min(26, Math.max(13, L.H * (16.2 / 1080)));
+  // Sized from the room the page leaves: the header, the posters with the
+  // 20% the row keeps for a focused card, two title lines and a margin at
+  // the bottom. Given a card height instead, the row came out taller than
+  // its space and the titles ran off the bottom of the screen; titles and
+  // header were also bigger than the home's.
+  const captionFs = Math.min(22, Math.max(12, L.H * (15 / 1080)));
+  const headerFs = Math.min(34, Math.max(18, L.H * (26 / 1080)));
   const rowL = useMemo(() => {
-    const posterH = Math.max(1, cardH - captionBlock(captionFs));
+    const headerH = headerFs * 1.3 + px(8);
+    const bottom = L.H * (28 / 1080);
+    const posterH = Math.max(1, (height - headerH - bottom - captionBlock(captionFs)) / 1.2);
     return {...L, hPad, posterH, posterW: posterH / 1.5, gap: L.gap * 0.8};
-  }, [L, cardH, hPad, captionFs]);
+  }, [L, height, hPad, captionFs, headerFs]);
 
   // Whether a card of this row has focus, from the cards' own focus/blur.
   const inRow = useRef(false);
@@ -85,6 +92,15 @@ export function RelatedRow({
     [refocus],
   );
   const gate = useFocusGate(covered);
+  // A closed popup hands focus back to the card while the gate still holds
+  // focus events off, so the row never heard it had focus again: ↑ was
+  // then ignored (the guide traps it) and focus sat stuck on the card.
+  useEffect(() => {
+    if (refocus) {
+      inRow.current = true;
+      enteredAt.current = 0;
+    }
+  }, [refocus]);
   // Fallback if the new row never reports focus.
   useEffect(() => {
     if (!swapping) {
@@ -118,14 +134,13 @@ export function RelatedRow({
   if (!cards.length) {
     return null;
   }
-  const fs = Math.min(42, Math.max(23, L.H * (32.5 / 1080)));
   return (
     // ↓ never leaves the row; on SIMILI ↑ stays too (it switches back).
     // autoFocus: a ↓ from the buttons above reaches the row even when no
     // card sits straight under them.
     <TVFocusGuideView autoFocus={!swapping} trapFocusDown trapFocusUp={idx === 1 || !!onExitUp}>
       <View style={[styles.header, {paddingHorizontal: hPad}]}>
-        <Text style={[styles.title, {fontSize: fs}]}>{idx === 0 ? 'CORRELATI' : 'SIMILI'}</Text>
+        <Text style={[styles.title, {fontSize: headerFs}]}>{idx === 0 ? 'Correlati' : 'Simili'}</Text>
         {both ? (
           <View style={styles.arrows}>
             <Text style={[styles.arrow, idx > 0 && styles.arrowOn]}>▲</Text>

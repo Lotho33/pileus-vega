@@ -43,18 +43,22 @@ import {
   GenreChips,
   Poster,
 } from './common';
-import {MyListChip, TrailerChip} from './DetailActions';
+import {MyListChip, PlotChip, TrailerChip} from './DetailActions';
+import {PlotDialog} from './PlotDialog';
 import {EpisodePopup} from './EpisodePopup';
 import {episodeWindow, fmtAirDate, fmtStatus, relatedLists, seasonLabel} from './format';
 import {RelatedRow} from './RelatedRow';
 import {Spinner} from '../components/Spinner';
+import {EpisodeNumbering} from '../gen/media';
 
 const PAGE = 5;
 /** A ↓/→ this soon after an episode got focus is the press that moved it. */
 const ENTRY_KEY_MS = 150;
+/** ↓/↑ this soon after the previous one is the remote repeating a held key. */
+const HOLD_REPEAT_MS = 400;
 // season_pill.dart: sizes in units of pileus-player's 540-tall canvas (`k`):
-// text 12 (13.2 selected), padding 12/6, radius 28, outline 1.5. Selected:
-// filled primary; focused: primary 30% with a primary outline.
+// text 12 (bold when selected, same size), padding 12/6, radius 28, outline
+// 1.5. Selected: filled primary; focused: primary 30% with a primary outline.
 const SeasonPill = memo(
   forwardRef<View, {label: string; selected: boolean; k: number; onPress: () => void}>(function SeasonPill(
     {label, selected, k, onPress},
@@ -70,13 +74,15 @@ const SeasonPill = memo(
         onPress={onPress}
         style={[
           styles.pill,
-          {paddingHorizontal: 12 * k, paddingVertical: 6 * k, borderRadius: 28 * k, borderWidth: 1.5 * k},
+          // A fixed height, the label centred in it: the selected pill's
+          // bigger bold type made it taller and its label sat lower.
+          {paddingHorizontal: 12 * k, height: 12 * k * 1.35 + 12 * k, borderRadius: 28 * k, borderWidth: 1.5 * k},
           selected ? styles.pillSelected : focused ? styles.pillFocused : null,
         ]}>
         <Text
           style={[
             styles.pillText,
-            {fontSize: 12 * k * (selected ? 1.1 : 1)},
+            {fontSize: 12 * k, lineHeight: 12 * k * 1.35},
             (selected || focused) && styles.textOn,
             selected && styles.pillTextSelected,
           ]}
@@ -191,7 +197,7 @@ function SeasonRatingRow({rating, airDate, contentRating}: {rating: number; airD
     <View style={styles.ratingRow}>
       {rating > 0 ? (
         <View style={styles.ratingItem}>
-          <Icon name="star" size={px(15)} color="#FFD700" />
+          <Icon name="star" size={px(20)} color="#FFD700" />
           <Text style={styles.ratingText}>{rating.toFixed(1)}</Text>
         </View>
       ) : null}
@@ -254,6 +260,13 @@ export function SeriesLayout({
   const [loading, setLoading] = useState(false);
   const [start, setStart] = useState(0);
   const [popup, setPopup] = useState<EpisodeInfo | null>(null);
+  const [plotOpen, setPlotOpen] = useState(false);
+  const plotChip = useRef<View>(null);
+  const closePlot = () => {
+    setPlotOpen(false);
+    // Back on the chip that opened it, not nowhere.
+    focusSoon(() => plotChip.current);
+  };
   const [download, setDownload] = useState<{ep: EpisodeInfo; sources: StreamSource[]} | null>(null);
   const [note, setNote] = useState('');
   const token = useRef(0);
@@ -292,6 +305,7 @@ export function SeriesLayout({
               showId: '',
               parentId: '',
               extra: e.extra ?? {},
+              episodeNumbering: EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
             }));
         setEpisodes(eps);
         setStart(0);
@@ -347,12 +361,20 @@ export function SeriesLayout({
   };
   const inEpisodes = useRef(false);
   const epFocusAt = useRef(0);
+  const lastVertical = useRef({at: 0, repeat: false});
   useTVEventHandler(evt => {
     // ↓ from "La mia lista" / "Trailer" goes to the related row below (as on
     // Android TV), not back into the episodes beside them.
     if (hasRelated && inChips.current && evt.eventType === 'down' && evt.eventKeyAction !== 1 && !gate()) {
       setEnterRelated(t => t + 1);
       return;
+    }
+    if (evt.eventType === 'down' || evt.eventType === 'up') {
+      // A held ↓ repeats every ~200 ms: those repeats scroll the list but
+      // stop on its last episode instead of running on into the row below.
+      const now = Date.now();
+      const repeat = evt.eventKeyAction !== 1 && now - lastVertical.current.at < HOLD_REPEAT_MS;
+      lastVertical.current = {at: evt.eventKeyAction === 1 ? 0 : now, repeat};
     }
     if (!hasRelated || !inEpisodes.current || gate() || evt.eventKeyAction === 1) {
       return;
@@ -361,7 +383,10 @@ export function SeriesLayout({
     if (Date.now() - epFocusAt.current < ENTRY_KEY_MS) {
       return;
     }
-    if (evt.eventType === 'right' || (evt.eventType === 'down' && lastEp.current === episodes.length - 1)) {
+    if (
+      evt.eventType === 'right' ||
+      (evt.eventType === 'down' && lastEp.current === episodes.length - 1 && !lastVertical.current.repeat)
+    ) {
       setEnterRelated(t => t + 1);
     }
   });
@@ -378,12 +403,11 @@ export function SeriesLayout({
   const h = H - topBarH;
   const footerH = hasRelated ? Math.min(h * 0.4, h * 0.5) : 0;
   const mainH = h - footerH;
-  const cardH = hasRelated ? Math.max(76 * k, Math.min(330 * k, footerH * 0.86)) : 0;
   const posterBase = W * detailsPosterWRatio;
   const posterW = hasRelated ? posterBase : Math.min(posterBase * 1.3, Math.max(posterBase, mainH / 1.5));
   // page.dart: the pills row (season_pill.dart's own sizes, with headroom
   // for the selected pill's bigger type) and the episode header row.
-  const pillsH = (12 + 12 * 1.1 * 1.35) * k;
+  const pillsH = (12 + 12 * 1.35) * k + 8;
   const pillsBlockH = seasons.length > 1 ? pillsH + 10 * k : 0;
   const headerH = (22 + 8) * k;
   const avail = Math.max(0, mainH - (h * detailsVPadRatio + 16 * k) - pillsBlockH - headerH);
@@ -442,9 +466,21 @@ export function SeriesLayout({
               {sd.status ? <InfoChip icon="schedule" text={fmtStatus(sd.status)} s={s} /> : null}
             </View>
           ) : null}
+          {/* Creators and the first names of the cast, as the film page's
+              "Regia" / cast lines: the series page had none. */}
+          {sd?.creators?.length ? (
+            <Text style={[styles.credits, {fontSize: 15 * s, marginTop: 8 * s}]} numberOfLines={1}>
+              Ideata da: {sd.creators.slice(0, 3).join(', ')}
+            </Text>
+          ) : null}
+          {sd?.cast?.length ? (
+            <Text style={[styles.castLine, {fontSize: 14 * s, marginTop: 4 * s}]} numberOfLines={1}>
+              {sd.cast.slice(0, 5).join('  ·  ')}
+            </Text>
+          ) : null}
           {/* series_page_layout: "La mia lista" / "Trailer" above the plot,
               reached with ← from the episodes. */}
-          {myListSupported || sd?.trailerUrl ? (
+          {myListSupported || sd?.trailerUrl || plot ? (
             <TVFocusGuideView style={[styles.chips, {marginTop: 10 * s, gap: 10 * s}]} trapFocusDown>
               <MyListChip
                 s={s}
@@ -456,6 +492,7 @@ export function SeriesLayout({
                 onFocusChange={onChipFocus}
               />
               <TrailerChip s={s} url={sd?.trailerUrl ?? ''} onToast={onToast} onFocusChange={onChipFocus} />
+              {plot ? <PlotChip ref={plotChip} s={s} onPress={() => setPlotOpen(true)} onFocusChange={onChipFocus} /> : null}
             </TVFocusGuideView>
           ) : null}
           {plot ? (
@@ -540,11 +577,11 @@ export function SeriesLayout({
       {hasRelated ? (
         <View style={{height: footerH}}>
           <RelatedRow
-            covered={covered || !!popup || !!download}
+            covered={covered || !!popup || !!download || plotOpen}
             pluginId={pluginId}
             lists={lists}
             L={L}
-            cardH={cardH}
+            height={footerH}
             hPad={hPad}
             onOpen={onOpenRelated}
             refocus={relatedRefocus + enterRelated}
@@ -620,6 +657,7 @@ export function SeriesLayout({
           }}
         />
       ) : null}
+      {plotOpen ? <PlotDialog title={item.title} text={plot} onClose={closePlot} /> : null}
       {download ? (
         <DownloadDialog
           pluginId={pluginId}
@@ -657,10 +695,12 @@ const styles = scaledStyles({
   infoChipText: {color: 'rgba(255,255,255,0.54)', fontSize: 16},
   ratingRow: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 24, rowGap: 12},
   ratingItem: {flexDirection: 'row', alignItems: 'center', gap: 4},
-  ratingText: {color: colors.textMid, fontSize: 13, fontWeight: '600'},
-  airDate: {color: 'rgba(255,255,255,0.54)', fontSize: 13},
+  // 13 was the smallest text on the page, under the genre chips: a TV is
+  // read from a few metres, metadata stays at 18–20 (1080p).
+  ratingText: {color: colors.textMid, fontSize: 19, fontWeight: '600'},
+  airDate: {color: 'rgba(255,255,255,0.54)', fontSize: 19},
   crBadge: {paddingHorizontal: 14, paddingVertical: 4, borderWidth: 2, borderColor: colors.textLow, borderRadius: 8},
-  crText: {color: 'rgba(255,255,255,0.54)', fontSize: 11, fontWeight: '600', letterSpacing: 1},
+  crText: {color: 'rgba(255,255,255,0.54)', fontSize: 15, fontWeight: '600', letterSpacing: 1},
   plot: {color: 'rgba(255,255,255,0.63)'},
   epLang: {
     color: '#fff',
@@ -670,8 +710,15 @@ const styles = scaledStyles({
     borderRadius: 4,
     overflow: 'hidden',
   },
+  credits: {color: colors.textMid},
+  castLine: {color: colors.textLow},
   pills: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4},
-  pill: {borderColor: 'rgba(242,242,240,0.30)', backgroundColor: 'rgba(26,26,46,0.85)'},
+  pill: {
+    borderColor: 'rgba(242,242,240,0.30)',
+    backgroundColor: 'rgba(26,26,46,0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   // Same border width as the others (the fill hides it): at 0 the selected
   // pill stood shorter than the rest.
   pillSelected: {backgroundColor: colors.primary, borderColor: colors.primary},

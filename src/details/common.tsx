@@ -1,7 +1,7 @@
 // Pieces shared by the details layouts (pileus-player details_common.dart).
 
 import React, {forwardRef, useState} from 'react';
-import {Image, Pressable, StyleSheet, View} from 'react-native';
+import {Dimensions, Image, Pressable, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {Gradient, GradientName} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
@@ -34,7 +34,13 @@ export function Backdrop({url, W, shade}: {url: string; W: number; shade: Gradie
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {url ? (
-        <Image source={{uri: backdropSrc(url, Math.round(W), true)}} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        // Explicit size: Vega doesn't stretch an Image to absoluteFill alone,
+        // a backdrop smaller than the screen stayed at its own size.
+        <Image
+          source={{uri: backdropSrc(url, Math.round(W), true)}}
+          style={[StyleSheet.absoluteFill, {width: W, height: Dimensions.get('window').height}]}
+          resizeMode="cover"
+        />
       ) : null}
       <Gradient name={shade} direction="toBottom" />
     </View>
@@ -61,7 +67,11 @@ export function Poster({url, title, width}: {url: string; title: string; width: 
   return (
     <View style={[styles.poster, {width, height: width * 1.5}]}>
       {url ? (
-        <Image source={{uri: posterSrc(url, Math.round(width), true)}} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        <Image
+          source={{uri: posterSrc(url, Math.round(width), true)}}
+          style={[StyleSheet.absoluteFill, {width, height: width * 1.5}]}
+          resizeMode="cover"
+        />
       ) : (
         <Text style={styles.posterTitle} numberOfLines={4}>
           {title}
@@ -105,7 +115,8 @@ export function MetaRow({
   kind?: string;
   s: number;
 }) {
-  const fs = 16 * s;
+  // 18 units: at 16 the meta line of a film came out ~18 px on a 1080p TV.
+  const fs = 18 * s;
   return (
     <View style={styles.meta}>
       {rating > 0 ? (

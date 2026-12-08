@@ -122,7 +122,7 @@ export function EpisodePopup({
             {thumb ? (
               <Image
                 source={{uri: backdropSrc(thumb, Math.round(maxW))}}
-                style={StyleSheet.absoluteFill}
+                style={[StyleSheet.absoluteFill, {width: maxW, height: maxH * 0.42}]}
                 resizeMode={episode.thumbnailUrl ? 'cover' : 'contain'}
               />
             ) : null}

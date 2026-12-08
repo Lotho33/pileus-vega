@@ -29,7 +29,8 @@ import {fmtStatus, relatedLists} from './format';
 import {emptyRequest, PlayRequest} from '../player/session';
 import {RelatedRow} from './RelatedRow';
 import {DownloadDialog} from '../downloads/DownloadDialog';
-import {MyListChip, TrailerChip} from './DetailActions';
+import {MyListChip, PlotChip, TrailerChip} from './DetailActions';
+import {PlotDialog} from './PlotDialog';
 import {DownloadChip, SourceButtons, useSources} from './Sources';
 
 export function MovieLayout({
@@ -111,7 +112,6 @@ export function MovieLayout({
   const h = H - topBarH;
   const footerH = hasRelated ? Math.min(h * 0.4, h * 0.5) : 0;
   const mainH = h - footerH;
-  const cardH = hasRelated ? Math.max(151 * k, Math.min(383 * k, footerH - 132 * u)) : 0;
   const posterBase = W * detailsPosterWRatio;
   const posterW = hasRelated ? posterBase : Math.min(posterBase * 1.3, Math.max(posterBase, mainH / 1.5));
 
@@ -119,6 +119,13 @@ export function MovieLayout({
   const savable = anime || item.mediaType === 'movie' || !item.mediaType;
   const sources = useSources(pluginId, item.id);
   const [download, setDownload] = useState(false);
+  const [plotOpen, setPlotOpen] = useState(false);
+  const plotChip = useRef<View>(null);
+  const closePlot = () => {
+    setPlotOpen(false);
+    // Back on the chip that opened it, not nowhere.
+    focusSoon(() => plotChip.current);
+  };
   const chipRef = useRef<View>(null);
   const [note, setNote] = useState('');
   // Continue Watching keys a movie by the stream id it was played from.
@@ -220,24 +227,25 @@ export function MovieLayout({
                     />
                   ) : null}
                   <TrailerChip s={s} url={d?.trailerUrl || sd?.trailerUrl || ''} onToast={onToast} />
+                  {plot ? <PlotChip ref={plotChip} s={s} onPress={() => setPlotOpen(true)} /> : null}
                 </>
               }
             />
             {note ? <Text style={[styles.cast, {fontSize: 15 * s, marginTop: 8 * s}]}>{note}</Text> : null}
           </View>
           {d?.directors?.length ? (
-            <Text style={[styles.credits, {fontSize: 15 * s, marginTop: 16 * s}]} numberOfLines={1}>
+            <Text style={[styles.credits, {fontSize: 17 * s, marginTop: 16 * s}]} numberOfLines={1}>
               Regia: {d.directors.join(', ')}
             </Text>
           ) : null}
           {d?.cast?.length ? (
-            <Text style={[styles.cast, {fontSize: 14 * s, marginTop: 6 * s}]} numberOfLines={2}>
+            <Text style={[styles.cast, {fontSize: 16 * s, lineHeight: 16 * s * 1.4, marginTop: 6 * s}]} numberOfLines={2}>
               {d.cast.slice(0, 5).join('  ·  ')}
             </Text>
           ) : null}
           {plot ? (
             <Text
-              style={[styles.plot, {fontSize: 16 * s, lineHeight: 16 * s * 1.55, marginTop: 12 * s}]}
+              style={[styles.plot, {fontSize: 19 * s, lineHeight: 19 * s * 1.5, marginTop: 12 * s}]}
               numberOfLines={hasRelated ? 4 : 9}>
               {plot}
             </Text>
@@ -247,17 +255,18 @@ export function MovieLayout({
       {hasRelated ? (
         <View style={{height: footerH}}>
           <RelatedRow
-            covered={covered || download}
+            covered={covered || download || plotOpen}
             pluginId={pluginId}
             lists={lists}
             L={L}
-            cardH={cardH}
+            height={footerH}
             hPad={hPad}
             onOpen={onOpenRelated}
             refocus={relatedRefocus}
           />
         </View>
       ) : null}
+      {plotOpen ? <PlotDialog title={item.title} text={plot} onClose={closePlot} /> : null}
       {download ? (
         <DownloadDialog
           pluginId={pluginId}

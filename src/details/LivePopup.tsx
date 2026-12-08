@@ -97,6 +97,8 @@ export function LivePopup({
   const accent = sportAccentColor(sport);
   const home = e.home_badge_url ?? '';
   const away = e.away_badge_url ?? '';
+  const [posterFailed, setPosterFailed] = useState(false);
+  const hasArt = (!!item.posterUrl && !posterFailed) || (!!home && !!away);
 
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
@@ -122,7 +124,10 @@ export function LivePopup({
         trapFocusDown>
         {/* live_event_popup.dart _HeroArea: accent .35 fading into #111, the
             poster (else the two team badges), an 80-unit fade into the body. */}
-        <View style={[styles.hero, {height: (width * 9) / 16}]}>
+        {/* 16:9 only with a picture to show: without one (no poster nor
+            badges, or a poster that won't load) it was a big empty block above
+            the sources. */}
+        <View style={[styles.hero, {height: hasArt ? (width * 9) / 16 : 56 * u}]}>
           <Bands
             stops={[
               {offset: 0, color: accent, opacity: 0.35},
@@ -131,11 +136,12 @@ export function LivePopup({
             direction="toBottom"
             style={StyleSheet.absoluteFill}
           />
-          {item.posterUrl ? (
+          {item.posterUrl && !posterFailed ? (
             <Image
               source={{uri: backdropSrc(item.posterUrl, width, true)}}
               style={{position: 'absolute', top: 0, left: 0, width, height: (width * 9) / 16}}
               resizeMode="cover"
+              onError={() => setPosterFailed(true)}
             />
           ) : home && away ? (
             <View style={[styles.badges, {gap: 24 * u}]}>
