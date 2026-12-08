@@ -1,6 +1,8 @@
-// The whole plot of a title, in a scrolling dialog ("Trama" on the details
-// pages): there the plot is cut to a few lines and a Text can't take focus to
-// scroll. ↑/↓ scroll, OK or Back close.
+// The whole plot of a title and everything else known about it (cast,
+// direction, genres…), in a scrolling dialog ("Trama" on the details pages):
+// there the plot and the cast are cut to a line or two and a Text can't take
+// focus to scroll. ↑/↓ scroll, OK or Back close. Same as the Android TV app's
+// details_info_dialog.dart.
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
@@ -10,7 +12,48 @@ import {Icon} from '../components/Icon';
 import {focusSoon} from '../core/focus';
 import {colors, px} from '../theme';
 
-export function PlotDialog({title, text, onClose}: {title: string; text: string; onClose: () => void}) {
+export interface InfoFact {
+  label: string;
+  value: string;
+}
+
+/** The facts the dialog lists under the plot, empty ones left out. */
+export function infoFacts(o: {
+  cast?: string[];
+  directors?: string[];
+  creators?: string[];
+  genres?: string[];
+  network?: string;
+  status?: string;
+  runtime?: string;
+  contentRating?: string;
+  year?: number;
+}): InfoFact[] {
+  const join = (l?: string[]) => (l ?? []).map(x => x.trim()).filter(Boolean).join(', ');
+  return [
+    {label: 'Cast', value: join(o.cast)},
+    {label: 'Regia', value: join(o.directors)},
+    {label: 'Ideata da', value: join(o.creators)},
+    {label: 'Generi', value: join(o.genres)},
+    {label: 'Rete', value: o.network ?? ''},
+    {label: 'Stato', value: o.status ?? ''},
+    {label: 'Durata', value: o.runtime ?? ''},
+    {label: 'Classificazione', value: o.contentRating ?? ''},
+    {label: 'Anno', value: o.year && o.year > 0 ? `${o.year}` : ''},
+  ].filter(f => f.value);
+}
+
+export function PlotDialog({
+  title,
+  text,
+  facts = [],
+  onClose,
+}: {
+  title: string;
+  text: string;
+  facts?: InfoFact[];
+  onClose: () => void;
+}) {
   const {width: W, height: H} = useWindowDimensions();
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
@@ -55,7 +98,7 @@ export function PlotDialog({title, text, onClose}: {title: string; text: string;
         trapFocusRight
         trapFocusUp
         trapFocusDown>
-        <Text style={[styles.label, {fontSize: H * (16 / 1080)}]}>TRAMA</Text>
+        <Text style={[styles.label, {fontSize: H * (16 / 1080)}]}>{text ? 'TRAMA' : 'INFORMAZIONI'}</Text>
         <Text style={[styles.title, {fontSize: H * (34 / 1080), marginTop: H * (8 / 1080)}]} numberOfLines={2}>
           {title}
         </Text>
@@ -71,7 +114,15 @@ export function PlotDialog({title, text, onClose}: {title: string; text: string;
             contentH.current = h;
             measure();
           }}>
-          <Text style={[styles.body, {fontSize: fs, lineHeight: fs * 1.55}]}>{text}</Text>
+          {text ? <Text style={[styles.body, {fontSize: fs, lineHeight: fs * 1.55}]}>{text}</Text> : null}
+          {facts.map((f, i) => (
+            <View key={f.label} style={{marginTop: (i === 0 && !text ? 0 : 22) * (H / 1080)}}>
+              <Text style={[styles.label, {fontSize: H * (16 / 1080)}]}>{f.label.toUpperCase()}</Text>
+              <Text style={[styles.body, {fontSize: fs * 0.92, lineHeight: fs * 1.45, marginTop: H * (6 / 1080)}]}>
+                {f.value}
+              </Text>
+            </View>
+          ))}
         </ScrollView>
         <View style={[styles.footer, {marginTop: H * (24 / 1080)}]}>
           <Pressable ref={close} hasTVPreferredFocus onPress={onClose} style={styles.closeBtn}>

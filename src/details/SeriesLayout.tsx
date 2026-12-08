@@ -44,7 +44,7 @@ import {
   Poster,
 } from './common';
 import {MyListChip, PlotChip, TrailerChip} from './DetailActions';
-import {PlotDialog} from './PlotDialog';
+import {infoFacts, PlotDialog} from './PlotDialog';
 import {EpisodePopup} from './EpisodePopup';
 import {episodeWindow, fmtAirDate, fmtStatus, relatedLists, seasonLabel} from './format';
 import {RelatedRow} from './RelatedRow';
@@ -395,6 +395,17 @@ export function SeriesLayout({
   const poster = season?.posterUrl || item.posterUrl;
   const fanart = sd?.fanartUrl || item.extra?.fanart_url || item.posterUrl;
   const plot = season?.overview || sd?.plot || '';
+  const facts = infoFacts({
+    cast: sd?.cast,
+    creators: sd?.creators,
+    genres: sd?.genres,
+    network: sd?.network,
+    status: fmtStatus(sd?.status || ''),
+    runtime: sd?.episodeRuntime,
+    contentRating: item.extra?.content_rating || sd?.contentRating,
+    year: sd?.year || item.year,
+  });
+  const hasCast = facts.some(f => f.label === 'Cast');
 
   const s = contentScale(H, hasRelated, 0.7);
   const hPad = W * catalogHPadRatio;
@@ -492,7 +503,15 @@ export function SeriesLayout({
                 onFocusChange={onChipFocus}
               />
               <TrailerChip s={s} url={sd?.trailerUrl ?? ''} onToast={onToast} onFocusChange={onChipFocus} />
-              {plot ? <PlotChip ref={plotChip} s={s} onPress={() => setPlotOpen(true)} onFocusChange={onChipFocus} /> : null}
+              {plot || facts.length ? (
+                <PlotChip
+                  ref={plotChip}
+                  s={s}
+                  withCast={hasCast}
+                  onPress={() => setPlotOpen(true)}
+                  onFocusChange={onChipFocus}
+                />
+              ) : null}
             </TVFocusGuideView>
           ) : null}
           {plot ? (
@@ -657,7 +676,7 @@ export function SeriesLayout({
           }}
         />
       ) : null}
-      {plotOpen ? <PlotDialog title={item.title} text={plot} onClose={closePlot} /> : null}
+      {plotOpen ? <PlotDialog title={item.title} text={plot} facts={facts} onClose={closePlot} /> : null}
       {download ? (
         <DownloadDialog
           pluginId={pluginId}

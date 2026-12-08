@@ -79,10 +79,18 @@ export function TrailerChip({
 }
 
 /** "Trama": the whole plot in a scrolling dialog (PlotDialog). */
-export const PlotChip = forwardRef<View, {s: number; onPress: () => void; onFocusChange?: (focused: boolean) => void}>(
-  function PlotChip({s, onPress, onFocusChange}, ref) {
-    return (
-      <ActionChip ref={ref} s={s} icon="notes" label="Trama" onFocusChange={onFocusChange} onPress={onPress} />
-    );
-  },
-);
+export const PlotChip = forwardRef<
+  View,
+  {s: number; withCast?: boolean; onPress: () => void; onFocusChange?: (focused: boolean) => void}
+>(function PlotChip({s, withCast, onPress, onFocusChange}, ref) {
+  return (
+    <ActionChip
+      ref={ref}
+      s={s}
+      icon="notes"
+      label={withCast ? 'Trama e cast' : 'Trama'}
+      onFocusChange={onFocusChange}
+      onPress={onPress}
+    />
+  );
+});

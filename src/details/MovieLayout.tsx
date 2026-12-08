@@ -30,7 +30,7 @@ import {emptyRequest, PlayRequest} from '../player/session';
 import {RelatedRow} from './RelatedRow';
 import {DownloadDialog} from '../downloads/DownloadDialog';
 import {MyListChip, PlotChip, TrailerChip} from './DetailActions';
-import {PlotDialog} from './PlotDialog';
+import {infoFacts, PlotDialog} from './PlotDialog';
 import {DownloadChip, SourceButtons, useSources} from './Sources';
 
 export function MovieLayout({
@@ -83,6 +83,18 @@ export function MovieLayout({
   const sd = series;
   const fanart = sd?.fanartUrl || d?.fanartUrl || item.extra?.fanart_url || '';
   const plot = sd?.plot || d?.plot || item.extra?.plot || '';
+  const facts = infoFacts({
+    cast: d?.cast?.length ? d.cast : sd?.cast,
+    directors: d?.directors,
+    creators: sd?.creators,
+    genres: sd?.genres?.length ? sd.genres : d?.genres,
+    network: sd?.network,
+    status: fmtStatus(item.extra?.status || sd?.status || ''),
+    runtime: d?.runtime || item.extra?.runtime || sd?.episodeRuntime,
+    contentRating: d?.contentRating || sd?.contentRating,
+    year: d?.year || sd?.year || item.year,
+  });
+  const hasCast = facts.some(f => f.label === 'Cast');
   const genres = sd?.genres?.length
     ? sd.genres
     : d?.genres?.length
@@ -227,7 +239,9 @@ export function MovieLayout({
                     />
                   ) : null}
                   <TrailerChip s={s} url={d?.trailerUrl || sd?.trailerUrl || ''} onToast={onToast} />
-                  {plot ? <PlotChip ref={plotChip} s={s} onPress={() => setPlotOpen(true)} /> : null}
+                  {plot || facts.length ? (
+                    <PlotChip ref={plotChip} s={s} withCast={hasCast} onPress={() => setPlotOpen(true)} />
+                  ) : null}
                 </>
               }
             />
@@ -266,7 +280,7 @@ export function MovieLayout({
           />
         </View>
       ) : null}
-      {plotOpen ? <PlotDialog title={item.title} text={plot} onClose={closePlot} /> : null}
+      {plotOpen ? <PlotDialog title={item.title} text={plot} facts={facts} onClose={closePlot} /> : null}
       {download ? (
         <DownloadDialog
           pluginId={pluginId}
