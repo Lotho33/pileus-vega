@@ -1,31 +1,57 @@
 // Right-side filter drawer of the full search, port of filter_panel.dart.
 // Focus is trapped inside while it's open; Back closes it (SearchScreen).
+//
+// D-pad as on Android TV (panelMove in filters.ts): ↑/↓ from filter to filter,
+// ←/→ through one filter's options. Every control traps the native engine's
+// own moves, which went by screen position — ↓ walked chip by chip down the
+// genre list, a dozen presses before reaching the year.
 
-import React, {forwardRef, useEffect, useRef, useState} from 'react';
+import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
-import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
+import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
-import {focusSoon} from '../core/focus';
+import {focusSoon, requestFocus} from '../core/focus';
 import type {SearchFilter} from '../gen/media';
 import {colors, px, scaledStyles} from '../theme';
-import {ActiveFilters, multiValues, rangeState, rangeValue, toggleMulti} from './filters';
+import {
+  ActiveFilters,
+  controlCount,
+  multiValues,
+  PanelPos,
+  panelMove,
+  rangeState,
+  rangeValue,
+  toggleMulti,
+} from './filters';
 
-const Chip = forwardRef<View, {label: string; selected: boolean; onPress: () => void}>(function Chip(
-  {label, selected, onPress},
-  ref,
-) {
+/** Registers a control at (row, col) and reports when it takes focus. */
+interface Slots {
+  ref: (row: number, col: number) => (v: View | null) => void;
+  focused: (row: number, col: number) => void;
+}
+
+const Chip = forwardRef<
+  View,
+  {label: string; selected: boolean; onPress: () => void; onFocused?: () => void}
+>(function Chip({label, selected, onPress, onFocused}, ref) {
   const [focused, setFocused] = useState(false);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected, focused && styles.chipFocused]}>
-      <Text style={[styles.chipText, (selected || focused) && styles.chipTextOn]}>{label}</Text>
-    </Pressable>
+    // Traps every direction: the panel moves focus itself (panelMove).
+    <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+          onFocused?.();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.chip, selected && styles.chipSelected, focused && styles.chipFocused]}>
+        <Text style={[styles.chipText, (selected || focused) && styles.chipTextOn]}>{label}</Text>
+      </Pressable>
+    </TVFocusGuideView>
   );
 });
 
@@ -33,17 +59,36 @@ function Stepper({
   label,
   value,
   onStep,
+  slots,
+  row,
+  col,
 }: {
   label?: string;
   value: string;
   onStep: (dir: -1 | 1) => void;
+  slots: Slots;
+  row: number;
+  /** Column of its "−"; "+" is the next one. */
+  col: number;
 }) {
   return (
     <View style={styles.stepper}>
       {label ? <Text style={styles.stepLabel}>{label}</Text> : null}
-      <Chip label="−" selected={false} onPress={() => onStep(-1)} />
+      <Chip
+        ref={slots.ref(row, col)}
+        label="−"
+        selected={false}
+        onPress={() => onStep(-1)}
+        onFocused={() => slots.focused(row, col)}
+      />
       <Text style={styles.stepValue}>{value}</Text>
-      <Chip label="+" selected={false} onPress={() => onStep(1)} />
+      <Chip
+        ref={slots.ref(row, col + 1)}
+        label="+"
+        selected={false}
+        onPress={() => onStep(1)}
+        onFocused={() => slots.focused(row, col + 1)}
+      />
     </View>
   );
 }
@@ -52,21 +97,27 @@ function FilterBody({
   f,
   value,
   onApply,
+  slots,
+  row,
 }: {
   f: SearchFilter;
   value: string | undefined;
   onApply: (v: string) => void;
+  slots: Slots;
+  row: number;
 }) {
   switch (f.type) {
     case 'select':
       return (
         <View style={styles.wrap}>
-          {f.options.map(o => (
+          {f.options.map((o, i) => (
             <Chip
               key={o.id}
+              ref={slots.ref(row, i)}
               label={o.label}
               selected={value === o.id}
               onPress={() => onApply(value === o.id ? '' : o.id)}
+              onFocused={() => slots.focused(row, i)}
             />
           ))}
         </View>
@@ -75,12 +126,14 @@ function FilterBody({
       const sel = multiValues(value);
       return (
         <View style={styles.wrap}>
-          {f.options.map(o => (
+          {f.options.map((o, i) => (
             <Chip
               key={o.id}
+              ref={slots.ref(row, i)}
               label={o.label}
               selected={sel.includes(o.id)}
               onPress={() => onApply(toggleMulti(value, o.id))}
+              onFocused={() => slots.focused(row, i)}
             />
           ))}
         </View>
@@ -88,7 +141,15 @@ function FilterBody({
     }
     case 'bool': {
       const on = value === 'true';
-      return <Chip label={on ? 'Attivo' : 'Non attivo'} selected={on} onPress={() => onApply(on ? '' : 'true')} />;
+      return (
+        <Chip
+          ref={slots.ref(row, 0)}
+          label={on ? 'Attivo' : 'Non attivo'}
+          selected={on}
+          onPress={() => onApply(on ? '' : 'true')}
+          onFocused={() => slots.focused(row, 0)}
+        />
+      );
     }
     case 'number': {
       const maxYear = new Date().getFullYear();
@@ -96,6 +157,9 @@ function FilterBody({
       const has = Number.isFinite(cur);
       return (
         <Stepper
+          slots={slots}
+          row={row}
+          col={0}
           value={has ? String(cur) : `es. ${maxYear}`}
           onStep={d => onApply(String(Math.min(maxYear, Math.max(1900, (has ? cur : maxYear) + d))))}
         />
@@ -107,11 +171,17 @@ function FilterBody({
       return (
         <View style={styles.rangeCol}>
           <Stepper
+            slots={slots}
+            row={row}
+            col={0}
             label="Da"
             value={show(r.lo)}
             onStep={d => onApply(rangeValue(r, Math.min(r.hi, r.lo + d * r.step), r.hi))}
           />
           <Stepper
+            slots={slots}
+            row={row}
+            col={2}
             label="A"
             value={show(r.hi)}
             onStep={d => onApply(rangeValue(r, r.lo, Math.max(r.lo, r.hi + d * r.step)))}
@@ -140,30 +210,70 @@ export function FilterPanel({
   onClose: () => void;
 }) {
   const closeRef = useRef<View>(null);
+  const resetRef = useRef<View>(null);
   useEffect(() => focusSoon(() => closeRef.current), []);
   const any = Object.keys(active).length > 0;
+  const sections = filters.map(controlCount);
+
+  const views = useRef(new Map<string, View>());
+  const pos = useRef<PanelPos>({row: -1, col: 0});
+  const slots = useRef<Slots>({
+    ref: (row, col) => v => {
+      const k = `${row}:${col}`;
+      if (v) {
+        views.current.set(k, v);
+      } else {
+        views.current.delete(k);
+      }
+    },
+    focused: (row, col) => {
+      pos.current = {row, col};
+    },
+  }).current;
+  const viewAt = useCallback(
+    (p: PanelPos) =>
+      p.row < 0 ? closeRef.current : p.row >= sections.length ? resetRef.current : views.current.get(`${p.row}:${p.col}`),
+    [sections.length],
+  );
+
+  useTVEventHandler(evt => {
+    const dir = evt.eventType;
+    if ((dir !== 'up' && dir !== 'down' && dir !== 'left' && dir !== 'right') || evt.eventKeyAction === 1) {
+      return;
+    }
+    const next = panelMove(sections, any, pos.current, dir);
+    const v = next && viewAt(next);
+    if (next && v) {
+      pos.current = next;
+      requestFocus(v);
+    }
+  });
+
   return (
     <View style={styles.scrim}>
       <TVFocusGuideView style={[styles.panel, {width}]} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <View style={styles.header}>
           <Icon name="tune" size={px(30)} color={colors.primary} />
           <Text style={styles.title}>Filtri</Text>
-          <CloseButton ref={closeRef} onPress={onClose} />
+          <CloseButton ref={closeRef} onPress={onClose} onFocused={() => slots.focused(-1, 0)} />
         </View>
         <View style={styles.divider} />
         <ScrollView contentContainerStyle={styles.list}>
           {filters.map((f, i) => (
             <View key={f.id} style={[styles.filter, i > 0 && styles.filterSep]}>
               <Text style={styles.filterLabel}>{f.label.toUpperCase()}</Text>
-              <FilterBody f={f} value={active[f.id]} onApply={v => onApply(f.id, v)} />
+              <FilterBody f={f} value={active[f.id]} onApply={v => onApply(f.id, v)} slots={slots} row={i} />
             </View>
           ))}
         </ScrollView>
         {any ? (
           <View style={styles.footer}>
             <ResetButton
+              ref={resetRef}
+              onFocused={() => slots.focused(sections.length, 0)}
               onPress={() => {
                 onReset();
+                pos.current = {row: -1, col: 0};
                 focusSoon(() => closeRef.current);
               }}
             />
@@ -174,35 +284,52 @@ export function FilterPanel({
   );
 }
 
-const CloseButton = forwardRef<View, {onPress: () => void}>(function CloseButton({onPress}, ref) {
+const CloseButton = forwardRef<View, {onPress: () => void; onFocused: () => void}>(function CloseButton(
+  {onPress, onFocused},
+  ref,
+) {
   const [focused, setFocused] = useState(false);
   return (
-    <Pressable
-      ref={ref}
-      hasTVPreferredFocus
-      accessibilityLabel="Chiudi filtri"
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.close, focused && styles.closeFocused]}>
-      <Icon name="close" size={px(30)} color={focused ? colors.textHigh : colors.textMid} />
-    </Pressable>
+    <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+      <Pressable
+        ref={ref}
+        hasTVPreferredFocus
+        accessibilityLabel="Chiudi filtri"
+        onFocus={() => {
+          setFocused(true);
+          onFocused();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.close, focused && styles.closeFocused]}>
+        <Icon name="close" size={px(30)} color={focused ? colors.textHigh : colors.textMid} />
+      </Pressable>
+    </TVFocusGuideView>
   );
 });
 
-function ResetButton({onPress}: {onPress: () => void}) {
+const ResetButton = forwardRef<View, {onPress: () => void; onFocused: () => void}>(function ResetButton(
+  {onPress, onFocused},
+  ref,
+) {
   const [focused, setFocused] = useState(false);
   return (
-    <Pressable
-      accessibilityLabel="Rimuovi filtri"
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.reset, focused && styles.resetFocused]}>
-      <Text style={[styles.resetText, focused && styles.chipTextOn]}>Rimuovi filtri</Text>
-    </Pressable>
+    <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+      <Pressable
+        ref={ref}
+        accessibilityLabel="Rimuovi filtri"
+        onFocus={() => {
+          setFocused(true);
+          onFocused();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.reset, focused && styles.resetFocused]}>
+        <Text style={[styles.resetText, focused && styles.chipTextOn]}>Rimuovi filtri</Text>
+      </Pressable>
+    </TVFocusGuideView>
   );
-}
+});
 
 const styles = scaledStyles({
   scrim: {

@@ -1,4 +1,4 @@
-import {optionLabel, rangeState, rangeValue, setFilter, toggleMulti} from '../src/search/filters';
+import {optionLabel, panelMove, rangeState, rangeValue, setFilter, toggleMulti} from '../src/search/filters';
 import type {SearchFilter} from '../src/gen/media';
 
 const year: SearchFilter = {
@@ -46,5 +46,32 @@ describe('filters', () => {
     expect(optionLabel(year, '2000..2010')).toBe('2000–2010');
     expect(optionLabel(year, '2010..2010')).toBe('2010');
     expect(optionLabel({id: 'b', label: 'B', type: 'bool', options: []}, 'true')).toBe('Sì');
+  });
+});
+
+describe('filter panel D-pad', () => {
+  // genres (5 chips), an unknown type (no controls), year range, type (3 chips)
+  const sections = [5, 0, 4, 3];
+
+  it('↓/↑ go filter to filter, on its first control', () => {
+    expect(panelMove(sections, false, {row: -1, col: 0}, 'down')).toEqual({row: 0, col: 0});
+    expect(panelMove(sections, false, {row: 0, col: 3}, 'down')).toEqual({row: 2, col: 0});
+    expect(panelMove(sections, false, {row: 3, col: 2}, 'up')).toEqual({row: 2, col: 0});
+    expect(panelMove(sections, false, {row: 0, col: 4}, 'up')).toEqual({row: -1, col: 0});
+    expect(panelMove(sections, false, {row: -1, col: 0}, 'up')).toBeNull();
+  });
+
+  it('off the bottom: "Rimuovi filtri" when there is one, else the close button', () => {
+    expect(panelMove(sections, true, {row: 3, col: 1}, 'down')).toEqual({row: 4, col: 0});
+    expect(panelMove(sections, false, {row: 3, col: 1}, 'down')).toEqual({row: -1, col: 0});
+    expect(panelMove(sections, true, {row: 4, col: 0}, 'up')).toEqual({row: 3, col: 0});
+    expect(panelMove(sections, true, {row: 4, col: 0}, 'down')).toBeNull();
+  });
+
+  it('←/→ stay inside one filter', () => {
+    expect(panelMove(sections, false, {row: 0, col: 0}, 'right')).toEqual({row: 0, col: 1});
+    expect(panelMove(sections, false, {row: 0, col: 4}, 'right')).toBeNull();
+    expect(panelMove(sections, false, {row: 0, col: 0}, 'left')).toBeNull();
+    expect(panelMove(sections, false, {row: -1, col: 0}, 'left')).toBeNull();
   });
 });

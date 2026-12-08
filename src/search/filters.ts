@@ -103,3 +103,66 @@ export function optionLabel(f: SearchFilter, value: string): string {
   }
   return f.options.find(o => o.id === value)?.label ?? value;
 }
+
+/** How many focusable controls a filter's section has (filter_panel.dart _nodeCountFor). */
+export function controlCount(f: SearchFilter): number {
+  switch (f.type) {
+    case 'select':
+    case 'multiselect':
+      return f.options.length;
+    case 'bool':
+      return 1;
+    case 'number':
+      return 2; // − +
+    case 'range':
+      return 4; // "Da" − +, "A" − +
+    default:
+      return 0;
+  }
+}
+
+/** A control of the filter panel: row -1 is the close button, `sections.length` "Rimuovi filtri". */
+export interface PanelPos {
+  row: number;
+  col: number;
+}
+
+/**
+ * Where a D-pad key takes focus in the filter panel, as filter_panel.dart:
+ * ↑/↓ go from filter to filter (landing on its first control, skipping
+ * filters with none), ←/→ through the controls of one filter. Off the bottom
+ * → "Rimuovi filtri" if showing, else back to the close button; off the top
+ * → the close button. Null: the key does nothing.
+ */
+export function panelMove(
+  sections: number[],
+  hasReset: boolean,
+  pos: PanelPos,
+  dir: 'up' | 'down' | 'left' | 'right',
+): PanelPos | null {
+  const n = sections.length;
+  const close = {row: -1, col: 0};
+  if (dir === 'left' || dir === 'right') {
+    if (pos.row < 0 || pos.row >= n) {
+      return null;
+    }
+    const col = pos.col + (dir === 'right' ? 1 : -1);
+    return col >= 0 && col < sections[pos.row] ? {row: pos.row, col} : null;
+  }
+  const step = dir === 'down' ? 1 : -1;
+  if (dir === 'up' && pos.row === -1) {
+    return null;
+  }
+  for (let r = pos.row + step; r >= 0 && r < n; r += step) {
+    if (sections[r] > 0) {
+      return {row: r, col: 0};
+    }
+  }
+  if (dir === 'down') {
+    if (pos.row >= n) {
+      return null;
+    }
+    return hasReset ? {row: n, col: 0} : close;
+  }
+  return close;
+}

@@ -7,7 +7,7 @@
 import React, {forwardRef, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Pressable, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {Text} from '../components/Text';
-import {useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
+import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
 import {Icon, IconName} from '../components/Icon';
 import {Rating} from '../components/Rating';
@@ -15,7 +15,7 @@ import {OnScreenKeyboard} from '../components/OnScreenKeyboard';
 import {mycelium} from '../core/api';
 import * as perf from '../core/perf';
 import {recentSearches} from '../core/recentSearches';
-import {focusSoon, useFocusGate} from '../core/focus';
+import {focusSoon, requestFocus, useFocusGate} from '../core/focus';
 import type {PluginInfo, SearchFilter} from '../gen/media';
 import {CarouselRow} from '../home/CarouselRow';
 import {computeLayout} from '../home/layout';
@@ -52,9 +52,10 @@ const SquareButton = forwardRef<
     busy?: boolean;
     dim?: boolean;
     onFocus: () => void;
+    onBlur?: () => void;
     onPress: () => void;
   }
->(function SquareButton({icon, size, label, badge, busy, dim, onFocus, onPress}, ref) {
+>(function SquareButton({icon, size, label, badge, busy, dim, onFocus, onBlur, onPress}, ref) {
   const [focused, setFocused] = useState(false);
   return (
     <Pressable
@@ -64,7 +65,10 @@ const SquareButton = forwardRef<
         setFocused(true);
         onFocus();
       }}
-      onBlur={() => setFocused(false)}
+      onBlur={() => {
+        setFocused(false);
+        onBlur?.();
+      }}
       onPress={onPress}
       style={[styles.square, {width: size, height: size}, focused && styles.squareFocused, dim && styles.dim]}>
       {busy ? (
@@ -81,23 +85,34 @@ const SquareButton = forwardRef<
   );
 });
 
-function ActiveChip({label, onFocus, onRemove}: {label: string; onFocus: () => void; onRemove: () => void}) {
+const ActiveChip = forwardRef<
+  View,
+  {label: string; onFocus: () => void; onBlur: () => void; onRemove: () => void}
+>(function ActiveChip({label, onFocus, onBlur, onRemove}, ref) {
   const [focused, setFocused] = useState(false);
   return (
-    <Pressable
-      accessibilityLabel={`Rimuovi ${label}`}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onRemove}
-      style={[styles.activeChip, focused && styles.activeChipFocused]}>
-      <Text style={styles.activeChipText}>{label}</Text>
-      <Icon name="close" size={px(20)} color={colors.textMid} />
-    </Pressable>
+    // ↑/↓ are the screen's (view.dart: ↑ filter button, ↓ keyboard); ←/→
+    // between chips stay native.
+    <TVFocusGuideView trapFocusUp trapFocusDown>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={`Rimuovi ${label}`}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onBlur();
+        }}
+        onPress={onRemove}
+        style={[styles.activeChip, focused && styles.activeChipFocused]}>
+        <Text style={styles.activeChipText}>{label}</Text>
+        <Icon name="close" size={px(20)} color={colors.textMid} />
+      </Pressable>
+    </TVFocusGuideView>
   );
-}
+});
 
 function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
   const h = card.hero;
@@ -155,7 +170,7 @@ export function SearchScreen({
   const keplerBack = useKeplerBackHandler();
   const hPad = W * (48 / 1920);
   const vPad = H * (52 / 1080);
-  const barH = H * (72 / 1080);
+  const barH = Math.round(H * (72 / 1080));
   const label = plugin.name || plugin.pluginId;
 
   const [query, setQuery] = useState(initialQuery);
@@ -329,6 +344,30 @@ export function SearchScreen({
     }
   };
 
+  // ↓ from the filter button and ↑/↓ from the active filter chips as on
+  // Android TV (search_screen/view.dart): filter button → first chip, or the
+  // keyboard; chip → ↑ filter button, ↓ keyboard. The native engine went by
+  // position: ↓ from the filter button skipped the chips for the keyboard's
+  // last key.
+  const headerAt = useRef<'filter' | number | null>(null);
+  const chipRefs = useRef(new Map<number, View>());
+  useTVEventHandler(evt => {
+    const at = headerAt.current;
+    if (at === null || panelOpen || covered || evt.eventKeyAction === 1) {
+      return;
+    }
+    if (evt.eventType === 'down') {
+      const chip = at === 'filter' ? chipRefs.current.get(0) : undefined;
+      if (chip) {
+        requestFocus(chip);
+      } else {
+        showKeyboard();
+      }
+    } else if (evt.eventType === 'up' && at !== 'filter') {
+      requestFocus(filterBtn.current);
+    }
+  });
+
   const cards = results?.cards ?? [];
   const onFocusCard = (i: number) => {
     fromResults.current = true;
@@ -367,25 +406,46 @@ export function SearchScreen({
               {keyboardVisible ? <Text style={styles.caret}>|</Text> : null}
             </Text>
           </View>
-          <SquareButton
-            ref={filterBtn}
-            icon="tune"
-            size={barH}
-            label="Filtri"
-            badge={chips.length}
-            busy={filtersStatus === 'loading'}
-            dim={filtersStatus === 'none'}
-            onFocus={onHeaderFocus}
-            onPress={onFilterButton}
-          />
+          <TVFocusGuideView trapFocusDown>
+            <SquareButton
+              ref={filterBtn}
+              icon="tune"
+              size={barH}
+              label="Filtri"
+              badge={chips.length}
+              busy={filtersStatus === 'loading'}
+              dim={filtersStatus === 'none'}
+              onFocus={() => {
+                headerAt.current = 'filter';
+                onHeaderFocus();
+              }}
+              onBlur={() => {
+                headerAt.current = null;
+              }}
+              onPress={onFilterButton}
+            />
+          </TVFocusGuideView>
         </View>
         {chips.length ? (
           <View style={[styles.chips, {marginTop: vPad * 0.3}]}>
-            {chips.map(c => (
+            {chips.map((c, i) => (
               <ActiveChip
                 key={c.id}
+                ref={v => {
+                  if (v) {
+                    chipRefs.current.set(i, v);
+                  } else {
+                    chipRefs.current.delete(i);
+                  }
+                }}
                 label={c.label}
-                onFocus={onHeaderFocus}
+                onFocus={() => {
+                  headerAt.current = i;
+                  onHeaderFocus();
+                }}
+                onBlur={() => {
+                  headerAt.current = null;
+                }}
                 onRemove={() => {
                   focusSoon(() => filterBtn.current);
                   setActive(a => setFilter(a, c.id, ''));
