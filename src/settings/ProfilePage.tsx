@@ -127,6 +127,9 @@ export function ProfilePage() {
 
       {dialog === 'name' ? (
         <TextDialog
+          // Its own instance per step: reused, the "Nuovo PIN" field opened
+          // already holding the current PIN just typed.
+          key={dialog}
           title="Rinomina profilo"
           initial={profile.name}
           placeholder="Nome del profilo"
@@ -153,6 +156,7 @@ export function ProfilePage() {
         />
       ) : dialog === 'pin-current-change' || dialog === 'pin-current-remove' ? (
         <TextDialog
+          key={dialog}
           title="PIN attuale"
           layout="digits"
           secure
@@ -175,6 +179,7 @@ export function ProfilePage() {
         />
       ) : dialog === 'pin-new' ? (
         <TextDialog
+          key={dialog}
           title="Nuovo PIN"
           message="Da 4 a 8 cifre."
           layout="digits"
@@ -194,6 +199,14 @@ export function ProfilePage() {
             run(async () => {
               const r = await mycelium.setProfilePin(profile.profileId, currentPin.current, pin);
               currentPin.current = '';
+              // A new PIN revokes every device's session on the profile, this
+              // one included: the next call was refused and the app fell on
+              // "Codice non valido o scaduto". The PIN was just typed, so
+              // unlock again with it (this session only), as the Android TV
+              // app asks right away.
+              if (r.pinProtected) {
+                await mycelium.unlockProfile(profile.profileId, pin, false);
+              }
               updateProfile({...profile, pinProtected: r.pinProtected});
             }, 'PIN salvato.');
           }}

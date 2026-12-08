@@ -1,5 +1,5 @@
-import React, {useEffect, useRef, useState} from 'react';
-import {View} from 'react-native';
+import React, {forwardRef, useEffect, useRef, useState} from 'react';
+import {Pressable, View} from 'react-native';
 import {Text} from '../components/Text';
 import {FocusButton} from '../components/FocusButton';
 import {OnScreenKeyboard} from '../components/OnScreenKeyboard';
@@ -70,12 +70,11 @@ export function ConnectScreen() {
       {found.length ? (
         <View style={styles.servers}>
           {found.slice(0, MAX_SHOWN).map((s, i) => (
-            <FocusButton
+            <ServerRow
               key={s.host}
               ref={i === 0 ? firstFound : undefined}
-              label={`Mycelium · ${s.host}${s.version ? `  (v${s.version})` : ''}`}
-              primary={i === 0}
-              busy={busy}
+              server={s}
+              disabled={busy}
               onPress={() => {
                 setInput(s.host);
                 submit(s.host);
@@ -94,7 +93,7 @@ export function ConnectScreen() {
           <Text style={styles.scanText}>Server non trovato automaticamente</Text>
         </View>
       )}
-      <FieldLabel label="Indirizzo server" hint="Un IP (rete locale) o un dominio/https:// (server remoto)" />
+      <FieldLabel label="Indirizzo server" hint="IP in rete locale, o dominio / https:// da remoto" />
       <TextField inCard value={input} placeholder="192.168.1.10 o https://dominio" />
       <OnScreenKeyboard
         value={input}
@@ -116,10 +115,59 @@ export function ConnectScreen() {
   );
 }
 
-const MAX_SHOWN = 4;
+const MAX_SHOWN = 3;
+
+/**
+ * One server the scan found: a fixed-height row, name and version on top,
+ * the address under it on one line ("…" when long). As a button with all of
+ * it in one label the address wrapped, and with two or three servers the
+ * rows ran into each other.
+ */
+const ServerRow = forwardRef<View, {server: FoundServer; disabled: boolean; onPress: () => void}>(function ServerRow(
+  {server, disabled, onPress},
+  ref,
+) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      ref={ref}
+      accessibilityLabel={`Mycelium ${server.host}`}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPress={() => !disabled && onPress()}
+      style={[styles.server, focused && styles.serverFocused]}>
+      <Icon name="lan" size={px(30)} color={focused ? colors.textHigh : colors.primary} />
+      <View style={styles.serverText}>
+        <Text style={styles.serverName} numberOfLines={1}>
+          Mycelium{server.version ? `  ·  v${server.version}` : ''}
+        </Text>
+        <Text style={[styles.serverHost, focused && styles.serverHostOn]} numberOfLines={1} ellipsizeMode="middle">
+          {server.host}
+        </Text>
+      </View>
+      <Icon name="chevronRight" size={px(28)} color={focused ? colors.textHigh : colors.textLow} />
+    </Pressable>
+  );
+});
 
 const styles = scaledStyles({
-  servers: {gap: 12},
+  server: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    height: 66,
+    paddingHorizontal: 20,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: colors.border,
+    backgroundColor: colors.surface2,
+  },
+  serverFocused: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.22)'},
+  serverText: {flex: 1, minWidth: 0},
+  serverName: {color: colors.textHigh, fontSize: 20, fontWeight: '600'},
+  serverHost: {color: colors.textMid, fontSize: 18},
+  serverHostOn: {color: colors.textHigh},
+  servers: {gap: 8},
   scan: {alignItems: 'center', gap: 12},
   scanText: {color: 'rgba(255,255,255,0.7)', fontSize: 20, textAlign: 'center'},
   error: {color: colors.error, fontSize: 20, textAlign: 'center'},

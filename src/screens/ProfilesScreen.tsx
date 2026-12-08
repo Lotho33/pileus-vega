@@ -15,6 +15,7 @@ import {FocusButton} from '../components/FocusButton';
 import {CenteredScreen} from '../components/Screen';
 import {OnScreenKeyboard} from '../components/OnScreenKeyboard';
 import {TextField} from '../components/TextField';
+import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {TextDialog} from '../settings/TextDialog';
@@ -135,11 +136,12 @@ const TextLink = forwardRef<View, {label: string; onPress: () => void; nextFocus
 const L_H = () => Dimensions.get('window').height;
 
 export function ProfilesScreen() {
-  const {session, selectProfile, changeServer} = useAuth();
+  const {session, selectProfile, changeServer, sessionExpired} = useAuth();
   const [profiles, setProfiles] = useState<ProfileResponse[] | null>(null);
   const [error, setError] = useState('');
   const [pinFor, setPinFor] = useState<ProfileResponse | null>(null);
   const [pin, setPin] = useState('');
+  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   // The tile "Cambia server" goes back to on ↑: the last one focused.
   const [upTarget, setUpTarget] = useState<number | undefined>(undefined);
@@ -154,10 +156,15 @@ export function ProfilesScreen() {
     try {
       setProfiles(await mycelium.listProfiles());
     } catch (e) {
+      // Token no longer valid: re-pair (HomeScreen does the same).
+      if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
+        sessionExpired();
+        return;
+      }
       setError(errorText(e));
       setProfiles([]);
     }
-  }, []);
+  }, [sessionExpired]);
 
   // Where focus goes once the creation steps are gone.
   const focusAfter = (profileId: string) =>
@@ -225,15 +232,22 @@ export function ProfilesScreen() {
           value={pin}
           onChange={setPin}
           layout="digits"
-          onSubmit={() => unlock(false)}
+          onSubmit={() => unlock(remember)}
           maxLength={8}
           width={px(360)}
           takeFocus
         />
-        <View style={styles.row}>
-          <FocusButton label="Solo questa volta" primary busy={busy} onPress={() => unlock(false)} />
-          <FocusButton label="Ricorda dispositivo" busy={busy} onPress={() => unlock(true)} />
-          <FocusButton label="Annulla" onPress={() => setPinFor(null)} />
+        {/* As profile_pin_dialog.dart: a "remember" switch, then Annulla /
+            Sblocca, all as wide as the pad. Three buttons in one row ran
+            into each other. */}
+        <FocusButton
+          label={`Ricorda dispositivo: ${remember ? 'Sì' : 'No'}`}
+          onPress={() => setRemember(r => !r)}
+          style={styles.pinWide}
+        />
+        <View style={styles.pinActions}>
+          <FocusButton label="Annulla" onPress={() => setPinFor(null)} style={styles.pinHalf} />
+          <FocusButton label="Sblocca" primary busy={busy} onPress={() => unlock(remember)} style={styles.pinHalf} />
         </View>
       </CenteredScreen>
     );
@@ -333,6 +347,9 @@ const styles = scaledStyles({
   title: {color: '#fff', fontWeight: '700', letterSpacing: -1},
   row: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center'},
   pin: {width: 360},
+  pinWide: {width: 360, minWidth: 0},
+  pinActions: {flexDirection: 'row', gap: 16, width: 360},
+  pinHalf: {flex: 1, minWidth: 0},
   tile: {alignItems: 'center'},
   tileFocused: {transform: [{scale: 1.07}]},
   name: {color: 'rgba(255,255,255,0.7)', fontWeight: '500', textAlign: 'center'},

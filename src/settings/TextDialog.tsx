@@ -82,9 +82,13 @@ export function TextDialog({
           takeFocus
         />
         {error ? <Text style={styles.error}>{error}</Text> : null}
-        <View style={styles.actions}>
-          <FocusButton label="Annulla" onPress={onCancel} />
-          <FocusButton label={confirmLabel} primary busy={busy} onPress={submit} />
+        {/* The PIN pad is 420 wide and two buttons at their 220 minimum are
+            not: they ran out past the card's left edge, so there they share
+            the width. A bit of air above too: grown on focus, they touched
+            the keys. */}
+        <View style={[styles.actions, narrow && {width, alignSelf: 'center'}]}>
+          <FocusButton label="Annulla" onPress={onCancel} style={narrow && styles.half} />
+          <FocusButton label={confirmLabel} primary busy={busy} onPress={submit} style={narrow && styles.half} />
         </View>
       </TVFocusGuideView>
     </View>
@@ -111,5 +115,6 @@ const styles = scaledStyles({
   message: {color: colors.textMid, fontSize: font.body, alignSelf: 'flex-start'},
   field: {},
   error: {color: colors.error, fontSize: font.body},
-  actions: {flexDirection: 'row', gap: space.m, alignSelf: 'flex-end'},
+  actions: {flexDirection: 'row', gap: space.m, alignSelf: 'flex-end', marginTop: space.xs},
+  half: {flex: 1, minWidth: 0},
 });

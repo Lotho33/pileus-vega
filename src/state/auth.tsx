@@ -35,6 +35,12 @@ interface AuthState {
   /** The profile was deleted: leave it and un-set it as the default. */
   profileDeleted(profileId: string): Promise<void>;
   changeServer(): Promise<void>;
+  /**
+   * The server no longer knows this device's token (removed from the
+   * dashboard, a reset database): back to pairing on the same server,
+   * instead of a home with no plugins and a "Riprova" that can't work.
+   */
+  sessionExpired(): Promise<void>;
   /** The active profile changed server-side (rename, avatar, preferences). */
   updateProfile(p: ProfileResponse): void;
   /** Sets (or with '' clears) the device's default profile. */
@@ -51,6 +57,11 @@ export function useAuth(): AuthState {
   return v;
 }
 
+/** A server message as a sentence: capital first letter ("troppi PIN errati…"). */
+function sentence(m: string): string {
+  return m ? m.charAt(0).toUpperCase() + m.slice(1) : '';
+}
+
 export function errorText(e: unknown): string {
   if (e instanceof GrpcError) {
     switch (e.code) {
@@ -58,10 +69,17 @@ export function errorText(e: unknown): string {
       case GrpcStatus.DEADLINE_EXCEEDED:
         return 'Server non raggiungibile. Controlla indirizzo e rete.';
       case GrpcStatus.UNAUTHENTICATED:
-      case GrpcStatus.PERMISSION_DENIED:
         return 'Codice non valido o scaduto. Generane uno nuovo dalla dashboard.';
+      case GrpcStatus.PERMISSION_DENIED:
+        // The server says why ("PIN errato", "PIN attuale errato", a locked
+        // profile): under the pairing message a wrong PIN read as an
+        // expired pairing code.
+        if (/revoked/i.test(e.message)) {
+          return 'Dispositivo disattivato: riattivalo dalla dashboard di Mycelium.';
+        }
+        return sentence(e.message) || 'Accesso negato.';
       case GrpcStatus.RESOURCE_EXHAUSTED:
-        return 'Troppi tentativi. Riprova tra qualche minuto.';
+        return sentence(e.message) || 'Troppi tentativi. Riprova tra qualche minuto.';
       default:
         return e.message;
     }
@@ -249,6 +267,15 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     setPhase('connect');
   }, [save, session]);
 
+  const sessionExpired = useCallback(async () => {
+    mycelium.creds.jwt = '';
+    mycelium.setProfile('');
+    setLanguageProfile('');
+    setProfile(null);
+    await save({...emptySession(), deviceId: session.deviceId, serverInput: session.serverInput});
+    setPhase('pairing');
+  }, [save, session]);
+
   return (
     <Ctx.Provider
       value={{
@@ -262,6 +289,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         forgetDevice,
         profileDeleted,
         changeServer,
+        sessionExpired,
         updateProfile,
         setDefaultProfile,
       }}>
