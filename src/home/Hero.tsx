@@ -126,7 +126,7 @@ interface Layer {
  * it drops its download), so moving on quickly never leaves a queue of
  * fanart the last card has to wait behind.
  */
-const HeroBackground = memo(function HeroBackground({url, W}: {url: string; W: number}) {
+const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W: number; H: number}) {
   const [layers, setLayers] = useState<Layer[]>([]);
 
   useEffect(() => {
@@ -169,7 +169,9 @@ const HeroBackground = memo(function HeroBackground({url, W}: {url: string; W: n
         <Animated.Image
           key={layer.url}
           source={{uri: backdropSrc(layer.url, Math.round(W), true)}}
-          style={[StyleSheet.absoluteFill, {opacity: layer.opacity}]}
+          // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
+          // than the screen at its own size, a framed picture top right.
+          style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}
           resizeMode="cover"
           onLoad={() => onLoad(layer)}
           onError={() => setLayers(ls => ls.filter(l => l !== layer))}
@@ -212,7 +214,7 @@ export const Hero = memo(function Hero({item, L}: {item: HeroItem | null; L: Hom
   const left = L.hPad;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <HeroBackground url={item?.background ?? ''} W={L.W} />
+      <HeroBackground url={item?.background ?? ''} W={L.W} H={L.H} />
       {/* Same three layers as shell.dart / HomeHeroBackground. */}
       <Gradient name="heroFade" direction="toBottom" />
       <Gradient name="heroVignette" direction="toRight" />

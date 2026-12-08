@@ -11,10 +11,12 @@ import {DetailsScreen} from '../details/DetailsScreen';
 import {LivePopup} from '../details/LivePopup';
 import {pluginSupportsDownload} from '../downloads/format';
 import {PlayerScreen} from '../player/PlayerScreen';
+import {ErrorBoundary} from '../components/ErrorBoundary';
 import {emptyRequest, PlayRequest, requestFromCw} from '../player/session';
 import {ContextMenu, MenuAction} from '../components/ContextMenu';
 import {FocusButton} from '../components/FocusButton';
 import {MediaInfoPopup} from '../details/MediaInfoPopup';
+import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import {mycelium} from '../core/api';
 import {fetchContinueWatching} from '../core/cwOffline';
 import {canSave, myList, myListItemFrom, myListMessage, useMyList} from '../core/myList';
@@ -67,7 +69,7 @@ function menuTitle(card: CardModel): string {
 }
 
 export function HomeScreen() {
-  const {profile, exitProfile} = useAuth();
+  const {profile, exitProfile, sessionExpired} = useAuth();
   const L = useHomeLayout();
   const keplerBack = useKeplerBackHandler();
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
@@ -99,6 +101,8 @@ export function HomeScreen() {
   const [menu, setMenu] = useState<{card: CardModel; def?: CatalogDef} | null>(null);
   const [info, setInfo] = useState<CardModel | null>(null);
   const lastBack = useRef(0);
+  /** The card focus is on in the home's active row (PluginHome). */
+  const cardIndex = useRef(0);
 
   const prefs = useMemo(() => parsePluginPrefs(profile?.preferencesJson ?? ''), [profile]);
   const {supported: myListSupported} = useMyList();
@@ -121,10 +125,15 @@ export function HomeScreen() {
       prefetchPluginIcons(list.map(p => p.pluginId));
       setCw(items);
     } catch (e) {
+      // The device's token is no longer valid: re-pair, "Riprova" can't help.
+      if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
+        sessionExpired();
+        return;
+      }
       setError(errorText(e));
       setPlugins([]);
     }
-  }, [prefs]);
+  }, [prefs, sessionExpired]);
 
   useEffect(() => {
     load();
@@ -430,6 +439,12 @@ export function HomeScreen() {
         keplerBack.exitApp();
         return true;
       }
+      // Deep in a row, Back goes home first: back to its first card (a
+      // long single-row plugin took ages of ← to reach the menu), with the
+      // exit prompt already up, so one more press leaves.
+      if (cardIndex.current > 0) {
+        setRefocus(r => ({token: r.token + 1, restore: false}));
+      }
       lastBack.current = now;
       setToast('Premi di nuovo per uscire');
       return true;
@@ -526,6 +541,7 @@ export function HomeScreen() {
           onOpenItem={openItem}
           onCardMenu={openMenu}
           onEmptyChange={setPageEmpty}
+          cardIndex={cardIndex}
         />
       ) : (
         <NotReady plugin={plugin} />
@@ -595,49 +611,55 @@ export function HomeScreen() {
         />
       ) : null}
       {fullSearch && ready ? (
-        <SearchScreen
-          plugin={plugin}
-          initialQuery={fullSearch.query}
-          covered={stack.length > 0 || !!player || !!live}
-          onClose={closeFullSearch}
-          onOpenItem={openItem}
-        />
+        <ErrorBoundary name="search" onReset={closeFullSearch}>
+          <SearchScreen
+            plugin={plugin}
+            initialQuery={fullSearch.query}
+            covered={stack.length > 0 || !!player || !!live}
+            onClose={closeFullSearch}
+            onOpenItem={openItem}
+          />
+        </ErrorBoundary>
       ) : null}
       {stack.length ? (
-        <DetailsScreen
-          key={`${stack.length}:${stack[stack.length - 1].mediaId}`}
-          target={stack[stack.length - 1]}
-          cw={cw}
-          onBack={popDetails}
-          onOpen={openItem}
-          onPlay={setPlayer}
-          refocus={detailsRefocus}
-          covered={!!player || !!live}
-          onToast={setToast}
-          canDownload={pluginSupportsDownload(plugins.find(p => p.pluginId === stack[stack.length - 1].pluginId))}
-        />
+        <ErrorBoundary key={`eb${stack.length}`} name="details" onReset={popDetails}>
+          <DetailsScreen
+            key={`${stack.length}:${stack[stack.length - 1].mediaId}`}
+            target={stack[stack.length - 1]}
+            cw={cw}
+            onBack={popDetails}
+            onOpen={openItem}
+            onPlay={setPlayer}
+            refocus={detailsRefocus}
+            covered={!!player || !!live}
+            onToast={setToast}
+            canDownload={pluginSupportsDownload(plugins.find(p => p.pluginId === stack[stack.length - 1].pluginId))}
+          />
+        </ErrorBoundary>
       ) : null}
       {live?.item ? (
-        <LivePopup
-          pluginId={live.pluginId}
-          item={live.item}
-          onClose={closeLive}
-          onPlay={(src, all) => {
-            const it = live.item!;
-            setLive(null);
-            setPlayer(
-              emptyRequest({
-                pluginId: live.pluginId,
-                streamId: src.id,
-                sourceLabel: src.label,
-                title: it.title,
-                poster: it.posterUrl,
-                isLive: true,
-                sources: all,
-              }),
-            );
-          }}
-        />
+        <ErrorBoundary name="live" onReset={() => setLive(null)}>
+          <LivePopup
+            pluginId={live.pluginId}
+            item={live.item}
+            onClose={closeLive}
+            onPlay={(src, all) => {
+              const it = live.item!;
+              setLive(null);
+              setPlayer(
+                emptyRequest({
+                  pluginId: live.pluginId,
+                  streamId: src.id,
+                  sourceLabel: src.label,
+                  title: it.title,
+                  poster: it.posterUrl,
+                  isLive: true,
+                  sources: all,
+                }),
+              );
+            }}
+          />
+        </ErrorBoundary>
       ) : null}
       {menu && menuActions.length ? (
         <ContextMenu
@@ -662,16 +684,18 @@ export function HomeScreen() {
         />
       ) : null}
       {player ? (
-        <PlayerScreen
-          key={player.streamId}
-          request={player}
-          onExit={closePlayer}
-          onOpenEpisode={target => {
-            refreshCw();
-            setPlayer(null);
-            setStack(st => [...st, target]);
-          }}
-        />
+        <ErrorBoundary key={`eb${player.streamId}`} name="player" onReset={closePlayer}>
+          <PlayerScreen
+            key={player.streamId}
+            request={player}
+            onExit={closePlayer}
+            onOpenEpisode={target => {
+              refreshCw();
+              setPlayer(null);
+              setStack(st => [...st, target]);
+            }}
+          />
+        </ErrorBoundary>
       ) : null}
       {toast && !settingsOpen ? (
         <View style={styles.toast} pointerEvents="none">

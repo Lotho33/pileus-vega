@@ -91,7 +91,7 @@ export const PosterCard = memo(
         {p.card.image ? (
           <Image
             source={{uri: posterSrc(p.card.image, Math.round(p.width), true)}}
-            style={StyleSheet.absoluteFill}
+            style={[StyleSheet.absoluteFill, {width: p.width, height: p.height}]}
             resizeMode="cover"
           />
         ) : (
@@ -179,7 +179,7 @@ export const LandscapeCard = memo(
         {c.image ? (
           <Image
             source={{uri: posterSrc(c.image, Math.round(p.width), true)}}
-            style={StyleSheet.absoluteFill}
+            style={[StyleSheet.absoluteFill, {width: p.width, height: p.height}]}
             resizeMode="cover"
           />
         ) : (

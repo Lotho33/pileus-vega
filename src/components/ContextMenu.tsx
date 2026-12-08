@@ -24,7 +24,7 @@ const DESTRUCTIVE = '#EF4444';
 // After the opening key's release (the press it triggers lands around it),
 // or this long at most if that key-up never shows up.
 const ARM_AFTER_KEYUP_MS = 150;
-const ARM_FALLBACK_MS = 3000;
+const ARM_FALLBACK_MS = 1200;
 
 function MenuRow({action, first, armed}: {action: MenuAction; first: boolean; armed: () => boolean}) {
   const ref = useRef<View>(null);
@@ -93,8 +93,12 @@ export function ContextMenu({
     };
   }, []);
   useTVEventHandler(evt => {
-    if (!armedRef.current && evt.eventType === 'select' && evt.eventKeyAction === 1) {
-      arm(ARM_AFTER_KEYUP_MS);
+    // Vega names OK 'enter' ('select' elsewhere): matching only 'select',
+    // the key-up was never seen and the rows stayed dead for the 3 s fallback.
+    // While OK is still held its repeats keep pushing the fallback back:
+    // otherwise it ran out mid-hold and the next repeat pressed the first row.
+    if (!armedRef.current && (evt.eventType === 'select' || evt.eventType === 'enter')) {
+      arm(evt.eventKeyAction === 1 ? ARM_AFTER_KEYUP_MS : ARM_FALLBACK_MS);
     }
   });
   const armed = () => armedRef.current;

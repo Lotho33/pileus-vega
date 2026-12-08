@@ -114,6 +114,7 @@ export function PluginHome({
   onOpenItem,
   onCardMenu,
   onEmptyChange,
+  cardIndex,
 }: {
   plugin: PluginInfo;
   catalogs: CatalogDef[];
@@ -135,6 +136,8 @@ export function PluginHome({
   onCardMenu: (card: CardModel, def?: CatalogDef) => void;
   /** The page turned into (or out of) "Nessun contenuto". */
   onEmptyChange?: (empty: boolean) => void;
+  /** Kept up to date with the card focus is on in the active row (Back). */
+  cardIndex?: React.MutableRefObject<number>;
 }) {
   // The plugin's rows, with "Nuovi episodi" second (core/newEpisodes.ts).
   const catalogs = useMemo(() => withNewEpisodesRow(pluginCatalogs), [pluginCatalogs]);
@@ -189,6 +192,15 @@ export function PluginHome({
   const setHero = heroStore.set;
   const heroTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusedIndex = useRef(0);
+  // Mirrored for HomeScreen's Back (cardIndex), through a ref so the
+  // callbacks below don't depend on the prop.
+  const mirror = useRef(cardIndex);
+  mirror.current = cardIndex;
+  useEffect(() => {
+    if (mirror.current) {
+      mirror.current.current = 0;
+    }
+  }, []);
 
   // The card the hero is (or is about to be) showing: a CW details lookup
   // only lands while it's still that card.
@@ -427,6 +439,9 @@ export function PluginHome({
     }
     const index = Math.min(focusedIndex.current, cards.length - 1);
     focusedIndex.current = index;
+    if (mirror.current) {
+      mirror.current.current = focusedIndex.current;
+    }
     commitHero(cards[index]);
   }, [cards, commitHero]);
   useEffect(
@@ -468,6 +483,9 @@ export function PluginHome({
   const onFocusCard = useCallback(
     (index: number, held: boolean) => {
       focusedIndex.current = index;
+      if (mirror.current) {
+        mirror.current.current = focusedIndex.current;
+      }
       const card = cards[index];
       cancelWarm.current();
       const entry = card?.open.cw;
@@ -497,6 +515,9 @@ export function PluginHome({
         return;
       }
       focusedIndex.current = 0;
+      if (mirror.current) {
+        mirror.current.current = focusedIndex.current;
+      }
       setRowId(next.id);
       const s = next.def ? stateRef.current[next.def.id] : undefined;
       const first = next.id === 'cw' ? cwCards[0] : s?.cards[0];
@@ -641,7 +662,7 @@ export function PluginHome({
           />
         ) : (
           // _SkeletonRow in continue_watching.dart, not a spinner.
-          <RowSkeleton L={L} landscape={row?.variant === 'landscape' || row?.variant === 'live'} />
+          <RowSkeleton L={L} variant={row?.variant === 'landscape' || row?.variant === 'live' ? row.variant : 'poster'} />
         )}
       </View>
     </View>

@@ -24,7 +24,7 @@ import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
 import {focusSoon, requestFocus, SETTLE_MS} from '../core/focus';
-import {shouldLoadMore} from '../core/paging';
+import {fillsAtOnce, shouldLoadMore} from '../core/paging';
 import {RANK_IMAGE_WIDTH, rankedSlotWidth} from '../core/ranking';
 import * as perf from '../core/perf';
 import {LandscapeCard, LiveCard, PosterCard} from './Cards';
@@ -368,6 +368,23 @@ export function CarouselRow(p: Props) {
     }
   };
 
+  // Not only when focus moves. A row shorter than a screen and a half shows
+  // its loading card from the start: ask for the next page now. And when a
+  // page lands while focus still sits within LOAD_AHEAD_ITEMS of the new
+  // end, ask for the one after it straight away — waiting for the next key
+  // left the spinner card turning with nothing in flight.
+  const more = p.loadMore;
+  useEffect(() => {
+    if (!more) {
+      return;
+    }
+    const s = {count: p.cards.length, hasMore: true, loading: more.loading, failed: more.failed};
+    if (fillsAtOnce(s, VISIBLE) || (settled.current && shouldLoadMore(s, current.current))) {
+      more.onLoad();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.cards.length, more?.loading, more?.failed, !!more]);
+
   return (
     <View style={[styles.wrap, {height: h * 1.2 + (p.captionFs ? captionBlock(p.captionFs) : 0)}]}>
       <FlatList
@@ -439,28 +456,32 @@ export function CarouselRow(p: Props) {
         ListFooterComponent={
           p.loadMore ? (
             <TVFocusGuideView style={[styles.cell, {width: stride}]} trapFocusLeft trapFocusRight>
-              <LoadMoreCard
-                ref={moreRef}
-                width={w}
-                height={h}
-                failed={p.loadMore.failed}
-                onFocus={() => {
-                  if (strayFocus(p.cards.length)) {
-                    return;
-                  }
-                  focused(p.cards.length);
-                  if (p.isInactive()) {
-                    return;
-                  }
-                  onTrailing.current = true;
-                  slideTo(p.cards.length, !isHeld());
-                  maybeLoadMore(p.cards.length);
-                }}
-                onBlur={() => {
-                  inRow.current = false;
-                }}
-                onPress={p.loadMore.onLoad}
-              />
+              {/* Laid out like a card, caption room and all: on its own it
+                  sat centred against the poster and its title together. */}
+              <View style={{width: w, height: h + (p.captionFs ? captionBlock(p.captionFs) : 0)}}>
+                <LoadMoreCard
+                  ref={moreRef}
+                  width={w}
+                  height={h}
+                  failed={p.loadMore.failed}
+                  onFocus={() => {
+                    if (strayFocus(p.cards.length)) {
+                      return;
+                    }
+                    focused(p.cards.length);
+                    if (p.isInactive()) {
+                      return;
+                    }
+                    onTrailing.current = true;
+                    slideTo(p.cards.length, !isHeld());
+                    maybeLoadMore(p.cards.length);
+                  }}
+                  onBlur={() => {
+                    inRow.current = false;
+                  }}
+                  onPress={p.loadMore.onLoad}
+                />
+              </View>
             </TVFocusGuideView>
           ) : null
         }

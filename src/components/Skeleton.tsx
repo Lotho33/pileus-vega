@@ -1,13 +1,15 @@
 // Loading placeholders shaped like what's coming (pileus-player
-// shared/widgets/skeleton.dart): flat boxes in one color, no shimmer, instead
-// of a spinner on an empty screen.
+// shared/widgets/skeleton.dart): boxes in one color instead of a spinner on
+// an empty screen. They breathe slowly (one shared loop on the native
+// driver, every box in step): flat, they read as a broken page rather than
+// one on its way.
 //
 // Sizes: skeleton.dart's DetailsSkeleton works in `height / 1080` units, the
 // same 1080p pixels as px(); the home row's box radius (continue_watching
 // _SkeletonRow, 12 on Flutter's 540-tall TV canvas) is 24 of them.
 
 import React, {useEffect, useRef} from 'react';
-import {Pressable, StyleSheet, View, ViewStyle} from 'react-native';
+import {Animated, Easing, Pressable, StyleSheet, View, ViewStyle} from 'react-native';
 import {focusSoon} from '../core/focus';
 import {homeRowLayout, HomeLayout} from '../home/layout';
 import {px} from '../theme';
@@ -20,14 +22,49 @@ export function SkeletonBox({width, height, radius = px(6), style}: {
   radius?: number;
   style?: ViewStyle;
 }) {
-  return <View style={[{width, height, borderRadius: radius, backgroundColor: SKELETON_COLOR}, style]} />;
+  usePulse();
+  return (
+    <Animated.View
+      style={[{width, height, borderRadius: radius, backgroundColor: SKELETON_COLOR, opacity: pulse}, style]}
+    />
+  );
 }
 
-/** A home row while its first page loads: poster-shaped boxes. */
-export function RowSkeleton({L: home, landscape}: {L: HomeLayout; landscape?: boolean}) {
-  const L = homeRowLayout(home, landscape ? 'landscape' : 'poster');
-  const w = Math.round(landscape ? L.landscapeW : L.posterW);
-  const h = Math.round(L.posterH);
+// One loop for every box on screen, running only while some are mounted.
+const pulse = new Animated.Value(1);
+let pulseUsers = 0;
+let pulseLoop: Animated.CompositeAnimation | null = null;
+
+function usePulse() {
+  useEffect(() => {
+    pulseUsers++;
+    if (!pulseLoop) {
+      const half = (to: number) =>
+        Animated.timing(pulse, {toValue: to, duration: 800, easing: Easing.inOut(Easing.quad), useNativeDriver: true});
+      pulseLoop = Animated.loop(Animated.sequence([half(0.45), half(1)]));
+      pulseLoop.start();
+    }
+    return () => {
+      pulseUsers--;
+      if (pulseUsers === 0 && pulseLoop) {
+        pulseLoop.stop();
+        pulseLoop = null;
+        pulse.setValue(1);
+      }
+    };
+  }, []);
+}
+
+/**
+ * A home row while its first page loads: boxes the size and spacing of the
+ * row's own cards (CarouselRow), so nothing jumps when they come in. A live
+ * row's skeleton used Continue Watching's cards, wider and taller than its
+ * three-across ones.
+ */
+export function RowSkeleton({L: home, variant = 'poster'}: {L: HomeLayout; variant?: 'poster' | 'landscape' | 'live'}) {
+  const L = homeRowLayout(home, variant);
+  const w = Math.round(variant === 'live' ? L.liveW : variant === 'landscape' ? L.landscapeW : L.posterW);
+  const h = Math.round(variant === 'live' ? L.liveH : L.posterH);
   const gap = Math.round(L.gap);
   const n = Math.max(1, Math.ceil((L.W - L.hPad) / (w + gap)));
   return (

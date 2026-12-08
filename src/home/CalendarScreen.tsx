@@ -317,7 +317,7 @@ const Row = React.forwardRef<View, {s: number; entry: CalendarEntry; pluginName:
           {poster ? (
             <Image
               source={{uri: posterSrc(poster, Math.round(thumbW), true)}}
-              style={[StyleSheet.absoluteFill, dim && styles.dim]}
+              style={[StyleSheet.absoluteFill, {width: thumbW, height: thumbH}, dim && styles.dim]}
               resizeMode="cover"
             />
           ) : null}

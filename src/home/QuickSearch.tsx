@@ -230,10 +230,11 @@ export function QuickSearch({
     }
   }, [open, plugin.pluginId]);
 
-  const barH = L.H * 0.052;
-  const pad = L.H * (21.6 / 1080);
-  const collapsedW = Math.min(620, Math.max(320, L.W * 0.3));
-  const expandedW = Math.min(Math.min(1200, Math.max(700, L.W * 0.6)), L.W - L.hPad * 2);
+  // Whole pixels, so the bar's edges land on the screen's.
+  const barH = Math.round(L.H * 0.052);
+  const pad = Math.round(L.H * (21.6 / 1080));
+  const collapsedW = Math.round(Math.min(620, Math.max(320, L.W * 0.3)));
+  const expandedW = Math.round(Math.min(Math.min(1200, Math.max(700, L.W * 0.6)), L.W - L.hPad * 2));
   const innerW = expandedW - pad * 2;
 
   // Closing forgets the query, like _dismiss() in the Flutter app.
@@ -299,18 +300,24 @@ export function QuickSearch({
   };
 
   const label = plugin.name || plugin.pluginId;
+  // The outline is a fill one pixel larger behind the bar, not a border:
+  // Vega drew a border inset from the background, whose corners then poked
+  // out past the rounded outline.
   const bar = (
-    <View style={[styles.bar, open && styles.barOpen, {height: barH, paddingHorizontal: barH * 0.28}]}>
-      <Icon name="search" size={barH * 0.42} color={open ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.85)'} />
-      <Text
-        style={[
-          styles.barText,
-          !query && (open ? styles.barPlaceholder : styles.barPlaceholderClosed),
-          {fontSize: barH * 0.32, marginLeft: barH * 0.2}]}
-        numberOfLines={1}>
-        {query || `Cerca in ${label}…`}
-        {open ? <Text style={styles.caret}>|</Text> : null}
-      </Text>
+    <View style={[styles.barOutline, open && styles.barOutlineOpen]}>
+      <View style={[styles.bar, open && styles.barOpen, {height: barH - 2, paddingHorizontal: barH * 0.28}]}>
+        <Icon name="search" size={barH * 0.42} color={open ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.85)'} />
+        <Text
+          style={[
+            styles.barText,
+            !query && (open ? styles.barPlaceholder : styles.barPlaceholderClosed),
+            {fontSize: barH * 0.32, marginLeft: barH * 0.2},
+          ]}
+          numberOfLines={1}>
+          {query || `Cerca in ${label}…`}
+          {open ? <Text style={styles.caret}>|</Text> : null}
+        </Text>
+      </View>
     </View>
   );
 
@@ -388,18 +395,22 @@ const styles = scaledStyles({
   panel: {borderRadius: 16, backgroundColor: 'rgba(16,16,24,0.95)'},
   barRow: {flexDirection: 'row', alignItems: 'center'},
   flex: {flex: 1},
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  barOutline: {
+    padding: 1,
     borderRadius: 10,
-    borderWidth: 1,
     // Closed, on the home, lifted off the page with the app's neutrals
     // (search_bar.dart): surface2 lightened, a brighter outline, icon and
     // hint — not the accent, which means focus. Open, plain again.
-    borderColor: 'rgba(242,242,240,0.28)',
+    backgroundColor: 'rgba(242,242,240,0.28)',
+  },
+  barOutlineOpen: {backgroundColor: 'rgba(242,242,240,0.20)'},
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 9,
     backgroundColor: '#2C2C3F',
   },
-  barOpen: {borderColor: 'rgba(242,242,240,0.20)', backgroundColor: '#1E1E2E'},
+  barOpen: {backgroundColor: '#1E1E2E'},
   barText: {flex: 1, color: colors.textHigh},
   barPlaceholder: {color: 'rgba(242,242,240,0.4)'},
   barPlaceholderClosed: {color: 'rgba(242,242,240,0.65)'},
