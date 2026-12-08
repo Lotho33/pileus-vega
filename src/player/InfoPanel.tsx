@@ -46,7 +46,7 @@ export function InfoPanel({
     if (t === 'down' || t === 'up') {
       offset.current = Math.max(0, offset.current + (t === 'down' ? 1 : -1) * height * 0.12);
       scroll.current?.scrollTo({y: offset.current, animated: true});
-    } else if (t === 'select' || t === 'info' || t === 'menu') {
+    } else if (t === 'select' || t === 'enter' || t === 'info' || t === 'menu') {
       onClose();
     }
   });

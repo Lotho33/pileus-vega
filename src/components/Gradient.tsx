@@ -103,21 +103,36 @@ export function Gradient({
   style?: StyleProp<ImageStyle>;
 }) {
   const [failed, setFailed] = useState(false);
+  // The image gets its size in pixels from a view that fills the parent:
+  // as width/height "100%" Vega sized it to the parent's padded content, so
+  // under the player's top bar (64 px of side padding) a strip on the right
+  // was left without the fade.
+  const [size, setSize] = useState<{width: number; height: number} | null>(null);
   const stops = useMemo(() => stopsOf(name), [name]);
   if (failed) {
     return <Bands stops={stops} direction={direction} style={style as StyleProp<ViewStyle>} />;
   }
   return (
-    <Image
-      source={GRADIENT_ASSETS[name][direction === 'toRight' ? 'h' : 'v']}
-      resizeMode="stretch"
-      fadeDuration={0}
-      onError={() => {
-        console.warn(`pileus: gradient ${name}/${direction} failed to load, using bands`);
-        setFailed(true);
-      }}
-      style={[StyleSheet.absoluteFill, styles.image, style]}
-    />
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, style as StyleProp<ViewStyle>]}
+      onLayout={e => {
+        const {width, height} = e.nativeEvent.layout;
+        setSize(s => (s && s.width === width && s.height === height ? s : {width, height}));
+      }}>
+      {size ? (
+        <Image
+          source={GRADIENT_ASSETS[name][direction === 'toRight' ? 'h' : 'v']}
+          resizeMode="stretch"
+          fadeDuration={0}
+          onError={() => {
+            console.warn(`pileus: gradient ${name}/${direction} failed to load, using bands`);
+            setFailed(true);
+          }}
+          style={{width: size.width, height: size.height}}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -125,5 +140,4 @@ const styles = scaledStyles({
   row: {flexDirection: 'row'},
   column: {flexDirection: 'column'},
   band: {flex: 1},
-  image: {width: '100%', height: '100%'},
 });

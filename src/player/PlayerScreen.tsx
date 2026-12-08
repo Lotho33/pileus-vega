@@ -26,12 +26,18 @@ import React, {forwardRef, memo, useCallback, useEffect, useMemo, useRef, useSta
 import {Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {Text} from '../components/Text';
 import {MetaWithKind} from '../components/MetaWithKind';
-import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
+import {
+  TVFocusGuideView,
+  useKeplerAppStateManager,
+  useKeplerBackHandler,
+  useTVEventHandler,
+} from '@amazon-devices/react-native-kepler';
 import {KeplerCaptionsView, KeplerVideoSurfaceView} from '@amazon-devices/react-native-w3cmedia';
 import {FocusButton} from '../components/FocusButton';
 import {Gradient} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
+import {numberingOf} from '../core/episodeNumbering';
 import {deleteProgress, updateProgress} from '../core/cwOffline';
 import {focusSoon} from '../core/focus';
 import * as perf from '../core/perf';
@@ -40,7 +46,8 @@ import {backdropSrc} from '../core/images';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
 import {useAuth} from '../state/auth';
 import {colors, px, scaledStyles} from '../theme';
-import {PlayerEngine, Track} from './engine';
+import {MediaKeyActions, PlayerEngine, Track} from './engine';
+import {episodeBadge} from '../home/model';
 import type {OpenTarget} from '../home/model';
 import type {ResolveResponse} from '../gen/media';
 import {
@@ -221,6 +228,7 @@ export function PlayerScreen({
   // Play → first frame, for the profiling summary.
   const firstFrame = useRef<(() => void) | null>(null);
   const keplerBack = useKeplerBackHandler();
+  const appState = useKeplerAppStateManager();
   const [req, setReq] = useState(request);
   const [phase, setPhase] = useState<Phase>({kind: 'resolving', message: ''});
   const [paused, setPaused] = useState(false);
@@ -376,7 +384,18 @@ export function PlayerScreen({
           const e = new PlayerEngine();
           await e.init();
           engine.current = e;
+          // Through a ref: the handler outlives this render's callbacks.
+          e.attachMediaControls(appState.getComponentInstance(), {
+            play: () => mediaKeys.current.play(),
+            pause: () => mediaKeys.current.pause(),
+            toggle: () => mediaKeys.current.toggle(),
+            seekBy: (d, sec) => mediaKeys.current.seekBy(d, sec),
+            seekTo: sec => mediaKeys.current.seekTo(sec),
+            next: () => mediaKeys.current.next(),
+            previous: () => mediaKeys.current.previous(),
+          });
           e.setRate(speedRef.current);
+          e.setMuted(mutedRef.current);
           if (surfaceHandle.current) {
             e.setSurface(surfaceHandle.current);
           }
@@ -489,7 +508,7 @@ export function PlayerScreen({
         }
       }
     },
-    [flushProgress, onExit, audioPref, playingElsewhere],
+    [flushProgress, onExit, audioPref, playingElsewhere, appState],
   );
 
   failoverRef.current = () => {
@@ -811,6 +830,16 @@ export function PlayerScreen({
     }
   }, [overlay, panel, phase.kind]);
 
+  // A live can't be paused: the sound can at least go off. Kept across a
+  // "Riavvia" (a new engine) through the ref.
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const toggleMute = useCallback(() => {
+    mutedRef.current = !mutedRef.current;
+    engine.current?.setMuted(mutedRef.current);
+    setMuted(mutedRef.current);
+  }, []);
+
   const togglePlay = useCallback(() => {
     const e = engine.current;
     if (!e) {
@@ -837,6 +866,47 @@ export function PlayerScreen({
     },
     [req.isLive, bumpOverlay],
   );
+
+  // The remote's media keys (engine.attachMediaControls): ⏯ like OK,
+  // ⏪/⏩ like ←/→ (10 s a press, or what the system asks), ⏮/⏭ the
+  // previous/next episode.
+  const mediaKeys = useRef<MediaKeyActions>(null as unknown as MediaKeyActions);
+  mediaKeys.current = {
+    play: () => {
+      if (engine.current?.paused) {
+        togglePlay();
+      } else {
+        bumpOverlay();
+      }
+    },
+    pause: () => {
+      if (engine.current && !engine.current.paused) {
+        togglePlay();
+      } else {
+        bumpOverlay();
+      }
+    },
+    // ⏯ on a live, which can't pause, turns the sound off and on.
+    toggle: () => (reqRef.current.isLive ? toggleMute() : togglePlay()),
+    seekBy: (dir, sec) => seekBy(dir * (sec && sec > 0 ? sec : SEEK_STEP)),
+    seekTo: sec => {
+      const e = engine.current;
+      if (e && !req.isLive) {
+        e.seek(Math.max(0, sec));
+        bumpOverlay();
+      }
+    },
+    next: () => {
+      if (hasNextEpisode(reqRef.current.nav)) {
+        goToEpisode(1);
+      }
+    },
+    previous: () => {
+      if (hasPrevEpisode(reqRef.current.nav)) {
+        goToEpisode(-1);
+      }
+    },
+  };
 
   // Skip button: the interval under the playhead, unless dismissed. On the
   // ending, with an episode after this one, it jumps there instead.
@@ -951,7 +1021,7 @@ export function PlayerScreen({
     const t = evt.eventType.toLowerCase();
     if (t === 'playpause' || t === 'play' || t === 'pause') {
       togglePlay();
-    } else if (t !== 'select') {
+    } else if (t !== 'select' && t !== 'enter') {
       bumpOverlay();
     }
   });
@@ -992,6 +1062,7 @@ export function PlayerScreen({
       genres: r.genres,
       plot: r.plot,
       isLive: r.isLive,
+      numbering: numberingOf(r.pluginId, r.parentId),
     });
     // The episode's own id when the list is known; the stream id otherwise
     // (details of a source id may not exist: the base then stays as is).
@@ -1025,7 +1096,7 @@ export function PlayerScreen({
   const progress = duration > 0 ? Math.min(1, shownPos / duration) : 0;
   const heading = req.showTitle || req.title;
   const sub = req.showTitle
-    ? [req.seasonNumber > 0 && req.episodeNumber > 0 ? `S${req.seasonNumber} · E${req.episodeNumber}` : '', req.title]
+    ? [episodeBadge(req.seasonNumber, req.episodeNumber, numberingOf(req.pluginId, req.parentId)), req.title]
         .filter(Boolean)
         .join('  ·  ')
     : req.sourceLabel;
@@ -1323,6 +1394,9 @@ export function PlayerScreen({
             ) : null}
           </View>
           <View style={styles.bottom}>
+            {/* Only the top had a scrim: on a bright live (no letterbox
+                bars) the unfocused buttons vanished into the picture. */}
+            <Gradient name="playerBottom" direction="toBottom" />
             {req.isLive ? (
               <View style={styles.liveRow}>
                 <View style={styles.liveBadge}>
@@ -1378,6 +1452,14 @@ export function PlayerScreen({
               <View style={styles.spacer} />
               {req.isLive ? (
                 <ControlButton
+                  icon={muted ? 'volumeOff' : 'volumeUp'}
+                  label={muted ? 'Audio' : 'Muto'}
+                  onPress={toggleMute}
+                  onFocus={bumpOverlay}
+                />
+              ) : null}
+              {req.isLive ? (
+                <ControlButton
                   // No pause button on a live: the overlay's focus lands here.
                   ref={paused ? undefined : playBtn}
                   icon="refresh"
@@ -1391,6 +1473,12 @@ export function PlayerScreen({
             </View>
           </View>
         </TVFocusGuideView>
+      ) : null}
+
+      {muted && !overlay && phase.kind === 'playing' ? (
+        <View style={styles.mutedBadge} pointerEvents="none">
+          <Icon name="volumeOff" size={px(30)} color={colors.textHigh} />
+        </View>
       ) : null}
 
       {showSkip && skip ? (
@@ -1645,6 +1733,14 @@ const styles = scaledStyles({
     marginTop: 12,
   },
   status: {color: colors.textMid, fontSize: 24},
+  mutedBadge: {
+    position: 'absolute',
+    top: 40,
+    right: 48,
+    padding: 12,
+    borderRadius: 30,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
   top: {
     position: 'absolute',
     left: 0,
@@ -1662,6 +1758,7 @@ const styles = scaledStyles({
     right: 0,
     bottom: 0,
     paddingHorizontal: 64,
+    paddingTop: 120,
     paddingBottom: 48,
   },
   barRow: {flexDirection: 'row', alignItems: 'center', gap: 20},
@@ -1711,7 +1808,10 @@ const styles = scaledStyles({
     gap: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(242,242,240,0.12)',
+    // Dark glass, not 12% white: a white tint vanished on a bright live
+    // picture (no letterbox bars under the row) and the gradient images
+    // barely show over the video plane.
+    backgroundColor: 'rgba(16,16,24,0.62)',
   },
   ctrlWide: {paddingHorizontal: 28},
   ctrlFocused: {backgroundColor: colors.textHigh, transform: [{scale: 1.08}]},

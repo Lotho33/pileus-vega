@@ -7,6 +7,8 @@
 // The video is drawn by a KeplerVideoSurfaceView whose handle the screen
 // hands over with setSurface().
 
+import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
+import type {IMediaControlHandlerAsync, ITimeValue} from '@amazon-devices/kepler-media-controls';
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {loadDevicePrefs} from '../core/devicePrefs';
 import {FamilyCriteria} from './adaptationSet';
@@ -59,6 +61,18 @@ export function shakaErrorText(detail: any): string {
   return detail.message || `Shaka ${code}`.trim();
 }
 
+/** What the remote's media keys do in the player (attachMediaControls). */
+export interface MediaKeyActions {
+  play: () => void;
+  pause: () => void;
+  toggle: () => void;
+  /** One step back (-1) or on (+1); `seconds` when the system names a size. */
+  seekBy: (dir: -1 | 1, seconds?: number) => void;
+  seekTo: (seconds: number) => void;
+  next: () => void;
+  previous: () => void;
+}
+
 export function isHlsUrl(url: string): boolean {
   const path = url.split('?')[0].toLowerCase();
   return path.endsWith('.m3u8') || path.includes('/playlist/');
@@ -103,6 +117,54 @@ export class PlayerEngine {
       });
     }
     this.video = v;
+  }
+
+  /**
+   * The remote's media keys (play/pause, ⏪ ⏩, ⏮ ⏭): Vega hands them to the
+   * media session in focus, never to the app as key events, and with no
+   * session claimed they did nothing ("no active session found" in the
+   * log). This claims it, with the screen's own actions.
+   */
+  async attachMediaControls(instance: IComponentInstance, a: MediaKeyActions): Promise<void> {
+    const v = this.video as any;
+    if (!v?.setMediaControlFocus) {
+      return;
+    }
+    const secs = (t?: ITimeValue) => (t ? t.seconds + t.nanoseconds / 1e9 : 0);
+    const run = (f: () => void) => async () => f();
+    const none = async () => {};
+    const handler: IMediaControlHandlerAsync = {
+      handlePlay: run(a.play),
+      handlePause: run(a.pause),
+      handleTogglePlayPause: run(a.toggle),
+      handleStop: run(a.pause),
+      handleStartOver: run(() => a.seekTo(0)),
+      handleFastForward: run(() => a.seekBy(1)),
+      handleRewind: run(() => a.seekBy(-1)),
+      handleSkipForward: async d => a.seekBy(1, secs(d)),
+      handleSkipBackward: async d => a.seekBy(-1, secs(d)),
+      handleSeek: async p => a.seekTo(secs(p)),
+      handleNext: run(a.next),
+      handlePrevious: run(a.previous),
+      handleSetPlaybackSpeed: none,
+      handleSetAudioVolume: none,
+      handleSetAudioTrack: none,
+      handleEnableTextTrack: none,
+      handleDisableTextTrack: none,
+      handleEnableShuffle: none,
+      handleSetRepeatMode: none,
+      handleSetRating: none,
+      handleGetMetadataInfo: async () => ({}) as any,
+      handleCustomAction: none,
+      // The session's state (playing, position) the system asks for: the
+      // player's own handler knows it.
+      handleGetSessionState: async id => (await v.mediaControlHandler?.handleGetSessionState?.(id)) ?? [],
+    };
+    try {
+      await v.setMediaControlFocus(instance, handler);
+    } catch (err) {
+      console.warn(`[player] media controls not available: ${err}`);
+    }
   }
 
   on(type: EngineEvent, cb: (arg?: unknown) => void): () => void {
@@ -262,6 +324,14 @@ export class PlayerEngine {
       );
     } catch {
       // No stats yet.
+    }
+  }
+
+  /** Sound off (a live can't be paused: this is how to quiet it). */
+  setMuted(muted: boolean) {
+    const v = this.video as any;
+    if (v) {
+      v.muted = muted;
     }
   }
 
