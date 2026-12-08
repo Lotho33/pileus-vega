@@ -6,6 +6,7 @@ import {LangBadge, languageBadges} from '../core/language';
 import {cardBadgeLabel, catalogItemBadge} from '../core/ranking';
 import {liveStartAt, liveWhenShort} from '../details/live';
 import type {CatalogDef, CatalogItem, ContinueWatchingItem, LogoMeta} from '../gen/media';
+import {EpisodeNumbering} from '../gen/media';
 import type {EpisodeNav} from '../player/episodes';
 
 export interface HeroItem {
@@ -178,7 +179,43 @@ export function catalogCard(pluginId: string, i: CatalogItem, variant: CardVaria
   };
 }
 
-export function episodeBadge(season: number, episode: number): string {
+/**
+ * [season] is just the block of 100 [episode] falls in, past the 100th
+ * episode: an anime numbered straight through (animeunity's GROUP_SIZE), not
+ * a season — Naruto's 350th reads "Ep. 350", not "S4 · E350".
+ */
+/**
+ * Whether `episode` counts from the series' first episode, so `season` is no
+ * season to show ("Ep. 350", not "S4 · E350"). The server says so
+ * (EpisodeNumbering, mycelium 2.0.8+); one that doesn't (UNSPECIFIED) leaves
+ * the old rule: past the 100th episode, a season equal to its block of 100
+ * (animeunity's GROUP_SIZE) is that block, not a season.
+ */
+export function isAbsoluteEpisode(
+  season: number,
+  episode: number,
+  numbering: EpisodeNumbering = EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
+): boolean {
+  if (numbering === EpisodeNumbering.EPISODE_NUMBERING_ABSOLUTE) {
+    return true;
+  }
+  if (numbering === EpisodeNumbering.EPISODE_NUMBERING_SEASONAL) {
+    return false;
+  }
+  return episode > 100 && season === Math.floor((episode - 1) / 100) + 1;
+}
+
+export function episodeBadge(
+  season: number,
+  episode: number,
+  numbering: EpisodeNumbering = EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
+): string {
+  if (episode <= 0) {
+    return '';
+  }
+  if (isAbsoluteEpisode(season, episode, numbering)) {
+    return `Ep. ${episode}`;
+  }
   if (season > 0 && episode > 0) {
     return `S${season} · E${episode}`;
   }
@@ -206,7 +243,7 @@ function remaining(secs: number): string {
 export function cwCard(i: ContinueWatchingItem): CardModel {
   // Episode title in `title`, show name in `navigation_context`.
   const show = i.navigationContext;
-  const badge = episodeBadge(i.seasonNumber, i.episodeNumber);
+  const badge = episodeBadge(i.seasonNumber, i.episodeNumber, i.episodeNumbering);
   const showOverline = !!show && show.toLowerCase() !== i.title.toLowerCase();
   const overline = showOverline ? [show, badge].filter(Boolean).join(' · ') : badge;
   const progress = i.totalTime > 0 ? Math.min(1, i.progressTime / i.totalTime) : 0;

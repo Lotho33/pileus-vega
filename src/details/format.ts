@@ -3,6 +3,7 @@
 // popup's fields and browse_screen.dart's episode-list test.
 
 import type {CatalogItem, DetailsResponse, SeasonInfo} from '../gen/media';
+import {SeasonKind} from '../gen/media';
 
 const STATUS: Record<string, string> = {
   FINISHED: 'Concluso',
@@ -36,6 +37,9 @@ export function seasonLabel(seasons: SeasonInfo[], i: number): string {
   }
   if (s.label) {
     return s.label;
+  }
+  if (s.kind === SeasonKind.SEASON_KIND_EPISODE_RANGE && s.firstEpisode > 0 && s.lastEpisode > 0) {
+    return `Ep. ${s.firstEpisode}–${s.lastEpisode}`;
   }
   return s.number > 0 ? `Stagione ${s.number}` : `Gruppo ${i + 1}`;
 }

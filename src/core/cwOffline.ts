@@ -10,6 +10,7 @@
 // the next episode" of that series.
 
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
+import {EpisodeNumbering} from '../gen/media';
 import type {ContinueWatchingItem, ProgressRequest, ProgressResponse} from '../gen/media';
 import {CwAdvanceRequest, isOffline, tryAdvanceContinueWatching} from '../player/cwAdvance';
 import {mycelium} from './api';
@@ -104,6 +105,7 @@ export function overlayQueued(items: ContinueWatchingItem[], ops: CwQueuedOp[]):
       year: r.year ?? 0,
       seasonNumber: r.seasonNumber ?? 0,
       episodeNumber: r.episodeNumber ?? 0,
+      episodeNumbering: r.episodeNumbering ?? EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
       // Watched just now: no "new episode" left to flag.
       badge: '',
     }));

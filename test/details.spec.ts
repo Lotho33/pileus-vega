@@ -8,7 +8,7 @@ import {
   relatedLists,
   seasonLabel,
 } from '../src/details/format';
-import {CatalogItem, DetailsResponse, SeasonInfo} from '../src/gen/media';
+import {CatalogItem, DetailsResponse, SeasonInfo, SeasonKind} from '../src/gen/media';
 
 const season = (o: Partial<SeasonInfo>): SeasonInfo => ({
   number: 0,
@@ -19,6 +19,9 @@ const season = (o: Partial<SeasonInfo>): SeasonInfo => ({
   episodeCount: 0,
   overview: '',
   airDate: '',
+  kind: SeasonKind.SEASON_KIND_SEASON,
+  firstEpisode: 0,
+  lastEpisode: 0,
   ...o,
 });
 

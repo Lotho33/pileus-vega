@@ -6,6 +6,8 @@
 
 import {mycelium} from '../core/api';
 import type {DetailsResponse} from '../gen/media';
+import {isAbsoluteEpisode} from '../home/model';
+import {EpisodeNumbering} from '../gen/media';
 
 export interface PlayerInfo {
   /** Big line: the film, the episode's title, or the live event. */
@@ -47,12 +49,21 @@ export function playerInfoBase(o: {
   genres?: string[];
   plot?: string;
   isLive?: boolean;
+  numbering?: EpisodeNumbering;
 }): PlayerInfo {
   const show = o.showTitle ?? '';
   const isEpisode = !!show && show !== o.title;
   const ep = o.episodeNumber ?? 0;
   const season = o.seasonNumber ?? 0;
-  const badge = o.isLive ? 'In diretta' : ep > 0 ? (season > 0 ? `S${season} · E${ep}` : `Episodio ${ep}`) : '';
+  const badge = o.isLive
+    ? 'In diretta'
+    : ep > 0
+      ? isAbsoluteEpisode(season, ep, o.numbering)
+        ? `Ep. ${ep}`
+        : season > 0
+          ? `S${season} · E${ep}`
+          : `Episodio ${ep}`
+      : '';
   const facts: string[] = [];
   if ((o.year ?? 0) > 0) {
     facts.push(`${o.year}`);

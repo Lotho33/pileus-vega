@@ -5,6 +5,15 @@ import * as auth from '../gen/auth';
 import * as media from '../gen/media';
 import {CallOptions, GrpcError, GrpcStatus, GrpcWebClient} from './grpcWeb';
 import {setImageProxyBase} from './images';
+import {noteNumbering, numberingOr} from './episodeNumbering';
+
+// A card is a series (its own id) or an episode (its show_id).
+function noteItems<T extends {items: media.CatalogItem[]}>(pluginId: string, r: T): T {
+  for (const i of r.items) {
+    noteNumbering(pluginId, i.showId || i.id, i.episodeNumbering);
+  }
+  return r;
+}
 
 export interface ServerInfo {
   name: string;
@@ -164,16 +173,33 @@ export class Mycelium {
   }
 
   createDownload(req: Partial<media.CreateDownloadRequest>) {
-    return this.rpc.unary(M + 'CreateDownload', media.CreateDownloadRequest, media.DownloadInfo, req);
+    const r = {...req, episodeNumbering: numberingOr(req.episodeNumbering, req.pluginId ?? '', req.parentId ?? '')};
+    return this.rpc.unary(M + 'CreateDownload', media.CreateDownloadRequest, media.DownloadInfo, r);
   }
 
   /** Several episodes with the same quality/track choices (season, next N). */
-  createDownloads(req: Partial<media.CreateDownloadsRequest>) {
-    return this.rpc.unary(M + 'CreateDownloads', media.CreateDownloadsRequest, media.CreateDownloadsResponse, req);
+  createDownloads(
+    req: Omit<Partial<media.CreateDownloadsRequest>, 'items'> & {
+      // Filled in here from what's known of the series when left out.
+      items?: (Omit<media.CreateDownloadItem, 'episodeNumbering'> & {episodeNumbering?: media.EpisodeNumbering})[];
+    },
+  ) {
+    const r = {
+      ...req,
+      items: (req.items ?? []).map(i => ({
+        ...i,
+        episodeNumbering: numberingOr(i.episodeNumbering, req.pluginId ?? '', i.parentId),
+      })),
+    };
+    return this.rpc.unary(M + 'CreateDownloads', media.CreateDownloadsRequest, media.CreateDownloadsResponse, r);
   }
 
-  listDownloads() {
-    return this.rpc.unary(M + 'ListDownloads', media.ListDownloadsRequest, media.ListDownloadsResponse, {});
+  async listDownloads() {
+    const r = await this.rpc.unary(M + 'ListDownloads', media.ListDownloadsRequest, media.ListDownloadsResponse, {});
+    for (const d of r.downloads) {
+      noteNumbering(d.pluginId, d.parentId, d.episodeNumbering);
+    }
+    return r;
   }
 
   cancelDownload(downloadId: string) {
@@ -226,8 +252,11 @@ export class Mycelium {
     return r.plugins;
   }
 
-  getCatalog(pluginId: string, catalogId: string, page = 1) {
-    return this.rpc.unary(M + 'GetCatalog', media.CatalogRequest, media.CatalogResponse, {pluginId, catalogId, page});
+  async getCatalog(pluginId: string, catalogId: string, page = 1) {
+    return noteItems(
+      pluginId,
+      await this.rpc.unary(M + 'GetCatalog', media.CatalogRequest, media.CatalogResponse, {pluginId, catalogId, page}),
+    );
   }
 
   async getContinueWatching(limit = 0) {
@@ -237,6 +266,9 @@ export class Mycelium {
       media.ContinueWatchingResponse,
       {limit},
     );
+    for (const i of r.items) {
+      noteNumbering(i.pluginId, i.parentId, i.episodeNumbering);
+    }
     return r.items;
   }
 
@@ -247,16 +279,38 @@ export class Mycelium {
     return r.filters;
   }
 
-  search(pluginId: string, query: string, page = 1, filters: Record<string, string> = {}) {
-    return this.rpc.unary(M + 'Search', media.SearchRequest, media.SearchResponse, {pluginId, query, page, filters});
+  async search(pluginId: string, query: string, page = 1, filters: Record<string, string> = {}) {
+    return noteItems(
+      pluginId,
+      await this.rpc.unary(M + 'Search', media.SearchRequest, media.SearchResponse, {pluginId, query, page, filters}),
+    );
   }
 
-  getDetails(pluginId: string, mediaId: string) {
-    return this.rpc.unary(M + 'GetDetails', media.DetailsRequest, media.DetailsResponse, {pluginId, mediaId});
+  async getDetails(pluginId: string, mediaId: string) {
+    const r = await this.rpc.unary(M + 'GetDetails', media.DetailsRequest, media.DetailsResponse, {pluginId, mediaId});
+    if (r.series) {
+      noteNumbering(pluginId, mediaId, r.series.episodeNumbering);
+      noteNumbering(pluginId, r.item?.id ?? '', r.series.episodeNumbering);
+    } else if (r.episode) {
+      noteNumbering(pluginId, r.item?.showId ?? '', r.episode.episodeNumbering);
+    }
+    if (r.item) {
+      noteNumbering(pluginId, r.item.showId || r.item.id, r.item.episodeNumbering);
+    }
+    return r;
   }
 
-  browse(pluginId: string, parentId: string, childId = '', page = 1) {
-    return this.rpc.unary(M + 'Browse', media.BrowseRequest, media.BrowseResponse, {pluginId, parentId, childId, page});
+  async browse(pluginId: string, parentId: string, childId = '', page = 1) {
+    const r = await this.rpc.unary(M + 'Browse', media.BrowseRequest, media.BrowseResponse, {
+      pluginId,
+      parentId,
+      childId,
+      page,
+    });
+    for (const e of r.episodes) {
+      noteNumbering(pluginId, e.showId, e.episodeNumbering);
+    }
+    return noteItems(pluginId, r);
   }
 
   async getStreams(pluginId: string, mediaId: string) {
@@ -287,7 +341,10 @@ export class Mycelium {
    * playing; claiming would refuse another device for 90 s).
    */
   updateProgress(req: Partial<media.ProgressRequest>, replay = false) {
-    return this.rpc.unary(M + 'UpdateProgress', media.ProgressRequest, media.ProgressResponse, req, {
+    // As the server last described the series: keeps "Ep. 350" on the card
+    // this write makes.
+    const r = {...req, episodeNumbering: numberingOr(req.episodeNumbering, req.pluginId ?? '', req.parentId ?? '')};
+    return this.rpc.unary(M + 'UpdateProgress', media.ProgressRequest, media.ProgressResponse, r, {
       timeoutMs: 8000,
       metadata: replay ? {'x-progress-replay': '1'} : undefined,
     });
@@ -317,17 +374,24 @@ export class Mycelium {
   /** New episodes of the series this profile follows, every plugin, newest first. */
   async getNewEpisodes() {
     const r = await this.rpc.unary(M + 'GetNewEpisodes', media.NewEpisodesRequest, media.NewEpisodesResponse, {});
+    for (const e of r.items) {
+      noteNumbering(e.pluginId, e.seriesId, e.episodeNumbering);
+    }
     return r.items;
   }
 
   /** The release calendar between two dates ("YYYY-MM-DD", inclusive), every plugin merged. */
-  getCalendar(from: string, to: string, followedOnly: boolean) {
-    return this.rpc.unary(M + 'GetCalendar', media.CalendarRequest, media.CalendarResponse, {
+  async getCalendar(from: string, to: string, followedOnly: boolean) {
+    const r = await this.rpc.unary(M + 'GetCalendar', media.CalendarRequest, media.CalendarResponse, {
       from,
       to,
       pluginId: '',
       followedOnly,
     });
+    for (const e of r.entries) {
+      noteNumbering(e.pluginId, e.seriesId, e.item?.episodeNumbering);
+    }
+    return r;
   }
 
   /** La mia lista of the active profile; '' = every plugin, newest first. */

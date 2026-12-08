@@ -11,6 +11,8 @@ import {Image, StyleSheet, View} from 'react-native';
 import {DetailsSkeleton} from '../components/Skeleton';
 import {Text} from '../components/Text';
 import {mycelium} from '../core/api';
+import {numberingOf} from '../core/episodeNumbering';
+import {episodeBadge} from '../home/model';
 import {episodeKindLabel} from '../core/episodeKind';
 import {backdropSrc} from '../core/images';
 import {batchGroups, DownloadMeta} from '../downloads/batch';
@@ -170,8 +172,8 @@ export function EpisodeScreen({
   const hPad = W * catalogHPadRatio;
   const stillW = W * 0.36;
   const metaExtra = [
-    seasonNumber > 0 && episodeNumber > 0
-      ? `S${seasonNumber} · E${episodeNumber}`
+    seasonNumber > 0
+      ? episodeBadge(seasonNumber, episodeNumber, numberingOf(pluginId, parentId))
       : episodeNumber > 0
       ? `Ep. ${episodeNumber}`
       : '',
@@ -194,7 +196,7 @@ export function EpisodeScreen({
             {still || fallbackPoster ? (
               <Image
                 source={{uri: backdropSrc(still || fallbackPoster, Math.round(stillW), true)}}
-                style={StyleSheet.absoluteFill}
+                style={[StyleSheet.absoluteFill, {width: stillW, height: (stillW * 9) / 16}]}
                 resizeMode={still ? 'cover' : 'contain'}
               />
             ) : null}

@@ -10,6 +10,39 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 export const protobufPackage = "mycelium";
 
 /**
+ * EpisodeNumbering says how a series counts its episodes, so a client can
+ * label them without guessing. Set by the plugin on the series (details) and
+ * carried by everything that shows an episode number on its own (cards,
+ * continue watching, new episodes, downloads).
+ *   SEASONAL: episode_number restarts in each season — "S2 · E5".
+ *   ABSOLUTE: episode_number counts from the first episode of the series and
+ *     season_number is only the index of a block of episodes (SeasonInfo of
+ *     kind EPISODE_RANGE), not a season: show "Ep. 350", not "S4 · E350".
+ *   UNSPECIFIED: the plugin didn't say (older servers and plugins): the
+ *     client keeps its own rule.
+ */
+export enum EpisodeNumbering {
+  EPISODE_NUMBERING_UNSPECIFIED = 0,
+  EPISODE_NUMBERING_SEASONAL = 1,
+  EPISODE_NUMBERING_ABSOLUTE = 2,
+  UNRECOGNIZED = -1,
+}
+
+/**
+ * SeasonKind: what a SeasonInfo stands for.
+ *   SEASON: a real season (the default).
+ *   EPISODE_RANGE: a block of episodes of a series numbered ABSOLUTE
+ *     (first_episode..last_episode), used to page a long series. Its number
+ *     is still the block's index (1, 2, 3…), the same value the episodes'
+ *     season_number carries.
+ */
+export enum SeasonKind {
+  SEASON_KIND_SEASON = 0,
+  SEASON_KIND_EPISODE_RANGE = 1,
+  UNRECOGNIZED = -1,
+}
+
+/**
  * CatalogItem is the lightweight tile object used in catalog/search/browse.
  * Rich per-type metadata lives in DetailsResponse.details (oneof typed messages).
  * Lua plugins must return JSON with these exact field names.
@@ -56,6 +89,8 @@ export interface CatalogItem {
    * they don't know.
    */
   badge: string;
+  /** For an episode, or a series card: see EpisodeNumbering. */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface CatalogItem_ExtraEntry {
@@ -119,6 +154,7 @@ export interface EpisodeInfo {
    * this episode — "" / "both" (nothing to flag), "ita", "jap", "eng".
    */
   extra: { [key: string]: string };
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface EpisodeInfo_ExtraEntry {
@@ -138,6 +174,13 @@ export interface SeasonInfo {
   overview: string;
   /** "YYYY-MM-DD" */
   airDate: string;
+  kind: SeasonKind;
+  /**
+   * EPISODE_RANGE: the first and last episode of the block (absolute
+   * numbers, inclusive); 0 when unknown. Unset for a real season.
+   */
+  firstEpisode: number;
+  lastEpisode: number;
 }
 
 export interface CatalogRequest {
@@ -233,6 +276,8 @@ export interface LatestEpisode {
   episodeNumber: number;
   /** ISO 8601 date, when known */
   airDate: string;
+  /** the series' (SeriesDetails.episode_numbering) */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface SeriesDetails {
@@ -264,7 +309,14 @@ export interface SeriesDetails {
    * The latest episode out (unset when the plugin doesn't say): lets the
    * server tell a profile following the series that a new one is there.
    */
-  latestEpisode: LatestEpisode | undefined;
+  latestEpisode:
+    | LatestEpisode
+    | undefined;
+  /**
+   * How the episodes are numbered (see EpisodeNumbering). With ABSOLUTE the
+   * seasons are blocks of episodes (SeasonInfo.kind EPISODE_RANGE).
+   */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface EpisodeDetails {
@@ -280,6 +332,7 @@ export interface EpisodeDetails {
   showId: string;
   guestStars: string[];
   directors: string[];
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface LiveDetails {
@@ -479,6 +532,11 @@ export interface ProgressRequest {
    */
   seasonNumber: number;
   episodeNumber: number;
+  /**
+   * The series' SeriesDetails.episode_numbering. Same merge-on-conflict
+   * rule: UNSPECIFIED leaves the stored value untouched.
+   */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface ProgressResponse {
@@ -552,6 +610,8 @@ export interface ContinueWatchingItem {
    * watched it (see GetNewEpisodes); empty otherwise.
    */
   badge: string;
+  /** As last sent with ProgressRequest; UNSPECIFIED when never sent. */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface ContinueWatchingRequest {
@@ -808,6 +868,8 @@ export interface CreateDownloadRequest {
    * with a better one.
    */
   upgradeIfBetter: boolean;
+  /** how to label season/episode */
+  episodeNumbering: EpisodeNumbering;
 }
 
 /**
@@ -825,6 +887,7 @@ export interface CreateDownloadItem {
   poster: string;
   seasonNumber: number;
   episodeNumber: number;
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface CreateDownloadsRequest {
@@ -887,6 +950,8 @@ export interface DownloadInfo {
   shared: boolean;
   /** AckDownloadFetched was called for it */
   fetched: boolean;
+  /** as sent when the download was created */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface ListDownloadsRequest {
@@ -995,6 +1060,19 @@ export interface NewEpisode {
   airDate: string;
   /** unix seconds: when the server saw it */
   foundAt: number;
+  /**
+   * The series' card as the plugin's details gave it at the last check
+   * (backdrop, plot, genres, logo), id = series_id, badge "new_episode".
+   * Absent until the series has been checked once with details.
+   */
+  item:
+    | CatalogItem
+    | undefined;
+  /**
+   * The series' numbering as of the last check (also on item); UNSPECIFIED
+   * until a check with details has run.
+   */
+  episodeNumbering: EpisodeNumbering;
 }
 
 export interface NewEpisodesResponse {
@@ -1065,6 +1143,7 @@ function createBaseCatalogItem(): CatalogItem {
     logoMeta: undefined,
     rank: 0,
     badge: "",
+    episodeNumbering: 0,
   };
 }
 
@@ -1129,6 +1208,9 @@ export const CatalogItem: MessageFns<CatalogItem> = {
     }
     if (message.badge !== "") {
       writer.uint32(162).string(message.badge);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(168).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -1309,6 +1391,14 @@ export const CatalogItem: MessageFns<CatalogItem> = {
             message.badge = reader.string();
             continue;
           }
+          case 21: {
+            if (tag !== 168) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1356,6 +1446,7 @@ export const CatalogItem: MessageFns<CatalogItem> = {
       : undefined;
     message.rank = object.rank ?? 0;
     message.badge = object.badge ?? "";
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -1615,6 +1706,7 @@ function createBaseEpisodeInfo(): EpisodeInfo {
     showId: "",
     parentId: "",
     extra: {},
+    episodeNumbering: 0,
   };
 }
 
@@ -1656,6 +1748,9 @@ export const EpisodeInfo: MessageFns<EpisodeInfo> = {
     globalThis.Object.entries(message.extra).forEach(([key, value]: [string, string]) => {
       EpisodeInfo_ExtraEntry.encode({ key: key as any, value }, writer.uint32(98).fork()).join();
     });
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(104).int32(message.episodeNumbering);
+    }
     return writer;
   },
 
@@ -1771,6 +1866,14 @@ export const EpisodeInfo: MessageFns<EpisodeInfo> = {
             }
             continue;
           }
+          case 13: {
+            if (tag !== 104) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1808,6 +1911,7 @@ export const EpisodeInfo: MessageFns<EpisodeInfo> = {
       },
       {},
     );
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -1880,7 +1984,19 @@ export const EpisodeInfo_ExtraEntry: MessageFns<EpisodeInfo_ExtraEntry> = {
 };
 
 function createBaseSeasonInfo(): SeasonInfo {
-  return { number: 0, label: "", directoryId: "", posterUrl: "", year: 0, episodeCount: 0, overview: "", airDate: "" };
+  return {
+    number: 0,
+    label: "",
+    directoryId: "",
+    posterUrl: "",
+    year: 0,
+    episodeCount: 0,
+    overview: "",
+    airDate: "",
+    kind: 0,
+    firstEpisode: 0,
+    lastEpisode: 0,
+  };
 }
 
 export const SeasonInfo: MessageFns<SeasonInfo> = {
@@ -1908,6 +2024,15 @@ export const SeasonInfo: MessageFns<SeasonInfo> = {
     }
     if (message.airDate !== "") {
       writer.uint32(66).string(message.airDate);
+    }
+    if (message.kind !== 0) {
+      writer.uint32(72).int32(message.kind);
+    }
+    if (message.firstEpisode !== 0) {
+      writer.uint32(80).int32(message.firstEpisode);
+    }
+    if (message.lastEpisode !== 0) {
+      writer.uint32(88).int32(message.lastEpisode);
     }
     return writer;
   },
@@ -1989,6 +2114,30 @@ export const SeasonInfo: MessageFns<SeasonInfo> = {
             message.airDate = reader.string();
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.firstEpisode = reader.int32();
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.lastEpisode = reader.int32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2014,6 +2163,9 @@ export const SeasonInfo: MessageFns<SeasonInfo> = {
     message.episodeCount = object.episodeCount ?? 0;
     message.overview = object.overview ?? "";
     message.airDate = object.airDate ?? "";
+    message.kind = object.kind ?? 0;
+    message.firstEpisode = object.firstEpisode ?? 0;
+    message.lastEpisode = object.lastEpisode ?? 0;
     return message;
   },
 };
@@ -2964,7 +3116,7 @@ export const MovieDetails: MessageFns<MovieDetails> = {
 };
 
 function createBaseLatestEpisode(): LatestEpisode {
-  return { seasonNumber: 0, episodeNumber: 0, airDate: "" };
+  return { seasonNumber: 0, episodeNumber: 0, airDate: "", episodeNumbering: 0 };
 }
 
 export const LatestEpisode: MessageFns<LatestEpisode> = {
@@ -2977,6 +3129,9 @@ export const LatestEpisode: MessageFns<LatestEpisode> = {
     }
     if (message.airDate !== "") {
       writer.uint32(26).string(message.airDate);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(32).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -3018,6 +3173,14 @@ export const LatestEpisode: MessageFns<LatestEpisode> = {
             message.airDate = reader.string();
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3038,6 +3201,7 @@ export const LatestEpisode: MessageFns<LatestEpisode> = {
     message.seasonNumber = object.seasonNumber ?? 0;
     message.episodeNumber = object.episodeNumber ?? 0;
     message.airDate = object.airDate ?? "";
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -3061,6 +3225,7 @@ function createBaseSeriesDetails(): SeriesDetails {
     logoUrl: "",
     logoMeta: undefined,
     latestEpisode: undefined,
+    episodeNumbering: 0,
   };
 }
 
@@ -3116,6 +3281,9 @@ export const SeriesDetails: MessageFns<SeriesDetails> = {
     }
     if (message.latestEpisode !== undefined) {
       LatestEpisode.encode(message.latestEpisode, writer.uint32(138).fork()).join();
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(144).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -3269,6 +3437,14 @@ export const SeriesDetails: MessageFns<SeriesDetails> = {
             message.latestEpisode = LatestEpisode.decode(reader, reader.uint32());
             continue;
           }
+          case 18: {
+            if (tag !== 144) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3307,6 +3483,7 @@ export const SeriesDetails: MessageFns<SeriesDetails> = {
     message.latestEpisode = (object.latestEpisode !== undefined && object.latestEpisode !== null)
       ? LatestEpisode.fromPartial(object.latestEpisode)
       : undefined;
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -3324,6 +3501,7 @@ function createBaseEpisodeDetails(): EpisodeDetails {
     showId: "",
     guestStars: [],
     directors: [],
+    episodeNumbering: 0,
   };
 }
 
@@ -3361,6 +3539,9 @@ export const EpisodeDetails: MessageFns<EpisodeDetails> = {
     }
     for (const v of message.directors) {
       writer.uint32(90).string(v!);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(96).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -3466,6 +3647,14 @@ export const EpisodeDetails: MessageFns<EpisodeDetails> = {
             message.directors.push(reader.string());
             continue;
           }
+          case 12: {
+            if (tag !== 96) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3494,6 +3683,7 @@ export const EpisodeDetails: MessageFns<EpisodeDetails> = {
     message.showId = object.showId ?? "";
     message.guestStars = object.guestStars?.map((e) => e) || [];
     message.directors = object.directors?.map((e) => e) || [];
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -5150,6 +5340,7 @@ function createBaseProgressRequest(): ProgressRequest {
     year: 0,
     seasonNumber: 0,
     episodeNumber: 0,
+    episodeNumbering: 0,
   };
 }
 
@@ -5196,6 +5387,9 @@ export const ProgressRequest: MessageFns<ProgressRequest> = {
     }
     if (message.episodeNumber !== 0) {
       writer.uint32(112).int32(message.episodeNumber);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(120).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -5325,6 +5519,14 @@ export const ProgressRequest: MessageFns<ProgressRequest> = {
             message.episodeNumber = reader.int32();
             continue;
           }
+          case 15: {
+            if (tag !== 120) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5356,6 +5558,7 @@ export const ProgressRequest: MessageFns<ProgressRequest> = {
     message.year = object.year ?? 0;
     message.seasonNumber = object.seasonNumber ?? 0;
     message.episodeNumber = object.episodeNumber ?? 0;
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -5811,6 +6014,7 @@ function createBaseContinueWatchingItem(): ContinueWatchingItem {
     seasonNumber: 0,
     episodeNumber: 0,
     badge: "",
+    episodeNumbering: 0,
   };
 }
 
@@ -5863,6 +6067,9 @@ export const ContinueWatchingItem: MessageFns<ContinueWatchingItem> = {
     }
     if (message.badge !== "") {
       writer.uint32(130).string(message.badge);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(136).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -6008,6 +6215,14 @@ export const ContinueWatchingItem: MessageFns<ContinueWatchingItem> = {
             message.badge = reader.string();
             continue;
           }
+          case 17: {
+            if (tag !== 136) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6041,6 +6256,7 @@ export const ContinueWatchingItem: MessageFns<ContinueWatchingItem> = {
     message.seasonNumber = object.seasonNumber ?? 0;
     message.episodeNumber = object.episodeNumber ?? 0;
     message.badge = object.badge ?? "";
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -7704,6 +7920,7 @@ function createBaseCreateDownloadRequest(): CreateDownloadRequest {
     seasonNumber: 0,
     episodeNumber: 0,
     upgradeIfBetter: false,
+    episodeNumbering: 0,
   };
 }
 
@@ -7753,6 +7970,9 @@ export const CreateDownloadRequest: MessageFns<CreateDownloadRequest> = {
     }
     if (message.upgradeIfBetter !== false) {
       writer.uint32(120).bool(message.upgradeIfBetter);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(128).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -7890,6 +8110,14 @@ export const CreateDownloadRequest: MessageFns<CreateDownloadRequest> = {
             message.upgradeIfBetter = reader.bool();
             continue;
           }
+          case 16: {
+            if (tag !== 128) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7922,6 +8150,7 @@ export const CreateDownloadRequest: MessageFns<CreateDownloadRequest> = {
     message.seasonNumber = object.seasonNumber ?? 0;
     message.episodeNumber = object.episodeNumber ?? 0;
     message.upgradeIfBetter = object.upgradeIfBetter ?? false;
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -7936,6 +8165,7 @@ function createBaseCreateDownloadItem(): CreateDownloadItem {
     poster: "",
     seasonNumber: 0,
     episodeNumber: 0,
+    episodeNumbering: 0,
   };
 }
 
@@ -7964,6 +8194,9 @@ export const CreateDownloadItem: MessageFns<CreateDownloadItem> = {
     }
     if (message.episodeNumber !== 0) {
       writer.uint32(64).int32(message.episodeNumber);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(72).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -8045,6 +8278,14 @@ export const CreateDownloadItem: MessageFns<CreateDownloadItem> = {
             message.episodeNumber = reader.int32();
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8070,6 +8311,7 @@ export const CreateDownloadItem: MessageFns<CreateDownloadItem> = {
     message.poster = object.poster ?? "";
     message.seasonNumber = object.seasonNumber ?? 0;
     message.episodeNumber = object.episodeNumber ?? 0;
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -8319,6 +8561,7 @@ function createBaseDownloadInfo(): DownloadInfo {
     upgradePending: false,
     shared: false,
     fetched: false,
+    episodeNumbering: 0,
   };
 }
 
@@ -8407,6 +8650,9 @@ export const DownloadInfo: MessageFns<DownloadInfo> = {
     }
     if (message.fetched !== false) {
       writer.uint32(224).bool(message.fetched);
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(232).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -8648,6 +8894,14 @@ export const DownloadInfo: MessageFns<DownloadInfo> = {
             message.fetched = reader.bool();
             continue;
           }
+          case 29: {
+            if (tag !== 232) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8693,6 +8947,7 @@ export const DownloadInfo: MessageFns<DownloadInfo> = {
     message.upgradePending = object.upgradePending ?? false;
     message.shared = object.shared ?? false;
     message.fetched = object.fetched ?? false;
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };
@@ -9521,6 +9776,8 @@ function createBaseNewEpisode(): NewEpisode {
     episodeNumber: 0,
     airDate: "",
     foundAt: 0,
+    item: undefined,
+    episodeNumbering: 0,
   };
 }
 
@@ -9549,6 +9806,12 @@ export const NewEpisode: MessageFns<NewEpisode> = {
     }
     if (message.foundAt !== 0) {
       writer.uint32(64).int64(message.foundAt);
+    }
+    if (message.item !== undefined) {
+      CatalogItem.encode(message.item, writer.uint32(74).fork()).join();
+    }
+    if (message.episodeNumbering !== 0) {
+      writer.uint32(80).int32(message.episodeNumbering);
     }
     return writer;
   },
@@ -9630,6 +9893,22 @@ export const NewEpisode: MessageFns<NewEpisode> = {
             message.foundAt = longToNumber(reader.int64());
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.item = CatalogItem.decode(reader, reader.uint32());
+            continue;
+          }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.episodeNumbering = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -9655,6 +9934,10 @@ export const NewEpisode: MessageFns<NewEpisode> = {
     message.episodeNumber = object.episodeNumber ?? 0;
     message.airDate = object.airDate ?? "";
     message.foundAt = object.foundAt ?? 0;
+    message.item = (object.item !== undefined && object.item !== null)
+      ? CatalogItem.fromPartial(object.item)
+      : undefined;
+    message.episodeNumbering = object.episodeNumbering ?? 0;
     return message;
   },
 };

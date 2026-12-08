@@ -3,6 +3,7 @@
 // episodes of one show are one row that opens on them, not ten loose rows.
 
 import type {DownloadInfo} from '../gen/media';
+import {episodeBadge} from '../home/model';
 
 export interface DownloadGroup {
   key: string;
@@ -52,12 +53,7 @@ export function groupDownloads(downloads: DownloadInfo[]): DownloadGroup[] {
 
 /** "S1 · E3 — Titolo" for an episode row inside its series. */
 export function episodeRowLabel(d: DownloadInfo): string {
-  const num =
-    d.episodeNumber > 0
-      ? d.seasonNumber > 0
-        ? `S${d.seasonNumber} · E${d.episodeNumber}`
-        : `E${d.episodeNumber}`
-      : '';
+  const num = episodeBadge(d.seasonNumber, d.episodeNumber, d.episodeNumbering);
   if (!num) {
     return d.title;
   }

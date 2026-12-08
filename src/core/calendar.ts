@@ -3,6 +3,7 @@
 // page filters by plugin on what came back.
 
 import {episodeBadge} from '../home/model';
+import {numberingOr} from './episodeNumbering';
 import {CalendarEntry, CatalogItem} from '../gen/media';
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
 
@@ -110,7 +111,11 @@ export function calendarSubtitle(e: CalendarEntry): string {
   if (i?.mediaType === 'live') {
     return (i.extra?.competition ?? '').trim();
   }
-  const badge = episodeBadge(i?.seasonNumber ?? 0, i?.episodeNumber ?? 0);
+  const badge = episodeBadge(
+    i?.seasonNumber ?? 0,
+    i?.episodeNumber ?? 0,
+    numberingOr(i?.episodeNumbering, e.pluginId, e.seriesId),
+  );
   const own = calendarSeriesTitle(e) ? (i?.title ?? '').trim() : '';
   return [badge, own].filter(Boolean).join(' · ');
 }
