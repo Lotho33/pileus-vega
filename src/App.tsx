@@ -7,6 +7,7 @@ import {HomeScreen} from './screens/HomeScreen';
 import {PairingScreen} from './screens/PairingScreen';
 import {ProfilesScreen} from './screens/ProfilesScreen';
 import {BootSplash} from './screens/BootSplash';
+import {ErrorBoundary, GlobalErrorPanel} from './components/ErrorBoundary';
 
 function Root() {
   const {phase} = useAuth();
@@ -32,8 +33,20 @@ function Root() {
   }
 }
 
+// The last net: a screen without its own boundary that fails to draw starts
+// over (a new key) instead of closing the app.
+function SafeRoot() {
+  const [generation, setGeneration] = useState(0);
+  return (
+    <ErrorBoundary key={generation} name="app" onReset={() => setGeneration(g => g + 1)}>
+      <Root />
+    </ErrorBoundary>
+  );
+}
+
 export const App = () => (
   <AuthProvider>
-    <Root />
+    <SafeRoot />
+    <GlobalErrorPanel />
   </AuthProvider>
 );
