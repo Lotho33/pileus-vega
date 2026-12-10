@@ -54,12 +54,12 @@ function SourceRow({
         focused ? {backgroundColor: `${accent}38`, borderColor: `${accent}A6`} : null,
       ]}>
       <Icon name="play" size={20 * k} color={focused ? '#fff' : 'rgba(255,255,255,0.54)'} />
-      <Text style={[styles.rowText, {fontSize: 14 * k}, focused && styles.rowTextOn]} numberOfLines={1}>
+      <Text style={[styles.rowText, {fontSize: 20 * k}, focused && styles.rowTextOn]} numberOfLines={1}>
         {src.label || 'Sorgente'}
       </Text>
       {best ? (
         <View style={[styles.best, {backgroundColor: `${accent}40`, paddingHorizontal: 6 * u, paddingVertical: 2 * u}]}>
-          <Text style={[styles.bestText, {fontSize: 9 * k}]}>MIGLIORE</Text>
+          <Text style={[styles.bestText, {fontSize: 18 * k}]}>MIGLIORE</Text>
         </View>
       ) : null}
     </Pressable>
@@ -81,7 +81,9 @@ export function LivePopup({
   const {height: H} = useWindowDimensions();
   const k = H / 1080;
   const u = H / 540;
-  const width = 620 * k;
+  // 620 → 760 with the type ~1.4× larger (12/2026): its 9–14 px labels were
+  // the smallest text in the app (same in live_event_popup.dart).
+  const width = 760 * k;
   const sources = useSources(pluginId, item.id);
   const closeRef = useRef<View>(null);
   const [closeFocused, setCloseFocused] = useState(false);
@@ -146,7 +148,7 @@ export function LivePopup({
           ) : home && away ? (
             <View style={[styles.badges, {gap: 24 * u}]}>
               <Image source={{uri: home}} style={{width: 90 * k, height: 90 * k}} resizeMode="contain" />
-              <Text style={[styles.vs, {fontSize: 18 * k}]}>vs</Text>
+              <Text style={[styles.vs, {fontSize: 24 * k}]}>vs</Text>
               <Image source={{uri: away}} style={{width: 90 * k, height: 90 * k}} resizeMode="contain" />
             </View>
           ) : null}
@@ -176,7 +178,7 @@ export function LivePopup({
                   {paddingHorizontal: 8 * u, paddingVertical: 3 * u, borderRadius: 6 * u},
                   {backgroundColor: `${accent}2E`, borderColor: `${accent}73`},
                 ]}>
-                <Text style={[styles.sportText, {fontSize: 10 * k, color: accent}]}>
+                <Text style={[styles.sportText, {fontSize: 14 * k, color: accent}]}>
                   {sport.toUpperCase().replace(/-/g, ' ')}
                 </Text>
               </View>
@@ -184,17 +186,17 @@ export function LivePopup({
             {live ? (
               <View style={[styles.liveChip, {gap: 5 * u}]}>
                 <View style={[styles.dot, {width: 7 * u, height: 7 * u, borderRadius: 3.5 * u}]} />
-                <Text style={[styles.liveText, {fontSize: 11 * k}]}>IN DIRETTA</Text>
+                <Text style={[styles.liveText, {fontSize: 15 * k}]}>IN DIRETTA</Text>
               </View>
             ) : start ? (
-              <Text style={[styles.start, {fontSize: 11 * k}]}>{start}</Text>
+              <Text style={[styles.start, {fontSize: 15 * k}]}>{start}</Text>
             ) : null}
           </View>
-          <Text style={[styles.title, {fontSize: 20 * k, lineHeight: 24 * k, marginTop: 8 * u}]} numberOfLines={2}>
+          <Text style={[styles.title, {fontSize: 28 * k, lineHeight: 34 * k, marginTop: 8 * u}]} numberOfLines={2}>
             {item.title}
           </Text>
           {plot && !live ? (
-            <Text style={[styles.plot, {fontSize: 13 * k, lineHeight: 13 * k * 1.4, marginTop: 6 * u}]} numberOfLines={2}>
+            <Text style={[styles.plot, {fontSize: 18 * k, lineHeight: 18 * k * 1.4, marginTop: 6 * u}]} numberOfLines={2}>
               {plot}
             </Text>
           ) : null}
@@ -202,11 +204,11 @@ export function LivePopup({
             {sources.loading ? (
               <View style={[styles.loading, {gap: 10 * u}]}>
                 <Spinner />
-                <Text style={[styles.note, {fontSize: 13 * k}]}>Caricamento sorgenti...</Text>
+                <Text style={[styles.note, {fontSize: 18 * k}]}>Caricamento sorgenti...</Text>
               </View>
             ) : sources.error ? (
               <View>
-                <Text style={[styles.note, {fontSize: 13 * k}]}>Errore: {sources.error}</Text>
+                <Text style={[styles.note, {fontSize: 18 * k}]}>Errore: {sources.error}</Text>
                 <SourceRow
                   src={{id: '', label: 'Riprova', quality: '', isLive: false, path: []}}
                   best={false}
@@ -218,10 +220,10 @@ export function LivePopup({
                 />
               </View>
             ) : !sources.sources.length ? (
-              <Text style={[styles.note, {fontSize: 13 * k}]}>Nessuna sorgente disponibile</Text>
+              <Text style={[styles.note, {fontSize: 18 * k}]}>Nessuna sorgente disponibile</Text>
             ) : (
               <>
-                <Text style={[styles.header, {fontSize: 10 * k, marginBottom: 8 * u}]}>SORGENTI</Text>
+                <Text style={[styles.header, {fontSize: 14 * k, marginBottom: 8 * u}]}>SORGENTI</Text>
                 <ScrollView style={{maxHeight: 5 * (14 * k * 1.3 + 22 * u + 7 * u)}}>
                   {sources.sources.map((src, i) => (
                     <SourceRow

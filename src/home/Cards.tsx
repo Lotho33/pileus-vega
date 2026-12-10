@@ -309,9 +309,10 @@ const styles = scaledStyles({
   // AppScale.space values, already 1080p.
   captionBody: {paddingHorizontal: 16, paddingTop: 32, paddingBottom: 20},
   captionWithBar: {paddingTop: 40, paddingBottom: 28},
-  overline: {color: colors.textMid, fontSize: 11, fontWeight: '600', letterSpacing: 0.3, marginBottom: 4},
-  cardTitle: {color: colors.textHigh, fontSize: 16, fontWeight: '700'},
-  progressLabel: {color: 'rgba(255,255,255,0.7)', fontSize: 11, fontWeight: '500', marginTop: 6},
+  // 11/16/11 → 15/20/15 (1080p): the smallest text on the home.
+  overline: {color: colors.textMid, fontSize: 15, fontWeight: '600', letterSpacing: 0.3, marginBottom: 4},
+  cardTitle: {color: colors.textHigh, fontSize: 20, fontWeight: '700'},
+  progressLabel: {color: 'rgba(255,255,255,0.7)', fontSize: 15, fontWeight: '500', marginTop: 6},
   track: {
     position: 'absolute',
     left: 0,

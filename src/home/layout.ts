@@ -52,7 +52,8 @@ export function computeLayout(W: number, H: number): HomeLayout {
   const zTitleH = H * 0.14;
   const metaFs = Math.min(48, Math.max(11, H * 0.022));
   const zMetaH = metaFs * 1.35;
-  const genreFs = H * 0.013;
+  // 14 → 17 px at 1080p (pileus-player's shell.dart, the same).
+  const genreFs = H * 0.016;
   const zGenreH = genreFs * 1.5 + H * (6 / 1080);
   const tMeta = metaTop + zTitleH + H * 0.012;
   const tGenres = tMeta + zMetaH + H * 0.009;
