@@ -394,6 +394,26 @@ export class Mycelium {
     return r;
   }
 
+  // ── Remote control (telecomando: core/remote.ts) ─────────────────────
+  // Long polls: the server answers as soon as there's something, or after
+  // ~25 s; the deadline sits above that.
+
+  pollRemote(req: Partial<media.PollRemoteRequest>) {
+    return this.rpc.unary(M + 'PollRemote', media.PollRemoteRequest, media.PollRemoteResponse, req, {
+      timeoutMs: 35000,
+    });
+  }
+
+  reportRemoteState(state: Partial<media.RemotePlayerState>) {
+    return this.rpc.unary(
+      M + 'ReportRemoteState',
+      media.ReportRemoteStateRequest,
+      media.ReportRemoteStateResponse,
+      {state: state as media.RemotePlayerState},
+      {timeoutMs: 8000},
+    );
+  }
+
   /** La mia lista of the active profile; '' = every plugin, newest first. */
   async getMyList(pluginId = '') {
     const r = await this.rpc.unary(M + 'GetMyList', media.MyListRequest, media.MyListResponse, {pluginId});

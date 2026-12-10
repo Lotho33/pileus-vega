@@ -12,7 +12,8 @@ import {LivePopup} from '../details/LivePopup';
 import {pluginSupportsDownload} from '../downloads/format';
 import {PlayerScreen} from '../player/PlayerScreen';
 import {ErrorBoundary} from '../components/ErrorBoundary';
-import {emptyRequest, PlayRequest, requestFromCw} from '../player/session';
+import {setRemoteEnabled, setRemotePlayHandler} from '../core/remote';
+import {emptyRequest, PlayRequest, progressSettled, requestFromCw} from '../player/session';
 import {ContextMenu, MenuAction} from '../components/ContextMenu';
 import {FocusButton} from '../components/FocusButton';
 import {MediaInfoPopup} from '../details/MediaInfoPopup';
@@ -91,6 +92,38 @@ export function HomeScreen() {
   const myListOpen = page === 'mylist';
   const [pageEmpty, setPageEmpty] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Inside a profile: a phone on the home network can drive this TV
+  // (core/remote.ts).
+  useEffect(() => {
+    setRemoteEnabled(true);
+    return () => setRemoteEnabled(false);
+  }, []);
+  // A phone's "Guarda su TV": like resuming from Continue Watching (the
+  // player loads the episode list itself), over whatever was open — a
+  // player included, which is replaced (its key is the stream).
+  useEffect(() => {
+    setRemotePlayHandler(p => {
+      setLive(null);
+      setPlayer(
+        emptyRequest({
+          pluginId: p.pluginId,
+          streamId: p.streamId,
+          sourceLabel: p.sourceLabel,
+          parentId: p.parentId,
+          title: p.title,
+          showTitle: p.showTitle,
+          poster: p.poster,
+          plot: p.plot,
+          seasonNumber: p.seasonNumber,
+          episodeNumber: p.episodeNumber,
+          startAt: p.startAt,
+          isLive: p.isLive,
+          takeOver: true,
+        }),
+      );
+    });
+    return () => setRemotePlayHandler(null);
+  }, []);
   const [fullSearch, setFullSearch] = useState<{query: string} | null>(null);
   const [stack, setStack] = useState<OpenTarget[]>([]);
   const [player, setPlayer] = useState<PlayRequest | null>(null);
@@ -181,15 +214,28 @@ export function HomeScreen() {
   }, []);
 
   const refreshCw = useCallback(() => {
-    fetchContinueWatching(cwRef.current)
+    // After the closing player's final save, or the row shows the position
+    // before it (a phone's "Guarda qui" a few seconds on).
+    progressSettled()
+      .then(() => fetchContinueWatching(cwRef.current))
       .then(setCw)
       .catch(() => {});
   }, []);
 
-  // Back from the player: the CW row picks up the new position; focus goes
+  // Back from the player: the CW row picks up the new position (the effect
+  // below, once the player is gone and its final save sent); focus goes
   // back to whatever was under it.
+  const hadPlayer = useRef(false);
+  useEffect(() => {
+    if (player) {
+      hadPlayer.current = true;
+    } else if (hadPlayer.current) {
+      hadPlayer.current = false;
+      refreshCw();
+    }
+  }, [player, refreshCw]);
+
   const closePlayer = useCallback(() => {
-    refreshCw();
     if (settingsOpen) {
       setPlayer(null);
       setSettingsRefocus(t => t + 1);
@@ -201,7 +247,7 @@ export function HomeScreen() {
     } else {
       refocusRow(true, () => setPlayer(null));
     }
-  }, [settingsOpen, stack.length, fullSearch, pageOpen, refocusRow, refreshCw]);
+  }, [settingsOpen, stack.length, fullSearch, pageOpen, refocusRow]);
 
   const closeLive = useCallback(() => {
     if (stack.length) {
@@ -555,6 +601,7 @@ export function HomeScreen() {
           onClose={closeSearch}
           onOpenItem={openItem}
           onOpenFullSearch={openFullSearch}
+          onRemoteOpen={() => setSearchOpen(true)}
         />
       ) : null}
       {/* Same plain scrim as home_view.dart while the nav is out. */}
@@ -690,7 +737,6 @@ export function HomeScreen() {
             request={player}
             onExit={closePlayer}
             onOpenEpisode={target => {
-              refreshCw();
               setPlayer(null);
               setStack(st => [...st, target]);
             }}

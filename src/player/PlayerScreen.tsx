@@ -38,6 +38,7 @@ import {Gradient} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {numberingOf} from '../core/episodeNumbering';
+import {attachRemotePlayer, detachRemotePlayer, remoteChanged, RemotePlayerControl} from '../core/remote';
 import {deleteProgress, updateProgress} from '../core/cwOffline';
 import {focusSoon} from '../core/focus';
 import * as perf from '../core/perf';
@@ -50,6 +51,7 @@ import {MediaKeyActions, PlayerEngine, Track} from './engine';
 import {episodeBadge} from '../home/model';
 import type {OpenTarget} from '../home/model';
 import type {ResolveResponse} from '../gen/media';
+import {RemoteAction, RemotePlayerState_Phase} from '../gen/media';
 import {
   activeSkip,
   CW_DROP,
@@ -86,6 +88,7 @@ const HEARTBEAT_MS = 10000;
 const SEEK_STEP = 10;
 const SEEK_STEP_HELD = 30;
 const HELD_AFTER = 6;
+const HELD_COMMIT_MS = 900;
 // Stall watchdog (view.dart): check every 4 s; act after this long without
 // the position moving (buffering gets the longer leash).
 const STALL_CHECK_MS = 4000;
@@ -599,7 +602,8 @@ export function PlayerScreen({
 
   useEffect(() => {
     alive.current = true;
-    start(request, false);
+    // A phone's "Guarda su TV" takes the profile's playback straight away.
+    start(request, !!request.takeOver);
     // A Continue Watching resume carries no episode list: place it in its
     // season so previous/next and the countdown work too.
     // Not for a downloaded file: the next one would stream from the server.
@@ -631,13 +635,18 @@ export function PlayerScreen({
       }
       const e = engine.current;
       engine.current = null;
+      let saved: Promise<unknown> = Promise.resolve();
       if (e) {
         if (!progressCleared.current && !transitioning.current) {
-          saveProgress(reqRef.current, e.position, e.duration).catch(() => {});
+          saved = saveProgress(reqRef.current, e.position, e.duration).catch(() => {});
         }
         e.destroy();
       }
-      mycelium.releasePlayback().catch(() => {});
+      // After the final save, never alongside it: a progress write claims the
+      // profile's playback, so one landing after the release held it again
+      // for 90 s ("in riproduzione su un altro dispositivo" on the next
+      // device, a phone's "Guarda qui" included).
+      saved.finally(() => mycelium.releasePlayback().catch(() => {}));
     };
     // The request only changes through start() itself (source switch).
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -908,6 +917,112 @@ export function PlayerScreen({
     },
   };
 
+  // Remote control from a phone (core/remote.ts): the state it shows and its
+  // commands, through the same actions as the remote's media keys. Read
+  // through a ref, so the receiver always gets this render's values.
+  const remote = useRef<RemotePlayerControl>(null as unknown as RemotePlayerControl);
+  remote.current = {
+    state: () => {
+      const e = engine.current;
+      const r = reqRef.current;
+      const kind =
+        phase.kind === 'error' || phase.kind === 'elsewhere'
+          ? RemotePlayerState_Phase.ERROR
+          : phase.kind !== 'playing' || switching
+          ? RemotePlayerState_Phase.LOADING
+          : buffering
+          ? RemotePlayerState_Phase.BUFFERING
+          : paused
+          ? RemotePlayerState_Phase.PAUSED
+          : RemotePlayerState_Phase.PLAYING;
+      return {
+        phase: kind,
+        pluginId: r.pluginId,
+        mediaId: r.streamId,
+        parentId: r.parentId,
+        title: r.title,
+        showTitle: r.showTitle,
+        poster: r.poster,
+        seasonNumber: r.seasonNumber,
+        episodeNumber: r.episodeNumber,
+        episodeNumbering: numberingOf(r.pluginId, r.parentId),
+        position: e?.position ?? 0,
+        duration: r.isLive ? 0 : e?.duration ?? 0,
+        live: r.isLive,
+        muted: mutedRef.current,
+        audio: audio.map(t => ({id: t.id, label: t.label, language: t.language})),
+        subtitles: text.map(t => ({id: t.id, label: t.label, language: t.language})),
+        audioId: audio.find(t => t.active)?.id ?? '',
+        subtitleId: text.find(t => t.active)?.id ?? '',
+        hasNext: hasNextEpisode(r.nav),
+        hasPrev: hasPrevEpisode(r.nav),
+        error: phase.kind === 'error' || phase.kind === 'elsewhere' ? phase.message : '',
+        // The skip prompt as the screen shows it (see the skip PromptButton).
+        skipLabel: showSkip && skip ? (outroToNext ? 'Prossimo episodio' : SKIP_LABELS[skip.type]) : '',
+      };
+    },
+    handle: c => {
+      const keys = mediaKeys.current;
+      const e = engine.current;
+      if (c.action !== undefined) {
+        switch (c.action) {
+          case RemoteAction.REMOTE_PLAY:
+            return keys.play();
+          case RemoteAction.REMOTE_PAUSE:
+            return keys.pause();
+          case RemoteAction.REMOTE_TOGGLE:
+            return keys.toggle();
+          case RemoteAction.REMOTE_NEXT:
+            return keys.next();
+          case RemoteAction.REMOTE_PREVIOUS:
+            return keys.previous();
+          case RemoteAction.REMOTE_MUTE:
+            return mutedRef.current ? undefined : toggleMute();
+          case RemoteAction.REMOTE_UNMUTE:
+            return mutedRef.current ? toggleMute() : undefined;
+          case RemoteAction.REMOTE_STOP:
+            return onExit();
+          case RemoteAction.REMOTE_SKIP:
+            if (showSkip && skip) {
+              clearHeld();
+              setSkipDismissed(skip);
+              if (outroToNext) {
+                goToEpisode(1);
+              } else {
+                engine.current?.seek(skip.end);
+              }
+            }
+            return;
+        }
+        return;
+      }
+      if (c.seekTo !== undefined) {
+        return keys.seekTo(c.seekTo);
+      }
+      if (c.seekBy !== undefined) {
+        return keys.seekBy(c.seekBy < 0 ? -1 : 1, Math.abs(c.seekBy));
+      }
+      if (c.audioId !== undefined && e) {
+        e.selectAudio(c.audioId);
+        setAudio(e.audioTracks());
+        return;
+      }
+      if (c.subtitleId !== undefined && e) {
+        e.selectText(c.subtitleId || null);
+        setText(e.textTracks());
+      }
+    },
+  };
+  useEffect(() => {
+    const c: RemotePlayerControl = {state: () => remote.current.state(), handle: cmd => remote.current.handle(cmd)};
+    attachRemotePlayer(c);
+    return () => detachRemotePlayer(c);
+  }, []);
+  // What a phone shows changed (not every position tick).
+  useEffect(() => {
+    remoteChanged();
+  }, [phase.kind, paused, buffering, switching, muted, req.streamId, audio, text]);
+
   // Skip button: the interval under the playhead, unless dismissed. On the
   // ending, with an episode after this one, it jumps there instead.
   const skip = phase.kind === 'playing' && !req.isLive && !switching ? activeSkip(skips, position) : null;
@@ -922,6 +1037,10 @@ export function PlayerScreen({
   const showBanner = bannerSecs !== null && !asking;
   // The countdown already offers "Vai subito": no second button on the ending.
   const showSkip = showSkipButton && !asking && !(outroToNext && showBanner);
+  // The phone's "Salta sigla" follows the prompt on screen.
+  useEffect(() => {
+    remoteChanged();
+  }, [showSkip]);
   const nextEp = req.nav && hasNext ? req.nav.episodes[req.nav.index + 1] : undefined;
 
   // The prompt holding focus while the overlay is hidden.
@@ -958,7 +1077,38 @@ export function PlayerScreen({
   }, [advance, goToEpisode]);
 
   // Held ←/→ with the overlay hidden: preview the target, seek on release.
-  const held = useRef({dir: 0, count: 0, target: 0});
+  // A held ←/→: where it will land (`target`, shown as the preview), how
+  // many steps so far, and when the last one came. Committed on the key's
+  // release — or HELD_COMMIT_MS after the last step, as the release can be
+  // lost (a key-up swallowed while a skip prompt took the focus, or on
+  // HDMI-CEC): a stale target left behind made the next press start from it,
+  // already at the long step — "Salta sigla" then landed far past the
+  // opening.
+  const held = useRef({dir: 0, count: 0, target: 0, at: 0});
+  const heldCommit = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHeld = () => {
+    if (heldCommit.current) {
+      clearTimeout(heldCommit.current);
+      heldCommit.current = null;
+    }
+    held.current = {dir: 0, count: 0, target: 0, at: 0};
+    setPreview(null);
+  };
+  useEffect(
+    () => () => {
+      if (heldCommit.current) {
+        clearTimeout(heldCommit.current);
+      }
+    },
+    [],
+  );
+  const commitHeld = () => {
+    const h = held.current;
+    if (h.dir) {
+      engine.current?.seek(h.target);
+    }
+    clearHeld();
+  };
   useTVEventHandler(evt => {
     if (evt.eventKeyAction !== 1) {
       stillWatching.current.noteInput();
@@ -997,21 +1147,24 @@ export function PlayerScreen({
       }
       const dir = evt.eventType === 'right' ? 1 : -1;
       if (evt.eventKeyAction === 1) {
-        if (held.current.dir) {
-          e.seek(held.current.target);
-          held.current = {dir: 0, count: 0, target: 0};
-          setPreview(null);
-        }
+        commitHeld();
         return;
       }
       const h = held.current;
-      const base = h.dir === dir ? h.target : e.position;
-      const count = h.dir === dir ? h.count + 1 : 1;
+      const now = Date.now();
+      // Still the same hold: repeats come every ~200 ms.
+      const same = h.dir === dir && now - h.at < HELD_COMMIT_MS;
+      const base = same ? h.target : e.position;
+      const count = same ? h.count + 1 : 1;
       const step = count > HELD_AFTER ? SEEK_STEP_HELD : SEEK_STEP;
       const max = e.duration > 0 ? e.duration - 1 : base + step;
       const target = Math.max(0, Math.min(max, base + dir * step));
-      held.current = {dir, count, target};
+      held.current = {dir, count, target, at: now};
       setPreview(target);
+      if (heldCommit.current) {
+        clearTimeout(heldCommit.current);
+      }
+      heldCommit.current = setTimeout(commitHeld, HELD_COMMIT_MS);
       return;
     }
     if (evt.eventKeyAction === 1) {
@@ -1488,6 +1641,7 @@ export function PlayerScreen({
             icon={outroToNext ? 'skipNext' : 'fastForward'}
             label={outroToNext ? 'Prossimo episodio' : SKIP_LABELS[skip.type]}
             onPress={() => {
+              clearHeld();
               setSkipDismissed(skip);
               if (outroToNext) {
                 goToEpisode(1);

@@ -5,6 +5,7 @@
 // preview open the full SearchScreen with the query. Focus is trapped in
 // the panel: only Back and the X close it.
 
+import {attachRemoteText, detachRemoteText} from '../core/remote';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {FlatList, Pressable, View} from 'react-native';
 import {Text} from '../components/Text';
@@ -204,6 +205,7 @@ export function QuickSearch({
   onClose,
   onOpenItem,
   onOpenFullSearch,
+  onRemoteOpen,
 }: {
   plugin: PluginInfo;
   L: HomeLayout;
@@ -211,8 +213,22 @@ export function QuickSearch({
   onClose: () => void;
   onOpenItem: (card: CardModel) => void;
   onOpenFullSearch: (query: string) => void;
+  /** Text typed on a phone (core/remote.ts) opens the search. */
+  onRemoteOpen?: () => void;
 }) {
   const [query, setQuery] = useState('');
+  // Text typed on a phone (core/remote.ts): it replaces the query and opens
+  // the search, as if typed on the on-screen keyboard.
+  const remoteOpen = useRef(onRemoteOpen);
+  remoteOpen.current = onRemoteOpen;
+  useEffect(() => {
+    const sink = (t: string) => {
+      setQuery(t);
+      remoteOpen.current?.();
+    };
+    attachRemoteText(sink);
+    return () => detachRemoteText(sink);
+  }, []);
   const [results, setResults] = useState<CardModel[] | null>(null);
   const [variant, setVariant] = useState<CardVariant>('poster');
   /** Results past the preview (the "+N" of the see-all button). */

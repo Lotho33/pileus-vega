@@ -42,6 +42,11 @@ export interface PlayRequest {
    * player (loadEpisodeNav).
    */
   nav?: EpisodeNav;
+  /**
+   * Started by a phone's remote control (core/remote.ts): playback moves
+   * here straight away (take_over) instead of the "profilo in uso" prompt.
+   */
+  takeOver?: boolean;
 }
 
 export function emptyRequest(over: Partial<PlayRequest>): PlayRequest {
@@ -164,7 +169,19 @@ export async function saveProgress(req: PlayRequest, position: number, duration:
   if (req.isLive || position < MIN_PROGRESS_SEC || duration <= 0) {
     return null;
   }
-  return writeProgress(req, position, duration);
+  const w = writeProgress(req, position, duration);
+  lastSave = w.catch(() => null);
+  return w;
+}
+
+let lastSave: Promise<unknown> = Promise.resolve();
+
+/**
+ * Settles once the latest progress write has: the player's final save runs
+ * as it unmounts, after the screen closing it asked for the CW row.
+ */
+export function progressSettled(): Promise<unknown> {
+  return new Promise(res => setTimeout(res, 0)).then(() => lastSave);
 }
 
 /**

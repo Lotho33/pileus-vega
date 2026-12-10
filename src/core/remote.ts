@@ -1,0 +1,182 @@
+// The TV side of the remote control (telecomando, RemotePlayerState in
+// media.proto) — same as pileus-player's remote_receiver.dart. While the app
+// is in the foreground inside a profile it long-polls mycelium for the
+// commands a phone on the home network sends, and reports what it shows. The
+// phone never talks to the TV directly.
+//
+// Vega has no way to press keys for the app (focus moves natively), so a
+// phone gets the player commands and the search text here, not the arrows
+// (navigation: false).
+
+import {AppState, AppStateStatus} from 'react-native';
+import {mycelium} from './api';
+import {GrpcError, GrpcStatus} from './grpcWeb';
+import {RemoteCommand, RemotePlay, RemotePlayerState} from '../gen/media';
+
+/** What an open player exposes to the remote control. */
+export interface RemotePlayerControl {
+  state: () => Partial<RemotePlayerState>;
+  handle: (c: RemoteCommand) => void;
+}
+
+/** A text field a phone can type into (the search). */
+export type RemoteTextSink = (text: string) => void;
+
+const POSITION_EVERY_MS = 5000;
+
+let wanted = false; // inside a profile (HomeScreen mounted)
+// Only a real 'background' stops it: at start-up Vega can report another
+// state ('unknown'…) before the first change, which left the TV deaf.
+const isActive = (s: AppStateStatus | null | undefined) => s !== 'background';
+let active = isActive(AppState.currentState);
+let running = false;
+let generation = 0;
+let afterSeq = 0;
+let player: RemotePlayerControl | null = null;
+let textSink: RemoteTextSink | null = null;
+let throttle: ReturnType<typeof setTimeout> | null = null;
+let positionTick: ReturnType<typeof setInterval> | null = null;
+
+function state(): Partial<RemotePlayerState> {
+  // The search is behind the player while one is open: no typing then.
+  return {...(player?.state() ?? {}), textInput: !!textSink && !player};
+}
+
+async function report() {
+  if (!running) {
+    return;
+  }
+  try {
+    await mycelium.reportRemoteState(state());
+  } catch {
+    // Best effort: the next poll carries the state anyway.
+  }
+}
+
+/** Something a phone shows changed: sent within ¼ s, several as one. */
+export function remoteChanged() {
+  if (!running || throttle) {
+    return;
+  }
+  throttle = setTimeout(() => {
+    throttle = null;
+    report();
+  }, 250);
+}
+
+let playHandler: ((p: RemotePlay) => void) | null = null;
+
+/** Opens the player on what a phone sent ("Guarda su TV"); set by HomeScreen. */
+export function setRemotePlayHandler(h: ((p: RemotePlay) => void) | null) {
+  playHandler = h;
+}
+
+function apply(c: RemoteCommand) {
+  if (c.play) {
+    playHandler?.(c.play);
+    return;
+  }
+  if (c.text !== undefined) {
+    if (!player) {
+      textSink?.(c.text);
+    }
+    return;
+  }
+  player?.handle(c);
+  remoteChanged();
+}
+
+async function loop(gen: number) {
+  let backoff = 1000;
+  while (running && gen === generation) {
+    try {
+      const r = await mycelium.pollRemote({afterSeq, state: state() as RemotePlayerState, platform: 'vega', navigation: false});
+      if (gen !== generation) {
+        return;
+      }
+      backoff = 1000;
+      // A restarted server counts from 1 again.
+      if (r.seq < afterSeq) {
+        afterSeq = 0;
+      }
+      for (const c of r.commands) {
+        if (c.seq > afterSeq) {
+          afterSeq = c.seq;
+        }
+        apply(c);
+      }
+    } catch (e) {
+      if (gen !== generation) {
+        return;
+      }
+      // A mycelium without the remote control (older than 2.0.9): ask again
+      // much later, not every half minute.
+      if (e instanceof GrpcError && e.code === GrpcStatus.UNIMPLEMENTED) {
+        await new Promise(res => setTimeout(res, 5 * 60000));
+        continue;
+      }
+      console.log(`pileus: remote poll failed: ${String(e)}`);
+      await new Promise(res => setTimeout(res, backoff));
+      backoff = Math.min(backoff * 2, 30000);
+    }
+  }
+}
+
+function update() {
+  const should = wanted && active;
+  if (should && !running) {
+    running = true;
+    loop(++generation);
+  } else if (!should && running) {
+    running = false;
+    generation++;
+  }
+}
+
+AppState.addEventListener('change', (s: AppStateStatus) => {
+  active = isActive(s);
+  console.log(`pileus: remote app state ${s}`);
+  update();
+});
+
+/** Inside a profile: listen for a phone (HomeScreen mount/unmount). */
+export function setRemoteEnabled(on: boolean) {
+  wanted = on;
+  active = isActive(AppState.currentState);
+  console.log(`pileus: remote ${on ? 'on' : 'off'} (app ${AppState.currentState})`);
+  update();
+}
+
+export function attachRemotePlayer(c: RemotePlayerControl) {
+  player = c;
+  if (positionTick) {
+    clearInterval(positionTick);
+  }
+  positionTick = setInterval(report, POSITION_EVERY_MS);
+  remoteChanged();
+}
+
+export function detachRemotePlayer(c: RemotePlayerControl) {
+  if (player !== c) {
+    return;
+  }
+  player = null;
+  if (positionTick) {
+    clearInterval(positionTick);
+    positionTick = null;
+  }
+  remoteChanged();
+}
+
+export function attachRemoteText(s: RemoteTextSink) {
+  textSink = s;
+  remoteChanged();
+}
+
+export function detachRemoteText(s: RemoteTextSink) {
+  if (textSink !== s) {
+    return;
+  }
+  textSink = null;
+  remoteChanged();
+}

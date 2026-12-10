@@ -181,15 +181,33 @@ function post(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url, true);
     xhr.responseType = 'arraybuffer';
+    // Our own deadline too, a little after the XHR's: on Vega a request on a
+    // half-dead connection (after the PC/TV slept) could outlive
+    // xhr.timeout without ontimeout ever firing — the remote control's poll
+    // then waited forever and the TV went deaf.
+    let guard: ReturnType<typeof setTimeout> | null = null;
     if (opts.timeoutMs) {
       xhr.timeout = opts.timeoutMs;
+      guard = setTimeout(() => {
+        guard = null;
+        xhr.onabort = null;
+        xhr.abort();
+        done();
+        reject(new GrpcError(GrpcStatus.DEADLINE_EXCEEDED, 'Timeout'));
+      }, opts.timeoutMs + 3000);
     }
     for (const [k, v] of Object.entries(headers)) {
       xhr.setRequestHeader(k, v);
     }
     const onAbort = () => xhr.abort();
     opts.signal?.addEventListener('abort', onAbort);
-    const done = () => opts.signal?.removeEventListener('abort', onAbort);
+    const done = () => {
+      opts.signal?.removeEventListener('abort', onAbort);
+      if (guard) {
+        clearTimeout(guard);
+        guard = null;
+      }
+    };
 
     xhr.onload = () => {
       done();
