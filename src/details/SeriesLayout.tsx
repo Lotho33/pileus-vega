@@ -177,13 +177,37 @@ const EpisodeRow = memo(
 );
 
 // related_popup.dart _InfoChip: plain icon + text, white 54%, 1080p sizes.
-function InfoChip({icon, text}: {icon: 'schedule' | 'tv'; text: string; s?: number}) {
+function InfoChip({icon, text}: {icon: ChipIcon; text: string; s?: number}) {
   return (
     <View style={styles.infoChip}>
       <Icon name={icon} size={px(18)} color="rgba(255,255,255,0.54)" />
       <Text style={styles.infoChipText}>{text}</Text>
     </View>
   );
+}
+
+type ChipIcon = 'schedule' | 'tv' | 'refresh' | 'check' | 'close' | 'pause' | 'calendar';
+
+// _statusIcon: in corso, concluso, cancellato, in pausa, non ancora uscito.
+function statusIcon(st: string): ChipIcon {
+  switch (st) {
+    case 'Returning Series':
+    case 'RELEASING':
+    case 'Continuing':
+    case 'In Production':
+      return 'refresh';
+    case 'Ended':
+    case 'FINISHED':
+      return 'check';
+    case 'Canceled':
+    case 'CANCELLED':
+      return 'close';
+    case 'HIATUS':
+      return 'pause';
+    case 'NOT_YET_RELEASED':
+      return 'calendar';
+  }
+  return 'schedule';
 }
 
 // _SeasonRatingRow: ★ rating, the season's air date, the content rating —
@@ -395,13 +419,16 @@ export function SeriesLayout({
   const poster = season?.posterUrl || item.posterUrl;
   const fanart = sd?.fanartUrl || item.extra?.fanart_url || item.posterUrl;
   const plot = season?.overview || sd?.plot || '';
+  // An anime's status and runtime come with the item (AnimeMetaRow).
+  const status = item.extra?.status || sd?.status || '';
+  const runtime = item.extra?.runtime || sd?.episodeRuntime || '';
   const facts = infoFacts({
     cast: sd?.cast,
     creators: sd?.creators,
     genres: sd?.genres,
     network: sd?.network,
-    status: fmtStatus(sd?.status || ''),
-    runtime: sd?.episodeRuntime,
+    status: fmtStatus(status),
+    runtime,
     contentRating: item.extra?.content_rating || sd?.contentRating,
     year: sd?.year || item.year,
   });
@@ -469,12 +496,12 @@ export function SeriesLayout({
               <GenreChips genres={sd.genres} s={s} max={3} />
             </View>
           ) : null}
-          {sd && (sd.episodeRuntime || sd.network || sd.status) ? (
+          {runtime || sd?.network || status ? (
             // SizedBox(8 * s) after the genres, then (6 * s) before the chips.
-            <View style={[styles.chips, {marginTop: (sd.genres?.length ? 14 : 6) * s}]}>
-              {sd.episodeRuntime ? <InfoChip icon="schedule" text={sd.episodeRuntime} s={s} /> : null}
-              {sd.network ? <InfoChip icon="tv" text={sd.network} s={s} /> : null}
-              {sd.status ? <InfoChip icon="schedule" text={fmtStatus(sd.status)} s={s} /> : null}
+            <View style={[styles.chips, {marginTop: (sd?.genres?.length ? 14 : 6) * s}]}>
+              {runtime ? <InfoChip icon="schedule" text={runtime} s={s} /> : null}
+              {sd?.network ? <InfoChip icon="tv" text={sd.network} s={s} /> : null}
+              {status ? <InfoChip icon={statusIcon(status)} text={fmtStatus(status)} s={s} /> : null}
             </View>
           ) : null}
           {/* Creators and the first names of the cast, as the film page's
