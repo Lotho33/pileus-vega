@@ -9,7 +9,7 @@ import {mycelium} from '../core/api';
 import {parsePluginPrefs, PluginPrefs, writePluginPrefs} from '../core/prefs';
 import type {PluginInfo, PluginSettingField} from '../gen/media';
 import {errorText, useAuth} from '../state/auth';
-import {colors, px} from '../theme';
+import {px} from '../theme';
 import {ReorderDialog} from './ReorderDialog';
 import {TextDialog} from './TextDialog';
 import {Note, Page, Row, SectionHeader} from './ui';
