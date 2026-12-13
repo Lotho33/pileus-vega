@@ -6,6 +6,7 @@ import {Animated, Image, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {Icon} from '../components/Icon';
 import {Gradient} from '../components/Gradient';
+import {lowPowerUi, useLowPower} from '../core/lowPower';
 import {backdropSrc, posterSrc} from '../core/images';
 import {haloOffsets, logoDisplaySize, logoHaloFor, logoUrlOnly} from '../core/logo';
 import * as perf from '../core/perf';
@@ -17,11 +18,20 @@ import type {HeroItem} from './model';
 // rendition about as wide as the logo box, as meta_zone.dart's posterSrc.
 const logoSrc = (logo: string, L: HomeLayout) => posterSrc(logoUrlOnly(logo), L.metaW * 0.65);
 
+/**
+ * The backdrop's requested width: the screen's, or two thirds of it in
+ * "Hardware modesto" (a quarter of the pixels less to fetch and decode; the
+ * picture sits under three scrims anyway).
+ */
+function backdropWidth(W: number): number {
+  return Math.round(lowPowerUi() ? W * 0.67 : W);
+}
+
 /** URLs the hero will display for `item`, so callers can prefetch them. */
 export function heroImageUrls(item: HeroItem, L: HomeLayout): string[] {
   const out: string[] = [];
   if (item.background) {
-    out.push(backdropSrc(item.background, Math.round(L.W), true));
+    out.push(backdropSrc(item.background, backdropWidth(L.W), true));
   }
   if (item.logo) {
     out.push(logoSrc(item.logo, L));
@@ -39,6 +49,8 @@ export function heroImageUrls(item: HeroItem, L: HomeLayout): string[] {
 function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
   const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading');
   const t0 = useRef(Date.now());
+  // Hardware modesto: no halo (four more copies of the picture).
+  const light = useLowPower();
   if (state === 'failed') {
     return <HeroTitle item={item} L={L} />;
   }
@@ -48,7 +60,7 @@ function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
   const tint = halo.kind === 'light' ? colors.textHigh : '#000';
   return (
     <View style={[{width: size.w, height: size.h}, state !== 'ok' && styles.hidden]}>
-      {state === 'ok'
+      {state === 'ok' && !light
         ? haloOffsets(halo).map(o => (
             <Image
               key={`${o.x},${o.y}`}
@@ -87,6 +99,14 @@ function HeroTitle({item, L}: {item: HeroItem; L: HomeLayout}) {
   const fs = L.titleFs;
   const o = fs * EMBOLDEN;
   const style = [styles.title, {fontSize: fs, lineHeight: fs * 1.1}];
+  // Hardware modesto: the Bold as it is, one text instead of five.
+  if (useLowPower()) {
+    return (
+      <Text style={style} numberOfLines={2}>
+        {item.title}
+      </Text>
+    );
+  }
   return (
     <View>
       {[
@@ -153,6 +173,15 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
       layer.loaded = true;
       perf.sample('hero bg', Date.now() - layer.t0);
     }
+    // Hardware modesto: the new picture at once, no 260 ms of frames.
+    if (lowPowerUi()) {
+      layer.opacity.setValue(1);
+      setLayers(ls => {
+        const i = ls.indexOf(layer);
+        return i > 0 ? ls.slice(i) : ls;
+      });
+      return;
+    }
     Animated.timing(layer.opacity, {toValue: 1, duration: 260, useNativeDriver: true}).start(({finished}) => {
       if (finished) {
         setLayers(ls => {
@@ -168,7 +197,7 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
       {layers.map(layer => (
         <Animated.Image
           key={layer.url}
-          source={{uri: backdropSrc(layer.url, Math.round(W), true)}}
+          source={{uri: backdropSrc(layer.url, backdropWidth(W), true)}}
           // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
           // than the screen at its own size, a framed picture top right.
           style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}
@@ -189,7 +218,8 @@ const HeroScrims = memo(function HeroScrims({W}: {W: number}) {
   return (
     <>
       <Gradient name="heroFade" direction="toBottom" />
-      <Gradient name="heroVignette" direction="toRight" />
+      {/* Hardware modesto: one full-screen layer less to composite. */}
+      {useLowPower() ? null : <Gradient name="heroVignette" direction="toRight" />}
       <Gradient name="heroMeta" direction="toRight" style={{width: W * 0.55}} />
     </>
   );

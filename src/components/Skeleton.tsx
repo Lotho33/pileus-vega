@@ -9,6 +9,7 @@
 // _SkeletonRow, 12 on Flutter's 540-tall TV canvas) is 24 of them.
 
 import React, {useEffect, useRef} from 'react';
+import {lowPowerUi} from '../core/lowPower';
 import {Animated, Easing, Pressable, StyleSheet, View, ViewStyle} from 'react-native';
 import {focusSoon} from '../core/focus';
 import {homeRowLayout, HomeLayout} from '../home/layout';
@@ -16,7 +17,12 @@ import {px} from '../theme';
 
 export const SKELETON_COLOR = '#1A1A2A';
 
-export function SkeletonBox({width, height, radius = px(6), style}: {
+export function SkeletonBox({
+  width,
+  height,
+  radius = px(6),
+  style,
+}: {
   width?: number | `${number}%`;
   height: number;
   radius?: number;
@@ -38,7 +44,8 @@ let pulseLoop: Animated.CompositeAnimation | null = null;
 function usePulse() {
   useEffect(() => {
     pulseUsers++;
-    if (!pulseLoop) {
+    // Hardware modesto: still boxes, no frames spent pulsing them.
+    if (!pulseLoop && !lowPowerUi()) {
       const half = (to: number) =>
         Animated.timing(pulse, {toValue: to, duration: 800, easing: Easing.inOut(Easing.quad), useNativeDriver: true});
       pulseLoop = Animated.loop(Animated.sequence([half(0.45), half(1)]));

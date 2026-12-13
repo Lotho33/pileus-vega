@@ -2,6 +2,7 @@
 // them locally too: they depend on the TV, not on the profile).
 
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
+import {applyLowPower, LowPowerSetting} from './lowPower';
 
 export const MAX_HEIGHT_OPTIONS = [0, 1080, 720, 480];
 export const VOD_BUFFER = {min: 15, max: 180, step: 5, def: 60};
@@ -12,10 +13,17 @@ export interface DevicePrefs {
   maxVideoHeight: number;
   vodBufferSec: number;
   liveBufferSec: number;
+  /** "Hardware modesto" (lowPower.ts). */
+  lowPower: LowPowerSetting;
 }
 
 const KEY = 'pileus.device.v1';
-const DEFAULTS: DevicePrefs = {maxVideoHeight: 0, vodBufferSec: VOD_BUFFER.def, liveBufferSec: LIVE_BUFFER.def};
+const DEFAULTS: DevicePrefs = {
+  maxVideoHeight: 0,
+  vodBufferSec: VOD_BUFFER.def,
+  liveBufferSec: LIVE_BUFFER.def,
+  lowPower: 'auto',
+};
 
 const clamp = (v: unknown, r: {min: number; max: number; def: number}) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(r.max, Math.max(r.min, Math.round(v))) : r.def;
@@ -26,6 +34,7 @@ export function sanitize(raw: unknown): DevicePrefs {
     maxVideoHeight: MAX_HEIGHT_OPTIONS.includes(o.maxVideoHeight as number) ? (o.maxVideoHeight as number) : 0,
     vodBufferSec: clamp(o.vodBufferSec, VOD_BUFFER),
     liveBufferSec: clamp(o.liveBufferSec, LIVE_BUFFER),
+    lowPower: o.lowPower === 'on' || o.lowPower === 'off' ? o.lowPower : 'auto',
   };
 }
 
@@ -41,6 +50,7 @@ export async function loadDevicePrefs(): Promise<DevicePrefs> {
       cache = DEFAULTS;
     }
     loaded = true;
+    applyLowPower(cache.lowPower);
   }
   return cache;
 }
@@ -48,6 +58,7 @@ export async function loadDevicePrefs(): Promise<DevicePrefs> {
 export async function saveDevicePrefs(p: DevicePrefs): Promise<void> {
   cache = sanitize(p);
   loaded = true;
+  applyLowPower(cache.lowPower);
   try {
     await AsyncStorage.setItem(KEY, JSON.stringify(cache));
   } catch {

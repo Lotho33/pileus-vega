@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import * as perf from './core/perf';
+import {loadDevicePrefs} from './core/devicePrefs';
 import {AuthProvider, useAuth} from './state/auth';
 import {ConnectScreen} from './screens/ConnectScreen';
 import {HomeScreen} from './screens/HomeScreen';
@@ -43,6 +44,9 @@ function SafeRoot() {
     </ErrorBoundary>
   );
 }
+
+// "Hardware modesto" is a device setting: read before the home draws.
+loadDevicePrefs().catch(() => {});
 
 export const App = () => (
   <AuthProvider>
