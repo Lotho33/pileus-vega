@@ -27,14 +27,15 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 // `color` is the icon's only: a rating's star is yellow, its number like the rest.
 function MetaChip({icon, label, color = META, fs}: {icon: IconName; label: string; color?: string; fs: number}) {
   return (
-    <View style={styles.metaChip}>
+    <View style={popupStyles.metaChip}>
       <Icon name={icon} size={fs * 1.08} color={color} />
       <Text style={{color: META, fontSize: fs, fontWeight: '500', marginLeft: fs * 0.31}}>{label}</Text>
     </View>
   );
 }
 
-function CloseBar({onClose}: {onClose: () => void}) {
+/** The popups' bottom bar: holds focus, OK closes (PlotDialog uses it too). */
+export function CloseBar({onClose, hint = true}: {onClose: () => void; hint?: boolean}) {
   const ref = useRef<View>(null);
   const [focused, setFocused] = useState(false);
   useEffect(() => focusSoon(() => ref.current), []);
@@ -47,20 +48,67 @@ function CloseBar({onClose}: {onClose: () => void}) {
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onClose}
-      style={[styles.bar, focused && styles.barOn]}>
+      style={[popupStyles.bar, focused && popupStyles.barOn]}>
       <Icon name="close" size={8} color={color} />
-      <Text style={[styles.barText, {color}]}>CHIUDI</Text>
-      <View style={styles.key}>
-        <Text style={styles.keyText}>↑↓ scorri</Text>
-      </View>
+      <Text style={[popupStyles.barText, {color}]}>CHIUDI</Text>
+      {hint ? (
+        <View style={popupStyles.key}>
+          <Text style={popupStyles.keyText}>↑↓ scorri</Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
-function Section({title, children}: {title: string; children: React.ReactNode}) {
+export /** A half of the bottom bar beside "Chiudi" (OpenBar). */
+function BarButton({
+  icon,
+  label,
+  first,
+  onPress,
+}: {
+  icon: IconName;
+  label: string;
+  first?: boolean;
+  onPress: () => void;
+}) {
+  const ref = useRef<View>(null);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => (first ? focusSoon(() => ref.current) : undefined), [first]);
+  const color = focused ? LILAC : colors.textLow;
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+    <Pressable
+      ref={ref}
+      accessibilityLabel={label}
+      hasTVPreferredFocus={first}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPress={onPress}
+      style={[popupStyles.bar, popupStyles.half, focused && popupStyles.barOn]}>
+      <Icon name={icon} size={8} color={color} />
+      <Text style={[popupStyles.barText, {color}]}>{label.toUpperCase()}</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * The bottom bar with a way on: "Episodi" / "Vai ai dettagli" (focused, so
+ * OK goes there at once) and "Chiudi"; ←/→ between them, ↑/↓ still scroll.
+ */
+function OpenBar({open, onClose}: {open: {label: string; icon: IconName; onPress: () => void}; onClose: () => void}) {
+  return (
+    <View style={popupStyles.barRow}>
+      <BarButton first icon={open.icon} label={open.label} onPress={open.onPress} />
+      <View style={popupStyles.barDivider} />
+      <BarButton icon="close" label="Chiudi" onPress={onClose} />
+    </View>
+  );
+}
+
+export function Section({title, children}: {title: string; children: React.ReactNode}) {
+  return (
+    <View style={popupStyles.section}>
+      <Text style={popupStyles.sectionTitle}>{title}</Text>
       {children}
     </View>
   );
@@ -76,6 +124,7 @@ export function MediaInfoPopup({
   plot = '',
   W,
   H,
+  open,
   onClose,
 }: {
   pluginId: string;
@@ -88,6 +137,8 @@ export function MediaInfoPopup({
   plot?: string;
   W: number;
   H: number;
+  /** The page beyond the popup: series → its episodes, a film → its details. */
+  open?: {label: string; icon: IconName; onPress: () => void};
   onClose: () => void;
 }) {
   const [info, setInfo] = useState<Info | null>(null);
@@ -95,6 +146,7 @@ export function MediaInfoPopup({
   const [headH, setHeadH] = useState(0);
   const scroll = useRef<ScrollView>(null);
   const offset = useRef(0);
+  const box = useRef({view: 0, content: 0});
 
   useEffect(() => {
     let alive = true;
@@ -122,7 +174,9 @@ export function MediaInfoPopup({
     if (evt.eventKeyAction === 1 || (evt.eventType !== 'up' && evt.eventType !== 'down')) {
       return;
     }
-    offset.current = Math.max(0, offset.current + SCROLL_STEP * (evt.eventType === 'up' ? -1 : 1));
+    // Clamped: past the end, ↑ would first have to "unwind" the extra steps.
+    const max = Math.max(0, box.current.content - box.current.view);
+    offset.current = clamp(offset.current + SCROLL_STEP * (evt.eventType === 'up' ? -1 : 1), 0, max);
     scroll.current?.scrollTo({y: offset.current, animated: true});
   });
 
@@ -155,10 +209,10 @@ export function MediaInfoPopup({
 
   const loading = !info && !error;
   return (
-    <View style={styles.scrim}>
+    <View style={popupStyles.scrim}>
       <TVFocusGuideView
         style={[
-          styles.card,
+          popupStyles.card,
           // 62% of the screen with the dialogs' thin outline: edge to edge
           // and borderless it outweighed every other popup of the app.
           {width: W * 0.62, maxHeight: H - 2 * H * (40 / 1080)},
@@ -168,25 +222,27 @@ export function MediaInfoPopup({
         trapFocusUp
         trapFocusDown>
         {loading ? (
-          <View style={styles.loading}>
+          <View style={popupStyles.loading}>
             <Spinner />
           </View>
         ) : error ? (
-          <View style={styles.loading}>
-            <Text style={styles.error}>Dettagli non disponibili.</Text>
+          <View style={popupStyles.loading}>
+            <Text style={popupStyles.error}>Dettagli non disponibili.</Text>
           </View>
         ) : (
           <ScrollView
             ref={scroll}
-            style={styles.flexible}
+            style={popupStyles.flexible}
             scrollEventThrottle={50}
+            onLayout={e => (box.current.view = e.nativeEvent.layout.height)}
+            onContentSizeChange={(_, h) => (box.current.content = h)}
             onScroll={e => (offset.current = e.nativeEvent.contentOffset.y)}
             showsVerticalScrollIndicator={false}>
             <View
-              style={[styles.header, poster ? {minHeight: posterW * 1.5} : null]}
+              style={[popupStyles.header, poster ? {minHeight: posterW * 1.5} : null]}
               onLayout={e => setHeadH(e.nativeEvent.layout.height)}>
               {poster ? (
-                <View style={[styles.poster, {width: posterW}]}>
+                <View style={[popupStyles.poster, {width: posterW}]}>
                   {headH > 0 ? (
                     <Image
                       source={{uri: posterSrc(poster, Math.round(posterW), true)}}
@@ -196,20 +252,20 @@ export function MediaInfoPopup({
                   ) : null}
                 </View>
               ) : null}
-              <View style={[styles.headInfo, {padding: 24 * k, paddingBottom: 20 * k}]}>
-                <Text style={[styles.title, {fontSize: clamp(H * (22 / 1080), 14, 52)}]}>{title}</Text>
+              <View style={[popupStyles.headInfo, {padding: 24 * k, paddingBottom: 20 * k}]}>
+                <Text style={[popupStyles.title, {fontSize: clamp(H * (22 / 1080), 14, 52)}]}>{title}</Text>
                 {meta.length ? (
-                  <View style={[styles.wrap, {marginTop: 10 * k, columnGap: 12 * k, rowGap: 6 * k}]}>
+                  <View style={[popupStyles.wrap, {marginTop: 10 * k, columnGap: 12 * k, rowGap: 6 * k}]}>
                     {meta.map(m => (
                       <MetaChip key={m.icon} icon={m.icon} label={m.label} color={m.color} fs={metaFs} />
                     ))}
                   </View>
                 ) : null}
                 {info?.genres.length ? (
-                  <View style={[styles.wrap, {marginTop: 10 * k, gap: 6 * k}]}>
+                  <View style={[popupStyles.wrap, {marginTop: 10 * k, gap: 6 * k}]}>
                     {info.genres.map(g => (
-                      <View key={g} style={[styles.genre, {paddingHorizontal: 10 * k, paddingVertical: 3 * k}]}>
-                        <Text style={[styles.genreText, {fontSize: clamp(H * (12 / 1080), 9, 30)}]}>{g}</Text>
+                      <View key={g} style={[popupStyles.genre, {paddingHorizontal: 10 * k, paddingVertical: 3 * k}]}>
+                        <Text style={[popupStyles.genreText, {fontSize: clamp(H * (12 / 1080), 9, 30)}]}>{g}</Text>
                       </View>
                     ))}
                   </View>
@@ -220,7 +276,7 @@ export function MediaInfoPopup({
               <Section title="TRAMA">
                 <Text
                   style={[
-                    styles.plot,
+                    popupStyles.plot,
                     {fontSize: clamp(H * (15 / 1080), 11, 36), lineHeight: clamp(H * (15 / 1080), 11, 36) * 1.65},
                   ]}>
                   {shownPlot}
@@ -231,7 +287,7 @@ export function MediaInfoPopup({
               <Section title="CAST">
                 <Text
                   style={[
-                    styles.cast,
+                    popupStyles.cast,
                     {fontSize: clamp(H * (14 / 1080), 10, 34), lineHeight: clamp(H * (14 / 1080), 10, 34) * 1.5},
                   ]}>
                   {info.cast.slice(0, 10).join(', ')}
@@ -241,13 +297,13 @@ export function MediaInfoPopup({
             <View style={{height: 24 * k}} />
           </ScrollView>
         )}
-        {loading ? null : <CloseBar onClose={onClose} />}
+        {loading ? null : open ? <OpenBar open={open} onClose={onClose} /> : <CloseBar onClose={onClose} />}
       </TVFocusGuideView>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+export const popupStyles = StyleSheet.create({
   scrim: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.54)',
@@ -284,6 +340,9 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(242,242,240,0.08)',
   },
   barOn: {backgroundColor: 'rgba(124,106,247,0.15)'},
+  barRow: {flexDirection: 'row', borderTopWidth: 1, borderTopColor: 'rgba(242,242,240,0.08)'},
+  half: {flex: 1, borderTopWidth: 0},
+  barDivider: {width: 1, backgroundColor: 'rgba(242,242,240,0.08)'},
   barText: {fontSize: 6.5, fontWeight: '700', letterSpacing: 1.5, marginLeft: 10},
   key: {
     marginLeft: 24,

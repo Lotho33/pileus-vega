@@ -83,7 +83,7 @@ export const PlayButton = forwardRef<
         styles.btn,
         compact
           ? [styles.popupBtn, primary && styles.popupPrimary, focused && styles.popupFocused]
-          : [styles.bigBtn, focused && styles.bigFocused],
+          : [styles.bigBtn, primary && styles.bigPrimary, focused && styles.bigFocused],
       ]}>
       <Icon name={icon} size={px(compact ? 20 : 24)} color={compact && !lit ? colors.textMid : colors.textHigh} />
       <Text
@@ -124,7 +124,7 @@ export const ActionChip = forwardRef<
       }}
       onPress={onPress}
       style={[styles.chip, focused && styles.chipFocused]}>
-      <Icon name={icon} size={px(24)} color={color} />
+      <Icon name={icon} size={px(20)} color={color} />
       <Text style={[styles.chipText, {color}]}>{label}</Text>
     </Pressable>
   );
@@ -252,9 +252,10 @@ export function SourceButtons({
       <Text style={styles.header}>SELEZIONA LINGUA</Text>
       <View style={[styles.wrap, {justifyContent: align, gap: px(24)}]}>
         {state.sources.map((src, i) => (
-          // One per language: PopupPlayButton on the details page too.
+          // One per language: on the details page as big as "Guarda" (they
+          // are what the page is for), small only in the popups.
           <PlayButton
-            compact
+            compact={compact}
             key={src.id}
             ref={i === 0 ? first : undefined}
             label={src.label || 'Guarda'}
@@ -284,7 +285,10 @@ const styles = scaledStyles({
     borderColor: colors.textLow,
     backgroundColor: 'rgba(255,255,255,0.24)',
   },
-  bigFocused: {backgroundColor: colors.primary, borderColor: colors.primary},
+  // The main pick (single "Guarda", the preferred language, "Riprendi")
+  // tinted even unfocused, as the popups' buttons are.
+  bigPrimary: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.55)'},
+  bigFocused: {backgroundColor: colors.primary, borderColor: '#fff'},
   bigText: {fontSize: 20, fontWeight: '700'},
   // PopupPlayButton: padding 24/12; the preferred language tinted primary,
   // the others white 12%; focused: primary with a white border.
@@ -308,20 +312,20 @@ const styles = scaledStyles({
     backgroundColor: colors.primary,
   },
   popupText: {fontSize: 15, fontWeight: '600'},
-  // As tall as "Guarda" (bigBtn: 18 padding, 20 type, 24 icon): at 14 the
-  // labels read smaller than the genre chips above them.
+  // Secondary: clearly smaller than the watch/language buttons beside
+  // them, so the eye goes to what plays first.
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 26,
-    paddingVertical: 18,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
     borderRadius: 16,
     borderWidth: 2,
     borderColor: colors.textLow,
   },
   chipFocused: {backgroundColor: colors.primary, borderColor: colors.primary},
-  chipText: {fontSize: 20, fontWeight: '600'},
+  chipText: {fontSize: 16, fontWeight: '600'},
   // 11 type, w700, letterSpacing 1.5 units, 12 units above the buttons.
   header: {color: colors.textLow, fontSize: 11, fontWeight: '700', letterSpacing: 3, marginBottom: 24},
   note: {color: colors.textLow, marginBottom: 10},

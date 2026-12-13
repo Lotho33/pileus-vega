@@ -271,7 +271,12 @@ export function PluginHome({
       try {
         const r = await mycelium.getCatalog(plugin.pluginId, def.id, 1);
         const variant = variantFor(def);
-        const fresh = new Map(r.items.map(i => [`${plugin.pluginId}:${i.id}`, catalogCard(plugin.pluginId, i, variant, def.disableHeroBackground)]));
+        const fresh = new Map(
+          r.items.map(i => [
+            `${plugin.pluginId}:${i.id}`,
+            catalogCard(plugin.pluginId, i, variant, def.disableHeroBackground),
+          ]),
+        );
         setState(st => {
           const cur = st[def.id];
           if (!cur || cur.loading || cur.page !== 1) {
@@ -408,19 +413,22 @@ export function PluginHome({
   );
   const rowState = row?.def ? state[row.def.id] : undefined;
 
-  const commitHero = useCallback((card: CardModel) => {
-    heroCard.current = card.key;
-    const entry = card.open.cw;
-    const cached = entry && cachedCwHero(entry);
-    setHero(cached || card.hero);
-    if (entry && (!cached || logoPending(cached.logo, cached.logoMeta))) {
-      fetchCwHero(entry, card.hero).then(h => {
-        if (h && heroCard.current === card.key) {
-          setHero(h);
-        }
-      });
-    }
-  }, [setHero]);
+  const commitHero = useCallback(
+    (card: CardModel) => {
+      heroCard.current = card.key;
+      const entry = card.open.cw;
+      const cached = entry && cachedCwHero(entry);
+      setHero(cached || card.hero);
+      if (entry && (!cached || logoPending(cached.logo, cached.logoMeta))) {
+        fetchCwHero(entry, card.hero).then(h => {
+          if (h && heroCard.current === card.key) {
+            setHero(h);
+          }
+        });
+      }
+    },
+    [setHero],
+  );
 
   const firstHero = useRef(false);
   useEffect(() => {
@@ -580,7 +588,6 @@ export function PluginHome({
     }
   });
 
-
   // Once the switched-to row's first card exists it takes focus.
   const firstCardKey = cards[0]?.key ?? '';
 
@@ -626,8 +633,10 @@ export function PluginHome({
             highlightFirst={navOpen}
             onFocusCard={onFocusCard}
             onSettle={onSettle}
-            onPressCard={i => cards[i] && onOpenItem(cards[i])}
-            onLongPressCard={i => cards[i] && onCardMenu(cards[i], row?.def)}
+            // Covered (settings, a dialog…): a card that caught stray focus
+            // mustn't act on the OK meant for the panel above.
+            onPressCard={i => !isInactive() && cards[i] && onOpenItem(cards[i])}
+            onLongPressCard={i => !isInactive() && cards[i] && onCardMenu(cards[i], row?.def)}
             ranked={isRankedCatalog(row?.def)}
             loadMore={
               row?.def &&
@@ -662,7 +671,10 @@ export function PluginHome({
           />
         ) : (
           // _SkeletonRow in continue_watching.dart, not a spinner.
-          <RowSkeleton L={L} variant={row?.variant === 'landscape' || row?.variant === 'live' ? row.variant : 'poster'} />
+          <RowSkeleton
+            L={L}
+            variant={row?.variant === 'landscape' || row?.variant === 'live' ? row.variant : 'poster'}
+          />
         )}
       </View>
     </View>

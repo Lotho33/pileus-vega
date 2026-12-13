@@ -220,6 +220,11 @@ export function HomeScreen() {
     setStack(st => [...st, card.open]);
   }, []);
 
+  const openFromInfo = useCallback((card: CardModel) => {
+    setInfo(null);
+    setStack(st => [...st, card.open]);
+  }, []);
+
   const refreshCw = useCallback(() => {
     // After the closing player's final save, or the row shows the position
     // before it (a phone's "Guarda qui" a few seconds on).
@@ -424,6 +429,7 @@ export function HomeScreen() {
         },
       });
     }
+    out.push({icon: 'close', label: 'Annulla', onPress: closeMenu});
     return out;
   }, [menu, closeMenu, playFirstSource, refreshCw, myListSupported, toggleMyList]);
 
@@ -739,6 +745,12 @@ export function HomeScreen() {
           plot={info.open.item?.extra?.plot}
           W={L.W}
           H={L.H}
+          // Straight on from the popup: no close-then-reopen to get there.
+          open={
+            info.open.mediaType === 'series'
+              ? {label: 'Episodi', icon: 'playlist', onPress: () => openFromInfo(info)}
+              : {label: 'Vai ai dettagli', icon: 'info', onPress: () => openFromInfo(info)}
+          }
           onClose={closeInfo}
         />
       ) : null}
