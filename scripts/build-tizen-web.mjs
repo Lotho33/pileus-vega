@@ -54,7 +54,7 @@ const options = {
   bundle: true,
   outfile: join(out, 'app.js'),
   format: 'iife',
-  target: ['chrome56'],
+  target: [process.env.TIZEN_WEB_TARGET || 'chrome56'],
   platform: 'browser',
   minifyWhitespace: !dev && !profile,
   minifySyntax: !dev,
