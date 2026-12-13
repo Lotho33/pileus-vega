@@ -388,8 +388,36 @@ const LightImage = forwardRef<any, any>((props, ref) => {
 });
 LightImage.displayName = 'LightImage';
 
+/**
+ * Image.prefetch: RNW's keeps every prefetched picture in a table it never
+ * clears (only abort() would), so each hero backdrop prefetched while
+ * browsing stayed in memory, decoded, for the whole session. Here the
+ * request is let go once it settles: the bytes stay in the HTTP cache for
+ * the <img> that shows them.
+ */
+function prefetch(uri: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    let img: HTMLImageElement | null = new window.Image();
+    const done = (ok: boolean) => {
+      if (img) {
+        img.onload = null;
+        img.onerror = null;
+        img = null;
+      }
+      if (ok) {
+        resolve(true);
+      } else {
+        reject(new Error(`could not prefetch ${uri}`));
+      }
+    };
+    img.onload = () => done(true);
+    img.onerror = () => done(false);
+    img.src = uri;
+  });
+}
+
 export const Image = Object.assign(LightImage, {
-  prefetch: RNW.Image.prefetch,
+  prefetch,
   getSize: RNW.Image.getSize,
   queryCache: RNW.Image.queryCache,
   resolveAssetSource: (s: any) => ({uri: uriOf(s)}),
