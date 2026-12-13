@@ -17,6 +17,7 @@ import {emptyRequest, PlayRequest, progressSettled, requestFromCw} from '../play
 import {ContextMenu, MenuAction} from '../components/ContextMenu';
 import {FocusButton} from '../components/FocusButton';
 import {MediaInfoPopup} from '../details/MediaInfoPopup';
+import * as perf from '../core/perf';
 import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import {mycelium} from '../core/api';
 import {fetchContinueWatching} from '../core/cwOffline';
@@ -631,6 +632,10 @@ export function HomeScreen() {
           L={L}
           focusAction={backTo}
           onSelect={i => {
+            if (plugins[i]?.pluginId !== plugin?.pluginId) {
+              perf.begin('plugin mount');
+              perf.begin('plugin switch');
+            }
             setSelectedId(plugins[i]?.pluginId ?? '');
             closeNav();
           }}

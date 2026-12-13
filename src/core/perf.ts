@@ -48,6 +48,22 @@ export function failure(name: string) {
   ensureRunning();
 }
 
+const pending = new Map<string, number>();
+
+/** Starts `name` here; end(name), wherever it happens, records it. */
+export function begin(name: string) {
+  pending.set(name, Date.now());
+}
+
+/** Records `name` since its begin(), once (nothing if it never began). */
+export function end(name: string) {
+  const t0 = pending.get(name);
+  if (t0 !== undefined) {
+    pending.delete(name);
+    sample(name, Date.now() - t0);
+  }
+}
+
 /** Starts a timer; the returned function records it under `name`. */
 export function start(name: string): () => void {
   const t0 = Date.now();

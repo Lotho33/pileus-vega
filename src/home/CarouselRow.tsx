@@ -491,10 +491,15 @@ export function CarouselRow(p: Props) {
         showsHorizontalScrollIndicator={false}
         scrollEnabled={false}
         contentContainerStyle={{paddingHorizontal: Math.round(p.L.hPad)}}
+        // The visible cards and two more at once; then only about half a
+        // screen ahead (focus moves one card per press), in small batches
+        // spread out: with three screens' worth in batches of 4 every 50 ms
+        // a new row mounted ~20 cards while it came in, and each batch was a
+        // 120-190 ms stall on the Fire TV.
         initialNumToRender={VISIBLE + 2}
-        maxToRenderPerBatch={4}
-        updateCellsBatchingPeriod={50}
-        windowSize={3}
+        maxToRenderPerBatch={2}
+        updateCellsBatchingPeriod={150}
+        windowSize={2}
       />
     </View>
   );

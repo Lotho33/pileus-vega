@@ -4,7 +4,7 @@
 // itself as focus nears the end (core/paging.ts), up to HOME_ROW_MAX_ITEMS
 // cards; live rows stay on their first page (refreshed every minute).
 
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {AppState, Image, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
@@ -412,6 +412,16 @@ export function PluginHome({
     [row?.id, cwCards, activeDefId, state],
   );
   const rowState = row?.def ? state[row.def.id] : undefined;
+
+  // Plugin switch timing (HomeScreen begins both on the nav's pick): the
+  // page mounted, then its first row of cards on screen.
+  useLayoutEffect(() => perf.end('plugin mount'), []);
+  const hasCards = cards.length > 0;
+  useEffect(() => {
+    if (hasCards) {
+      perf.end('plugin switch');
+    }
+  }, [hasCards]);
 
   const commitHero = useCallback(
     (card: CardModel) => {
