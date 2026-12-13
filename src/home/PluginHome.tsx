@@ -590,7 +590,8 @@ export function PluginHome({
         }
         break;
       case 'left':
-        if (focusedIndex.current === 0) {
+        // With cards, the row says when ← is meant for the nav (onLeftEdge).
+        if (!cards.length && focusedIndex.current === 0) {
           suppress();
           onOpenNav();
         }
@@ -643,6 +644,12 @@ export function PluginHome({
             highlightFirst={navOpen}
             onFocusCard={onFocusCard}
             onSettle={onSettle}
+            onLeftEdge={() => {
+              if (!inactive) {
+                suppress();
+                onOpenNav();
+              }
+            }}
             // Covered (settings, a dialog…): a card that caught stray focus
             // mustn't act on the OK meant for the panel above.
             onPressCard={i => !isInactive() && cards[i] && onOpenItem(cards[i])}

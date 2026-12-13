@@ -61,6 +61,13 @@ interface Props {
   onFocusCard: (index: number, held: boolean) => void;
   /** ←/→ released after holding: focus rests on `index`. */
   onSettle?: (index: number) => void;
+  /**
+   * A fresh ← on the first card (not one that just got there, not a held
+   * one): the host's side nav. Decided here, where the press is known:
+   * the host can't tell "was on card 0" from "this press moved to card 0",
+   * since on the web the move's focus lands before its own key handler runs.
+   */
+  onLeftEdge?: () => void;
   onBlurCard?: () => void;
   onPressCard: (index: number) => void;
   /** Select held on a card (context menu). */
@@ -327,6 +334,9 @@ export function CarouselRow(p: Props) {
     // ← on the first card is the host's (side nav, filters): the first
     // card's guide lets the native engine through on that side.
     if (target < 0 || target >= slots) {
+      if (target < 0 && !repeat) {
+        p.onLeftEdge?.();
+      }
       return;
     }
     stepTo(target, !repeat);
