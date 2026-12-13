@@ -23,7 +23,7 @@ case "${1:-}" in
 esac
 PROFILE="${TIZEN_PROFILE:-probe-tizen}"
 
-toolbox run -c fedora-toolbox-44 bash -lc "cd '$PWD' && node scripts/build-tizen-web.mjs" | tail -3
+toolbox run -c fedora-toolbox-44 bash -lc "cd '$PWD' && node scripts/build-tizen-web.mjs ${BUILD_FLAGS:-}" | tail -3
 
 distrobox enter tizen-dev -- bash -lc "
 set -e

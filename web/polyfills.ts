@@ -30,11 +30,14 @@ import 'core-js/actual/queue-microtask';
 // The fetch patch too: without it an aborted request keeps waiting for the
 // network timeout (server discovery probes hundreds of silent addresses).
 import 'abortcontroller-polyfill/dist/polyfill-patch-fetch';
-import {ResizeObserver as RO} from '@juggle/resize-observer';
+import {LightResizeObserver} from './resize-observer';
 
 const g = globalThis as any;
+// core/perf's frame monitor: requestAnimationFrame here (display-paced in a
+// browser; on Vega it isn't, hence its timer loop).
+g.__pileusRafFrames = true;
 if (!g.ResizeObserver) {
-  g.ResizeObserver = RO;
+  g.ResizeObserver = LightResizeObserver;
 }
 // The app's own UTF-8 TextDecoder for protobuf: the browser has one, but the
 // Vega polyfill module is harmless and keeps both builds on the same path.

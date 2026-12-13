@@ -25,6 +25,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'build', 'tizen-web');
 const watch = process.argv.includes('--watch');
 const dev = process.argv.includes('--dev');
+// Production React, but readable function names for CPU profiles.
+const profile = process.argv.includes('--profile');
 
 const shim = f => join(root, 'web', 'shims', f);
 const alias = {
@@ -36,6 +38,11 @@ const alias = {
   '@amazon-devices/kepler-media-controls': shim('media-controls.ts'),
   '@amazon-devices/keplerscript-netmgr-lib': shim('netmgr.ts'),
 };
+
+if (profile) {
+  // React's profiling build (per-component render times) + web/render-stats.ts.
+  alias['react-dom/client'] = 'react-dom/profiling';
+}
 
 rmSync(out, {recursive: true, force: true});
 mkdirSync(out, {recursive: true});
@@ -49,7 +56,10 @@ const options = {
   format: 'iife',
   target: ['chrome56'],
   platform: 'browser',
-  minify: !dev,
+  minifyWhitespace: !dev && !profile,
+  minifySyntax: !dev,
+  minifyIdentifiers: !dev && !profile,
+  keepNames: profile,
   sourcemap: dev ? 'inline' : false,
   jsx: 'automatic',
   // react-native-web ships both; the "browser" field picks its ESM build.
@@ -73,8 +83,20 @@ const options = {
 };
 
 // The page: index.html + fonts (DM Sans, as on Vega), next to app.js.
-cpSync(join(root, 'web', 'index.html'), join(out, 'index.html'));
-cpSync(join(root, 'assets', 'fonts'), join(out, 'fonts'), {recursive: true});
+const html = readFileSync(join(root, 'web', 'index.html'), 'utf8');
+if (profile) {
+  cpSync(join(root, 'web', 'render-stats.js'), join(out, 'render-stats.js'));
+}
+writeFileSync(
+  join(out, 'index.html'),
+  profile ? html.replace('<script src="app.js">', '<script src="render-stats.js"></script>\n<script src="app.js">') : html,
+);
+// web/fonts: assets/fonts with the glyf OVERLAP_SIMPLE flag (0x40) cleared.
+// Chrome 56's font sanitizer rejects every glyph that has it ("OTS parsing
+// error: glyf: Failed to parse glyph 0"), so the TV never loaded DM Sans and
+// drew everything in its system font. Regenerate after changing the fonts:
+// fontTools, for each glyph with contours: flags = [f & ~0x40 for f in flags].
+cpSync(join(root, 'web', 'fonts'), join(out, 'fonts'), {recursive: true});
 cpSync(join(root, 'tizen', 'app'), out, {recursive: true});
 // The package version follows package.json.
 const cfgPath = join(out, 'config.xml');

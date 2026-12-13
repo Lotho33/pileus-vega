@@ -25,8 +25,36 @@ interface GapInfo {
   wrap: boolean;
 }
 
-function splitGap(style: any, horizontalDefault = false): GapInfo | null {
+/** Whether a style (object, registered id, or nested arrays) sets a gap, without merging it. */
+function hasGap(style: any): boolean {
   if (!style) {
+    return false;
+  }
+  if (Array.isArray(style)) {
+    for (let i = 0; i < style.length; i++) {
+      if (hasGap(style[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (typeof style !== 'object') {
+    return false;
+  }
+  let known = gapMemo.get(style);
+  if (known === undefined) {
+    known = style.gap != null || style.rowGap != null || style.columnGap != null;
+    gapMemo.set(style, known);
+  }
+  return known;
+}
+
+const gapMemo = new WeakMap<object, boolean>();
+
+function splitGap(style: any, horizontalDefault = false): GapInfo | null {
+  // Every View renders through here: the cheap scan first, the full
+  // flatten only for the few styles that do have a gap.
+  if (!hasGap(style)) {
     return null;
   }
   const flat = StyleSheet.flatten(style) as any;
@@ -47,8 +75,27 @@ function splitGap(style: any, horizontalDefault = false): GapInfo | null {
   };
 }
 
+/**
+ * The children as the layout sees them: fragments opened up. Children.toArray
+ * keeps a <>…</> as one item, and wrapping it (wrap mode) stacked its
+ * contents in a column — the details page's chips passed as `actions={<>…</>}`.
+ */
+function flatChildren(children: React.ReactNode, prefix = ''): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  Children.toArray(children).forEach(c => {
+    if (React.isValidElement(c) && c.type === React.Fragment) {
+      out.push(...flatChildren((c.props as {children?: React.ReactNode}).children, `${prefix}${c.key ?? ''}/`));
+    } else if (prefix && React.isValidElement(c)) {
+      out.push(React.cloneElement(c, {key: `${prefix}${c.key ?? ''}`}));
+    } else {
+      out.push(c);
+    }
+  });
+  return out;
+}
+
 function gapChildren(children: React.ReactNode, g: GapInfo): React.ReactNode {
-  const items = Children.toArray(children);
+  const items = flatChildren(children);
   if (items.length < 2 && !g.wrap) {
     return children;
   }
@@ -131,41 +178,71 @@ function useTV(props: any, fwd: React.Ref<any>) {
 }
 
 // ── components ───────────────────────────────────────────────────────────────
+//
+// Every View/Pressable of the app goes through here (hundreds per key press
+// on the home), so the common case must cost nothing: no hooks, straight to
+// react-native-web. Only an element that *has* TV focus props (by key, so the
+// choice is stable for a given JSX site) goes through the hook version.
 
-function gapped(Base: any) {
-  const C = forwardRef<any, any>((props, fwd) => {
-    const {rest, setRef} = useTV(props, fwd);
-    const g = splitGap(rest.style);
-    if (g) {
-      return <Base {...rest} ref={setRef} style={g.style}>{gapChildren(rest.children, g)}</Base>;
+function hasTVProps(props: any): boolean {
+  for (let i = 0; i < TV_PROPS.length; i++) {
+    if (TV_PROPS[i] in props) {
+      return true;
     }
-    return <Base {...rest} ref={setRef} />;
-  });
-  C.displayName = Base.displayName || 'View';
-  return C;
+  }
+  return false;
 }
 
-export const View = gapped(RNW.View) as unknown as typeof RNW.View;
+function renderView(props: any, ref: any) {
+  const g = splitGap(props.style);
+  if (g) {
+    return (
+      <RNW.View {...props} ref={ref} style={g.style}>
+        {gapChildren(props.children, g)}
+      </RNW.View>
+    );
+  }
+  return <RNW.View {...props} ref={ref} />;
+}
 
-export const Pressable = forwardRef<any, any>((props, fwd) => {
+const TVView = forwardRef<any, any>((props, fwd) => {
   const {rest, setRef} = useTV(props, fwd);
-  const {style, children} = rest;
+  return renderView(rest, setRef);
+});
+TVView.displayName = 'TVView';
+
+export const View = forwardRef<any, any>((props, fwd) =>
+  hasTVProps(props) ? <TVView {...props} ref={fwd} /> : renderView(props, fwd),
+) as unknown as typeof RNW.View;
+(View as any).displayName = 'GapView';
+
+function renderPressable(props: any, ref: any) {
+  const {style, children} = props;
   // The gap is read from the idle state; Pressable styles here only change
   // colours and borders with focus, never the layout.
   const g = splitGap(typeof style === 'function' ? style({pressed: false, hovered: false, focused: false}) : style);
   if (!g) {
-    return <RNW.Pressable {...rest} ref={setRef} />;
+    return <RNW.Pressable {...props} ref={ref} />;
   }
-  const st =
-    typeof style === 'function' ? (s: any) => splitGap(style(s))?.style ?? style(s) : g.style;
-  const ch =
-    typeof children === 'function' ? (s: any) => gapChildren(children(s), g) : gapChildren(children, g);
+  const st = typeof style === 'function' ? (s: any) => splitGap(style(s))?.style ?? style(s) : g.style;
+  const ch = typeof children === 'function' ? (s: any) => gapChildren(children(s), g) : gapChildren(children, g);
   return (
-    <RNW.Pressable {...rest} ref={setRef} style={st}>
+    <RNW.Pressable {...props} ref={ref} style={st}>
       {ch}
     </RNW.Pressable>
   );
-}) as unknown as typeof RNW.Pressable;
+}
+
+const TVPressable = forwardRef<any, any>((props, fwd) => {
+  const {rest, setRef} = useTV(props, fwd);
+  return renderPressable(rest, setRef);
+});
+TVPressable.displayName = 'TVPressable';
+
+export const Pressable = forwardRef<any, any>((props, fwd) =>
+  hasTVProps(props) ? <TVPressable {...props} ref={fwd} /> : renderPressable(props, fwd),
+) as unknown as typeof RNW.Pressable;
+(Pressable as any).displayName = 'GapPressable';
 
 export const ScrollView = forwardRef<any, any>((props, fwd) => {
   const {rest, setRef} = useTV(props, fwd);
@@ -198,9 +275,6 @@ export const FlatList = forwardRef<any, any>((props, fwd) => {
   );
 }) as unknown as typeof RNW.FlatList;
 
-const AnimatedView = RNW.Animated.createAnimatedComponent(View as any);
-export const Animated = {...RNW.Animated, View: AnimatedView} as typeof RNW.Animated;
-
 // Vega's Platform says 'kepler'; here it's the web, a TV one.
 export const Platform = {...RNW.Platform, isTV: true, isTVOS: false} as unknown as typeof RNW.Platform;
 
@@ -212,3 +286,115 @@ export function findNodeHandle(ref: unknown): any {
   }
   return ref instanceof Element ? ref : (ref as any)?._nativeTag ?? null;
 }
+
+// Text with numberOfLines > 1: RNW clamps with -webkit-line-clamp plus
+// `overflow: clip`, which Chrome 56 doesn't know (it came in Chrome 90), so
+// nothing was cut and e.g. the hero's plot ran down over the carousel.
+// `hidden` does the same job there.
+const clip = StyleSheet.create({c: {overflow: 'hidden'}}).c;
+
+export const Text = forwardRef<any, any>((props, ref) =>
+  props.numberOfLines > 1 ? (
+    <RNW.Text {...props} ref={ref} style={[props.style, clip]} />
+  ) : (
+    <RNW.Text {...props} ref={ref} />
+  ),
+) as unknown as typeof RNW.Text;
+(Text as any).displayName = 'ClampText';
+
+// Image: one <img> with object-fit. RNW's Image keeps an ImageLoader, its
+// own load state, a background-image div and a hidden <img> per picture —
+// about 0.8 ms per render on the 2018 TV, and every card has one or two.
+// What the app uses: source (uri, require'd asset string), resizeMode,
+// style, onLoad/onError, accessibilityLabel; Image.prefetch.
+const FIT: Record<string, string> = {
+  cover: 'cover',
+  contain: 'contain',
+  stretch: 'fill',
+  center: 'none',
+  repeat: 'none',
+};
+const imgBase = StyleSheet.create({
+  i: {
+    borderWidth: 0,
+    borderStyle: 'solid',
+    boxSizing: 'border-box',
+    flexShrink: 0,
+    minWidth: 0,
+    minHeight: 0,
+    position: 'relative',
+    zIndex: 0,
+  } as any,
+}).i;
+const fitStyles = StyleSheet.create(
+  Object.fromEntries(Object.entries(FIT).map(([k, v]) => [k, {objectFit: v} as any])),
+) as Record<string, any>;
+
+function uriOf(source: any): string | undefined {
+  if (!source) {
+    return undefined;
+  }
+  if (typeof source === 'string') {
+    return source;
+  }
+  if (Array.isArray(source)) {
+    return uriOf(source[0]);
+  }
+  return source.uri ?? undefined;
+}
+
+const LightImage = forwardRef<any, any>((props, ref) => {
+  const {source, resizeMode = 'cover', style, onLoad, onError, onLoadEnd, accessibilityLabel, ...rest} = props;
+  // Native-only knobs with no <img> attribute.
+  delete rest.fadeDuration;
+  delete rest.defaultSource;
+  delete rest.blurRadius;
+  const flat = (StyleSheet.flatten(style) ?? {}) as any;
+  // tintColor recolours the picture (the hero logo's halo copies): RNW's
+  // Image does it with an SVG filter, an <img> can't.
+  if (flat.tintColor != null) {
+    return <RNW.Image {...props} ref={ref} />;
+  }
+  const uri = uriOf(source);
+  // An absolutely placed <img> doesn't stretch between its insets the way a
+  // <div> does: it keeps its natural size (hero logos came out huge, over
+  // the metadata). Size it to the box the insets describe.
+  const fill =
+    flat.position === 'absolute'
+      ? {
+          width: flat.width ?? (flat.left != null && flat.right != null ? '100%' : undefined),
+          height: flat.height ?? (flat.top != null && flat.bottom != null ? '100%' : undefined),
+        }
+      : null;
+  if (!uri) {
+    return RNW.unstable_createElement('div', {...rest, ref, style: [imgBase, style]});
+  }
+  return RNW.unstable_createElement('img', {
+    ...rest,
+    ref,
+    src: uri,
+    alt: accessibilityLabel ?? '',
+    draggable: false,
+    style: [imgBase, fitStyles[resizeMode] ?? fitStyles.cover, style, fill],
+    onLoad: (e: any) => {
+      onLoad?.({nativeEvent: {source: {uri, width: e.target.naturalWidth, height: e.target.naturalHeight}}});
+      onLoadEnd?.();
+    },
+    onError: () => {
+      onError?.({nativeEvent: {error: `could not load ${uri}`}});
+      onLoadEnd?.();
+    },
+  });
+});
+LightImage.displayName = 'LightImage';
+
+export const Image = Object.assign(LightImage, {
+  prefetch: RNW.Image.prefetch,
+  getSize: RNW.Image.getSize,
+  queryCache: RNW.Image.queryCache,
+  resolveAssetSource: (s: any) => ({uri: uriOf(s)}),
+}) as unknown as typeof RNW.Image;
+
+const AnimatedView = RNW.Animated.createAnimatedComponent(View as any);
+const AnimatedImage = RNW.Animated.createAnimatedComponent(LightImage as any);
+export const Animated = {...RNW.Animated, View: AnimatedView, Image: AnimatedImage} as typeof RNW.Animated;

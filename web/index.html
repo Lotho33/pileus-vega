@@ -13,6 +13,14 @@
 @font-face { font-family: 'DMSans-Medium'; src: url(fonts/DMSans-Medium.ttf); }
 @font-face { font-family: 'DMSans-SemiBold'; src: url(fonts/DMSans-SemiBold.ttf); }
 @font-face { font-family: 'DMSans-Bold'; src: url(fonts/DMSans-Bold.ttf); }
+/* One family, a face per weight: src/components/Text.web.tsx just sets
+   fontFamily 'DMSans' and the browser picks the file from fontWeight (no
+   weight ranges: Chrome 56; lighter/heavier weights take the nearest face). */
+@font-face { font-family: 'DMSans'; font-weight: 400; src: url(fonts/DMSans-Regular.ttf); }
+@font-face { font-family: 'DMSans'; font-weight: 500; src: url(fonts/DMSans-Medium.ttf); }
+@font-face { font-family: 'DMSans'; font-weight: 600; src: url(fonts/DMSans-SemiBold.ttf); }
+@font-face { font-family: 'DMSans'; font-weight: 700; src: url(fonts/DMSans-Bold.ttf); }
+@font-face { font-family: 'DMSans'; font-style: italic; src: url(fonts/DMSans-Italic.ttf); }
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0d0a14; }
 #root { display: flex; }
 /* The app draws its own focus; the browser's ring would double it. */

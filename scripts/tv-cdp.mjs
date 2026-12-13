@@ -9,6 +9,10 @@
 //   node scripts/tv-cdp.mjs keys down down enter back   # remote keys
 //   node scripts/tv-cdp.mjs logs [seconds]        # console + errors for a while
 //   node scripts/tv-cdp.mjs reload
+//   node scripts/tv-cdp.mjs profile out.cpuprofile right right down …
+//        CPU profile + frame times while the keys are sent; prints the
+//        functions with the most self time and the fps (build with
+//        --profile so names aren't minified).
 //
 // Node 22+ (global WebSocket).
 import {writeFileSync} from 'node:fs';
@@ -60,6 +64,27 @@ function fmtArg(a) {
 }
 
 switch (cmd) {
+  case 'mem': {
+    // After a forced GC: JS heap, DOM nodes, listeners, documents — run it
+    // between rounds of the same navigation; steady growth is a leak.
+    await send('HeapProfiler.enable');
+    await send('HeapProfiler.collectGarbage');
+    let h = await send("Runtime.getHeapUsage");
+    if (!h.result?.usedSize) {
+      const m = await send("Runtime.evaluate", {expression: "JSON.stringify({usedSize: performance.memory.usedJSHeapSize, totalSize: performance.memory.totalJSHeapSize})", returnByValue: true});
+      h = {result: JSON.parse(m.result?.result?.value ?? "{}")};
+    }
+    const d = await send('Memory.getDOMCounters');
+    const imgs = await send('Runtime.evaluate', {
+      expression: 'document.images.length + " img, " + document.getElementsByTagName("*").length + " el"',
+      returnByValue: true,
+    });
+    console.log(
+      `heap ${((h.result?.usedSize ?? 0) / 1048576).toFixed(1)}/${((h.result?.totalSize ?? 0) / 1048576).toFixed(1)} MiB · ` +
+        `nodes ${d.result?.nodes} · listeners ${d.result?.jsEventListeners} · docs ${d.result?.documents} · ${imgs.result?.result?.value}`,
+    );
+    break;
+  }
   case 'eval': {
     const r = await send('Runtime.evaluate', {expression: args.join(' '), returnByValue: true});
     if (r.error) {
@@ -118,6 +143,90 @@ switch (cmd) {
     await send('Runtime.enable');
     await send('Log.enable');
     await sleep(secs * 1000);
+    break;
+  }
+  case 'profile': {
+    const [file, ...keys] = args;
+    // Frame times from the page itself (rAF deltas).
+    await send('Runtime.evaluate', {
+      expression: `(function(){var f=window.__frames=[];var last=performance.now();
+        (function tick(t){f.push(t-last);last=t;if(f.length<20000)requestAnimationFrame(tick);})(last);})()`,
+    });
+    await send('Profiler.enable');
+    await send('Profiler.setSamplingInterval', {interval: 1000});
+    await send('Profiler.start');
+    for (const k of keys) {
+      const code = KEYS[k] ?? Number(k);
+      await send('Input.dispatchKeyEvent', {type: 'rawKeyDown', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
+      await send('Input.dispatchKeyEvent', {type: 'keyUp', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
+      await sleep(Number(process.env.KEY_GAP_MS || 400));
+    }
+    await sleep(800);
+    const r = await send('Profiler.stop');
+    const prof = r.result.profile;
+    writeFileSync(file, JSON.stringify(prof));
+    const fr = await send('Runtime.evaluate', {
+      expression: `JSON.stringify((function(){var f=window.__frames.slice(1);window.__frames.length=20000;
+        var s=f.slice().sort(function(a,b){return a-b});var tot=f.reduce(function(a,b){return a+b},0);
+        return {frames:f.length,fps:+(f.length/(tot/1000)).toFixed(1),p50:+s[Math.floor(s.length*.5)].toFixed(1),
+        p90:+s[Math.floor(s.length*.9)].toFixed(1),max:+s[s.length-1].toFixed(1),over50ms:f.filter(function(x){return x>50}).length};})())`,
+      returnByValue: true,
+    });
+    console.log('frames', fr.result?.result?.value);
+    // Self time per function (samples × interval).
+    const byId = new Map(prof.nodes.map(n => [n.id, n]));
+    const self = new Map();
+    const dt = prof.timeDeltas ?? [];
+    (prof.samples ?? []).forEach((sid, i) => {
+      const n = byId.get(sid);
+      const cf = n.callFrame;
+      const key = `${cf.functionName || '(anon)'} ${cf.url.split('/').pop()}:${cf.lineNumber + 1}`;
+      self.set(key, (self.get(key) ?? 0) + (dt[i] ?? 0) / 1000);
+    });
+    const total = [...self.values()].reduce((a, b) => a + b, 0);
+    console.log(`total ${total.toFixed(0)} ms sampled`);
+    [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, Number(process.env.TOP || 30))
+      .forEach(([k, v]) => console.log(v.toFixed(0).padStart(7), 'ms', ((100 * v) / total).toFixed(1).padStart(5) + '%', k));
+    break;
+  }
+  case 'trace': {
+    // Browser timeline while the keys are sent: time per event type
+    // (Layout, Paint, RecalculateStyles…), to see what the native side costs.
+    const keys = args;
+    const events = [];
+    onEvent.push(m => {
+      if (m.method === 'Tracing.dataCollected') events.push(...m.params.value);
+    });
+    let done;
+    const finished = new Promise(r => (done = r));
+    onEvent.push(m => {
+      if (m.method === 'Tracing.tracingComplete') done();
+    });
+    await send('Tracing.start', {
+      categories: 'devtools.timeline,disabled-by-default-devtools.timeline,v8.execute,blink.user_timing',
+      options: 'record-as-much-as-possible',
+    });
+    for (const k of keys) {
+      const code = KEYS[k] ?? Number(k);
+      await send('Input.dispatchKeyEvent', {type: 'rawKeyDown', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
+      await send('Input.dispatchKeyEvent', {type: 'keyUp', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
+      await sleep(Number(process.env.KEY_GAP_MS || 400));
+    }
+    await sleep(800);
+    await send('Tracing.end');
+    await finished;
+    const sum = new Map();
+    const count = new Map();
+    for (const e of events) {
+      if (e.ph === 'X' && e.dur) {
+        sum.set(e.name, (sum.get(e.name) ?? 0) + e.dur / 1000);
+        count.set(e.name, (count.get(e.name) ?? 0) + 1);
+      }
+    }
+    if (args[0] && process.env.TRACE_OUT) writeFileSync(process.env.TRACE_OUT, JSON.stringify(events));
+    console.log(`${events.length} events`);
+    [...sum.entries()].sort((a, b) => b[1] - a[1]).slice(0, Number(process.env.TOP || 25))
+      .forEach(([k, v]) => console.log(v.toFixed(0).padStart(7), 'ms', String(count.get(k)).padStart(6), 'x', k));
     break;
   }
   case 'reload':
