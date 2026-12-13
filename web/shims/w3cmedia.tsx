@@ -7,8 +7,8 @@
 // moved into when the player gets its handle.
 import React, {useEffect, useRef} from 'react';
 import {View, ViewProps} from 'react-native';
+import {surfaces} from '../surfaces';
 
-const surfaces = new Map<string, HTMLElement>();
 let nextId = 1;
 
 export interface VideoPlayer extends HTMLVideoElement {
@@ -82,7 +82,15 @@ export function KeplerVideoSurfaceView({
       surfaces.delete(handle);
     };
   }, []);
-  return <View ref={ref} style={[{overflow: 'hidden', backgroundColor: '#000'}, style as any]} />;
+  // data-pileus-surface: index.html clears its black while AVPlay plays, so
+  // the TV's video plane under the page shows through.
+  return (
+    <View
+      ref={ref}
+      {...({dataSet: {pileusSurface: '1'}} as object)}
+      style={[{overflow: 'hidden', backgroundColor: '#000'}, style as any]}
+    />
+  );
 }
 
 export function KeplerCaptionsView(_props: ViewProps & {show?: boolean; onCaptionViewCreated?: (h: string) => void}) {

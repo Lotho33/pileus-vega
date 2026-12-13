@@ -1473,7 +1473,15 @@ export function PlayerScreen({
   // Trapped as a whole: the details page below keeps its focusables, and
   // with the overlay hidden the catcher is the only thing to focus here.
   return (
-    <TVFocusGuideView style={styles.root} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+    <TVFocusGuideView
+      // The web build shows only this subtree while the TV's own player
+      // draws under the page (web/index.html, body.avplay).
+      nativeID="pileus-player"
+      style={styles.root}
+      trapFocusUp
+      trapFocusDown
+      trapFocusLeft
+      trapFocusRight>
       <VideoSurface
         style={surfaceStyle}
         onCreated={onSurfaceCreated}

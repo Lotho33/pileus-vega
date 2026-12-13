@@ -23,6 +23,14 @@
 @font-face { font-family: 'DMSans'; font-style: italic; src: url(fonts/DMSans-Italic.ttf); }
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0d0a14; }
 #root { display: flex; }
+/* While AVPlay plays (web/avplay.ts sets body.avplay) the picture is a
+   hardware plane *under* the page: only the player is painted, on a
+   transparent page, and the surface box drops its black. visibility, not
+   display, so nothing is laid out or remounted. */
+html.avplay, body.avplay, body.avplay #root { background: transparent !important; }
+body.avplay #root { visibility: hidden; }
+body.avplay #pileus-player { visibility: visible; background-color: transparent !important; }
+body.avplay [data-pileus-surface] { background-color: transparent !important; }
 /* The app draws its own focus; the browser's ring would double it. */
 *:focus { outline: none; }
 #boot-error { position: fixed; left: 40px; right: 40px; bottom: 40px; color: #f88;
