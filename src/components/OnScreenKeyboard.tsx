@@ -5,8 +5,9 @@
 // a row's ends: right from the last key wraps to the first, left from the
 // first to the last.
 
-import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, View, findNodeHandle} from 'react-native';
+import {Icon} from './Icon';
 import {Text} from './Text';
 import {focusSoon} from '../core/focus';
 import {colors, px, scaledStyles} from '../theme';
@@ -96,29 +97,48 @@ export function keyboardRows(
   }
 }
 
+interface KeyApi {
+  setRef: (row: number, col: number, v: View | null) => void;
+  focus: (row: number) => void;
+  press: (label: string) => void;
+}
+
 interface KeyProps {
-  def: KeyDef;
+  label: string;
+  flex: number;
   active: boolean;
   focusable: boolean;
   preferred: boolean;
   height: number;
   /** Space between keys: the focused key may grow into half of it. */
   gap: number;
-  onFocus: () => void;
-  onPress: () => void;
+  row: number;
+  col: number;
+  /** The same object on every render, so memo(Key) skips untouched keys. */
+  api: KeyApi;
   /** Wrap-around targets at a row's ends (node handles). */
   nextFocusLeft?: number;
   nextFocusRight?: number;
 }
 
-const Key = memo(
-  forwardRef<View, KeyProps>(function Key(
-    {def, active, focusable, preferred, height, gap, onFocus, onPress, nextFocusLeft, nextFocusRight},
-    ref,
-  ) {
+const Key = memo(function Key({
+  label,
+  flex,
+  active,
+  focusable,
+  preferred,
+  height,
+  gap,
+  row,
+  col,
+  api,
+  nextFocusLeft,
+  nextFocusRight,
+}: KeyProps) {
+  const ref = useCallback((v: View | null) => api.setRef(row, col, v), [api, row, col]);
   const [focused, setFocused] = useState(false);
   const [width, setWidth] = useState(0);
-  const isSpecial = SPECIAL.has(def.label);
+  const isSpecial = SPECIAL.has(label);
   // AppScale.focusScaleIcon (1.06), but growing into less than a third of
   // the gap on each side: keys stretch with the keyboard (≈250 px each on
   // the full search page), and a fixed scale made the focused key overlap
@@ -130,30 +150,39 @@ const Key = memo(
       focusable={focusable}
       hasTVPreferredFocus={preferred}
       {...({nextFocusLeft, nextFocusRight} as object)}
-      accessibilityLabel={def.label}
+      accessibilityLabel={label}
       onFocus={() => {
         setFocused(true);
-        onFocus();
+        api.focus(row);
       }}
       onBlur={() => setFocused(false)}
-      onPress={onPress}
-      onLayout={e => setWidth(e.nativeEvent.layout.width)}
+      onPress={() => api.press(label)}
+      onLayout={e => {
+        // Whole pixels: sub-pixel jitter as the page below fills in redrew
+        // every key for a width that only caps the focus scale.
+        const w = Math.round(e.nativeEvent.layout.width);
+        setWidth(old => (old === w ? old : w));
+      }}
       style={[
         styles.key,
-        {flex: def.flex, height},
+        {flex, height},
         active && styles.keyActive,
         focused && styles.keyFocused,
         // Wide keys show focus with the border only, as in Flutter.
-        focused && def.flex === 1 && {transform: [{scale}]},
+        focused && flex === 1 && {transform: [{scale}]},
       ]}>
       {/* on_screen_keyboard.dart: letters 20 and special keys 21 (w600) on a 46 key. */}
-      <Text style={[styles.label, {fontSize: height * (isSpecial ? 0.456 : 0.435)}, isSpecial && styles.special]}>
-        {def.label}
-      </Text>
+      {label === BACKSPACE ? (
+        // As an icon: no font on the 2018 Samsung TVs has the ⌫ glyph.
+        <Icon name="backspace" size={height * 0.5} color="#fff" />
+      ) : (
+        <Text style={[styles.label, {fontSize: height * (isSpecial ? 0.456 : 0.435)}, isSpecial && styles.special]}>
+          {label}
+        </Text>
+      )}
     </Pressable>
   );
-  }),
-);
+});
 
 export function OnScreenKeyboard({
   value,
@@ -189,9 +218,7 @@ export function OnScreenKeyboard({
   const [symbols, setSymbols] = useState(false);
   // After a layer switch the keys remount; land on the control row near
   // the toggle just pressed instead of the first key.
-  const [land, setLand] = useState<{row: number; col: number} | null>(
-    takeFocus ? {row: 0, col: 0} : null,
-  );
+  const [land, setLand] = useState<{row: number; col: number} | null>(takeFocus ? {row: 0, col: 0} : null);
   const rows = keyboardRows(layout, {shift, symbols, showEnter});
   const refs = useRef(new Map<string, View>());
   // Each row's first and last key, as node handles once mounted: the
@@ -245,6 +272,22 @@ export function OnScreenKeyboard({
     }
   };
 
+  // Read through a ref: the keys get one stable api (see KeyApi), and a
+  // typed letter redraws the text field, not the 40 keys.
+  const live = useRef({press, onKeyFocus});
+  live.current = {press, onKeyFocus};
+  const [api] = useState<KeyApi>(() => ({
+    setRef: (r, c, v) => {
+      if (v) {
+        refs.current.set(`${r}:${c}`, v);
+      } else {
+        refs.current.delete(`${r}:${c}`);
+      }
+    },
+    focus: r => live.current.onKeyFocus?.(r),
+    press: label => live.current.press(label),
+  }));
+
   // Flutter pads each key 6 left/right and each row 3 above/below (on a 46
   // key): 12 between keys, 6 between rows.
   const gap = keyHeight * 0.26;
@@ -258,21 +301,16 @@ export function OnScreenKeyboard({
           {row.map((def, c) => (
             <Key
               key={c}
-              ref={(v: View | null) => {
-                if (v) {
-                  refs.current.set(`${r}:${c}`, v);
-                } else {
-                  refs.current.delete(`${r}:${c}`);
-                }
-              }}
-              def={def}
+              row={r}
+              col={c}
+              api={api}
+              label={def.label}
+              flex={def.flex}
               active={def.label === SHIFT && shift}
               focusable={focusable}
               preferred={focusable && land?.row === r && land.col === c}
               height={keyHeight}
               gap={gap}
-              onFocus={() => onKeyFocus?.(r)}
-              onPress={() => press(def.label)}
               nextFocusLeft={row.length > 1 && c === 0 ? ends[r]?.last || undefined : undefined}
               nextFocusRight={row.length > 1 && c === row.length - 1 ? ends[r]?.first || undefined : undefined}
             />

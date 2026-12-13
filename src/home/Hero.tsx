@@ -181,6 +181,20 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
   );
 });
 
+/**
+ * Same three layers as shell.dart / HomeHeroBackground. They never change
+ * with the item, so they stay out of the hero's re-render on every focus.
+ */
+const HeroScrims = memo(function HeroScrims({W}: {W: number}) {
+  return (
+    <>
+      <Gradient name="heroFade" direction="toBottom" />
+      <Gradient name="heroVignette" direction="toRight" />
+      <Gradient name="heroMeta" direction="toRight" style={{width: W * 0.55}} />
+    </>
+  );
+});
+
 function MetaChips({item, L}: {item: HeroItem; L: HomeLayout}) {
   // meta_zone.dart _MetaChip / _Dot: year and rating at w500 in the mid text
   // color, a gold star_rounded icon, a small rounded dot between them.
@@ -196,9 +210,7 @@ function MetaChips({item, L}: {item: HeroItem; L: HomeLayout}) {
   if (item.rating > 0) {
     if (parts.length) {
       const dot = Math.min(8, Math.max(2, (L.H * 3) / 1080));
-      parts.push(
-        <View key="d" style={[styles.dot, {width: dot, height: dot, marginHorizontal: (L.H * 10) / 1080}]} />,
-      );
+      parts.push(<View key="d" style={[styles.dot, {width: dot, height: dot, marginHorizontal: (L.H * 10) / 1080}]} />);
     }
     parts.push(
       <View key="r" style={styles.metaRow}>
@@ -215,10 +227,7 @@ export const Hero = memo(function Hero({item, L}: {item: HeroItem | null; L: Hom
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <HeroBackground url={item?.background ?? ''} W={L.W} H={L.H} />
-      {/* Same three layers as shell.dart / HomeHeroBackground. */}
-      <Gradient name="heroFade" direction="toBottom" />
-      <Gradient name="heroVignette" direction="toRight" />
-      <Gradient name="heroMeta" direction="toRight" style={{width: L.W * 0.55}} />
+      <HeroScrims W={L.W} />
       {item ? (
         <>
           <View style={[styles.abs, {left, top: L.metaTop, width: L.metaW, height: L.zTitleH}]}>

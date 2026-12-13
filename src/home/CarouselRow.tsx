@@ -18,7 +18,7 @@
 // the previous row unmounts it reassigns focus to whatever card sits under
 // the old one — both landed mid-row, and the row then slid there.
 
-import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
+import React, {forwardRef, memo, useCallback, useEffect, useRef, useState} from 'react';
 import {FlatList, Image, Pressable, View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
@@ -169,9 +169,7 @@ const HIGHLIGHT_HANDOVER_MS = 600;
 export function CarouselRow(p: Props) {
   const list = useRef<FlatList<CardModel>>(null);
   const refs = useRef(new Map<number, View>());
-  const w = Math.round(
-    p.variant === 'live' ? p.L.liveW : p.variant === 'landscape' ? p.L.landscapeW : p.L.posterW,
-  );
+  const w = Math.round(p.variant === 'live' ? p.L.liveW : p.variant === 'landscape' ? p.L.landscapeW : p.L.posterW);
   const h = Math.round(p.variant === 'live' ? p.L.liveH : p.L.posterH);
   const stride = (p.ranked ? rankedSlotWidth(w) : w) + Math.round(p.L.gap);
   // Slots: the cards plus the load-more card; whole cards that fit.
@@ -385,6 +383,53 @@ export function CarouselRow(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.cards.length, more?.loading, more?.failed, !!more]);
 
+  // What a card does on focus/blur/press, read through a ref so every cell
+  // gets the same functions on every render: memo(CardCell) then skips the
+  // cards a key press didn't touch. With fresh closures per render each key
+  // redrew every visible card of every row (the Samsung web build showed it:
+  // hundreds of views per press on a 2018 TV).
+  const live = useRef<CellHandlers>(null as unknown as CellHandlers);
+  live.current = {
+    setRef: (index, v) => {
+      if (v) {
+        refs.current.set(index, v);
+      } else {
+        refs.current.delete(index);
+      }
+    },
+    focus: index => {
+      if (strayFocus(index)) {
+        return;
+      }
+      // Where focus is, always — ←/→ go from here. Only the rest
+      // waits for a panel to be gone: focus handed back while the
+      // nav was closing was dropped here, and → then did nothing.
+      focused(index);
+      if (p.isInactive()) {
+        return;
+      }
+      settled.current = true;
+      onTrailing.current = false;
+      const held = isHeld();
+      slideTo(index, !held);
+      onFocusCard(index, held);
+      maybeLoadMore(index);
+    },
+    blur: () => {
+      inRow.current = false;
+      p.onBlurCard?.();
+    },
+    press: index => onPressCard(index),
+    longPress: index => p.onLongPressCard?.(index),
+  };
+  const [cellApi] = useState<CellHandlers>(() => ({
+    setRef: (i, v) => live.current.setRef(i, v),
+    focus: i => live.current.focus(i),
+    blur: () => live.current.blur(),
+    press: i => live.current.press(i),
+    longPress: i => live.current.longPress(i),
+  }));
+
   return (
     <View style={[styles.wrap, {height: h * 1.2 + (p.captionFs ? captionBlock(p.captionFs) : 0)}]}>
       <FlatList
@@ -394,65 +439,23 @@ export function CarouselRow(p: Props) {
         keyExtractor={c => c.key}
         getItemLayout={getItemLayout}
         extraData={highlight}
-        renderItem={({item, index}) => {
-          const card = (
-            <Card
-              ref={(v: View | null) => {
-                if (v) {
-                  refs.current.set(index, v);
-                } else {
-                  refs.current.delete(index);
-                }
-              }}
-              card={item}
-              width={w}
-              height={h}
-              preferred={takeFocus && index === 0 && !settled.current}
-              highlight={highlight && index === 0}
-              captionFs={p.captionFs}
-              onFocus={() => {
-                if (strayFocus(index)) {
-                  return;
-                }
-                // Where focus is, always — ←/→ go from here. Only the rest
-                // waits for a panel to be gone: focus handed back while the
-                // nav was closing was dropped here, and → then did nothing.
-                focused(index);
-                if (p.isInactive()) {
-                  return;
-                }
-                settled.current = true;
-                onTrailing.current = false;
-                const held = isHeld();
-                slideTo(index, !held);
-                onFocusCard(index, held);
-                maybeLoadMore(index);
-              }}
-              onBlur={() => {
-                inRow.current = false;
-                p.onBlurCard?.();
-              }}
-              onPress={() => onPressCard(index)}
-              onLongPress={p.onLongPressCard ? () => p.onLongPressCard?.(index) : undefined}
-            />
-          );
-          return (
-            <TVFocusGuideView
-              style={[styles.cell, {width: stride}]}
-              trapFocusLeft={index > 0}
-              trapFocusRight
-              trapFocusUp={p.trapVertical}
-              trapFocusDown={p.trapVertical}>
-              {p.ranked ? (
-                <RankedSlot rank={item.rank ?? index + 1} w={w} h={h}>
-                  {card}
-                </RankedSlot>
-              ) : (
-                card
-              )}
-            </TVFocusGuideView>
-          );
-        }}
+        renderItem={({item, index}) => (
+          <CardCell
+            Card={Card}
+            item={item}
+            index={index}
+            w={w}
+            h={h}
+            stride={stride}
+            preferred={takeFocus && index === 0 && !settled.current}
+            highlight={highlight && index === 0}
+            captionFs={p.captionFs}
+            ranked={!!p.ranked}
+            trapVertical={!!p.trapVertical}
+            longPress={!!p.onLongPressCard}
+            api={cellApi}
+          />
+        )}
         ListFooterComponent={
           p.loadMore ? (
             <TVFocusGuideView style={[styles.cell, {width: stride}]} trapFocusLeft trapFocusRight>
@@ -496,6 +499,81 @@ export function CarouselRow(p: Props) {
     </View>
   );
 }
+
+interface CellHandlers {
+  setRef: (index: number, v: View | null) => void;
+  focus: (index: number) => void;
+  blur: () => void;
+  press: (index: number) => void;
+  longPress: (index: number) => void;
+}
+
+/** One card of the row, redrawn only when its own props change. */
+const CardCell = memo(function CardCell({
+  Card,
+  item,
+  index,
+  w,
+  h,
+  stride,
+  preferred,
+  highlight,
+  captionFs,
+  ranked,
+  trapVertical,
+  longPress,
+  api,
+}: {
+  Card: typeof PosterCard;
+  item: CardModel;
+  index: number;
+  w: number;
+  h: number;
+  stride: number;
+  preferred: boolean;
+  highlight: boolean;
+  captionFs?: number;
+  ranked: boolean;
+  trapVertical: boolean;
+  longPress: boolean;
+  api: CellHandlers;
+}) {
+  const setRef = useCallback((v: View | null) => api.setRef(index, v), [api, index]);
+  const onFocus = useCallback(() => api.focus(index), [api, index]);
+  const onPress = useCallback(() => api.press(index), [api, index]);
+  const onLongPress = useCallback(() => api.longPress(index), [api, index]);
+  const card = (
+    <Card
+      ref={setRef}
+      card={item}
+      width={w}
+      height={h}
+      preferred={preferred}
+      highlight={highlight}
+      captionFs={captionFs}
+      onFocus={onFocus}
+      onBlur={api.blur}
+      onPress={onPress}
+      onLongPress={longPress ? onLongPress : undefined}
+    />
+  );
+  return (
+    <TVFocusGuideView
+      style={[styles.cell, {width: stride}]}
+      trapFocusLeft={index > 0}
+      trapFocusRight
+      trapFocusUp={trapVertical}
+      trapFocusDown={trapVertical}>
+      {ranked ? (
+        <RankedSlot rank={item.rank ?? index + 1} w={w} h={h}>
+          {card}
+        </RankedSlot>
+      ) : (
+        card
+      )}
+    </TVFocusGuideView>
+  );
+});
 
 const VISIBLE = 7;
 /** How long a step or placement keeps its claim on where focus lands. */

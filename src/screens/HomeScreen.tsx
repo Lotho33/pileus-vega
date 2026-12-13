@@ -73,14 +73,19 @@ export function HomeScreen() {
   const {profile, exitProfile, sessionExpired} = useAuth();
   const L = useHomeLayout();
   const keplerBack = useKeplerBackHandler();
-  const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
+  // The server's list as fetched; the profile's order/visibility applied on
+  // top. Saving prefs must not refetch: that dropped the list for a moment,
+  // the spinner replaced everything and the settings page open on top closed
+  // before the change was even confirmed.
+  const [rawPlugins, setRawPlugins] = useState<PluginInfo[] | null>(null);
   const [cw, setCw] = useState<ContinueWatchingItem[]>([]);
   // The row on screen: what an unreachable server leaves up, with what was
   // watched offline laid over it (cwOffline.fetchContinueWatching).
   const cwRef = useRef(cw);
   cwRef.current = cw;
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState(0);
+  // By id: reordering or hiding plugins keeps the one on screen.
+  const [selectedId, setSelectedId] = useState('');
   const [navOpen, setNavOpen] = useState(false);
   const [refocus, setRefocus] = useState({token: 0, restore: false});
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -151,10 +156,10 @@ export function HomeScreen() {
 
   const load = useCallback(async () => {
     setError('');
-    setPlugins(null);
+    setRawPlugins(null);
     try {
       const [list, items] = await Promise.all([mycelium.listPlugins(), fetchContinueWatching(cwRef.current)]);
-      setPlugins(applyPluginPrefs(list, prefs));
+      setRawPlugins(list);
       prefetchPluginIcons(list.map(p => p.pluginId));
       setCw(items);
     } catch (e) {
@@ -164,9 +169,11 @@ export function HomeScreen() {
         return;
       }
       setError(errorText(e));
-      setPlugins([]);
+      setRawPlugins([]);
     }
-  }, [prefs, sessionExpired]);
+  }, [sessionExpired]);
+
+  const plugins = useMemo(() => (rawPlugins ? applyPluginPrefs(rawPlugins, prefs) : null), [rawPlugins, prefs]);
 
   useEffect(() => {
     load();
@@ -446,7 +453,8 @@ export function HomeScreen() {
     }
   }, [myListSupported, myListOpen, closeMyList]);
 
-  const plugin = plugins?.length ? plugins[Math.min(selected, plugins.length - 1)] : undefined;
+  const selected = Math.max(0, plugins?.findIndex(p => p.pluginId === selectedId) ?? 0);
+  const plugin = plugins?.length ? plugins[selected] : undefined;
   const pluginNames = useMemo(
     () => Object.fromEntries((plugins ?? []).map(p => [p.pluginId, p.name || p.pluginId])),
     [plugins],
@@ -594,7 +602,11 @@ export function HomeScreen() {
       )}
       {ready ? (
         <QuickSearch
-          key={plugin.pluginId}
+          // Not the bare plugin id: PluginHome, its sibling, has that key, and
+          // with two siblings sharing a key React lost track of one — every
+          // plugin switch left the old home mounted (and on screen) behind
+          // the new one, until the 2018 Samsung TV ran out of memory.
+          key={`search:${plugin.pluginId}`}
           plugin={plugin}
           L={L}
           open={searchOpen && !settingsOpen}
@@ -613,7 +625,7 @@ export function HomeScreen() {
           L={L}
           focusAction={backTo}
           onSelect={i => {
-            setSelected(i);
+            setSelectedId(plugins[i]?.pluginId ?? '');
             closeNav();
           }}
           actions={[
