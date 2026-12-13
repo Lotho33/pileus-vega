@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, user-scalable=no">
+<title>Pileus</title>
+<!-- Samsung's webapis (the TV's own IP for server discovery, model, AVPlay).
+     Only a Tizen package can load it; elsewhere it 404s and the app copes. -->
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+<style>
+@font-face { font-family: 'DMSans-Regular'; src: url(fonts/DMSans-Regular.ttf); }
+@font-face { font-family: 'DMSans-Italic'; src: url(fonts/DMSans-Italic.ttf); }
+@font-face { font-family: 'DMSans-Medium'; src: url(fonts/DMSans-Medium.ttf); }
+@font-face { font-family: 'DMSans-SemiBold'; src: url(fonts/DMSans-SemiBold.ttf); }
+@font-face { font-family: 'DMSans-Bold'; src: url(fonts/DMSans-Bold.ttf); }
+html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0d0a14; }
+#root { display: flex; }
+/* The app draws its own focus; the browser's ring would double it. */
+*:focus { outline: none; }
+#boot-error { position: fixed; left: 40px; right: 40px; bottom: 40px; color: #f88;
+  font: 20px monospace; white-space: pre-wrap; z-index: 99999; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  // Anything that breaks before React is up shows here instead of a black screen.
+  window.addEventListener('error', function (e) {
+    var d = document.getElementById('boot-error') || document.body.appendChild(Object.assign(document.createElement('div'), {id: 'boot-error'}));
+    d.textContent += (e.message || e) + '\n' + (e.filename || '') + ':' + (e.lineno || '') + '\n';
+  });
+</script>
+<script src="app.js"></script>
+</body>
+</html>
