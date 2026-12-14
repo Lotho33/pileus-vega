@@ -9,7 +9,8 @@
 #
 # Bundle: node in the fedora-toolbox-44 toolbox (scripts/build-tizen-web.mjs).
 # Package/install: Tizen Studio in the `tizen-dev` distrobox. Signing profile
-# TIZEN_PROFILE (default probe-tizen: a plain Tizen developer certificate —
+# TIZEN_PROFILE (default pileus, the one scripts/samsung-install.sh makes: a
+# plain Tizen developer certificate —
 # 2018 Samsung TVs refuse today's Samsung-issued ones with error 118012 but
 # take this one in developer mode; the store would need the Samsung one).
 set -euo pipefail
@@ -21,7 +22,7 @@ case "${1:-}" in
   --install) IP="${2:?--install needs the TV IP}" ;;
   --debug) IP="${2:?--debug needs the TV IP}"; DEBUG=1 ;;
 esac
-PROFILE="${TIZEN_PROFILE:-probe-tizen}"
+PROFILE="${TIZEN_PROFILE:-pileus}"
 
 toolbox run -c fedora-toolbox-44 bash -lc "cd '$PWD' && node scripts/build-tizen-web.mjs ${BUILD_FLAGS:-}" | tail -3
 

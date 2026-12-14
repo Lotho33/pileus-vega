@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Pileus for Samsung TVs from 2018 to 2020 (Tizen 4.0-5.5): the Vega app's
-     React Native code as a web app (scripts/build-tizen-web.mjs). 2021+ TVs
-     get the Flutter app (pileus-player, branch flutter-tizen). The version is
-     written from package.json at build time. -->
+<!-- Pileus for Samsung TVs from 2018 on (Tizen 4.0+): the Vega app's React
+     Native code as a web app (scripts/build-tizen-web.mjs), the only Samsung
+     version (installed in developer mode, see docs/SAMSUNG.md; not on the
+     Samsung store). The version is written from package.json at build time. -->
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://lotho33.com/pileus-web" version="0.0.0" viewmodes="maximized">
     <tizen:application id="PileusWeb1.pileus" package="PileusWeb1" required_version="4.0"/>
     <content src="index.html"/>

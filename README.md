@@ -5,9 +5,10 @@
 **Pileus for Vega OS** is the [Pileus](https://github.com/Lotho33/pileus)
 client for Amazon Fire TV devices running **Vega OS**, built with React Native
 for Vega. It talks to a self-hosted [Mycelium](https://github.com/Lotho33/mycelium)
-media server. Every other platform (Android TV, Fire OS, mobile, desktop, web,
-smart TVs) uses the Flutter app in the main repository; this one targets
-Vega only.
+media server. The same code also runs on **Samsung smart TVs** (2018 on) as a
+Tizen web app, installed in developer mode: see [docs/SAMSUNG.md](docs/SAMSUNG.md).
+Every other platform (Android TV, Fire OS, mobile, desktop, web) uses the
+Flutter app in the main repository.
 
 ### What Pileus is not
 
