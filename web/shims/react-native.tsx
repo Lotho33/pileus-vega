@@ -216,7 +216,58 @@ export const View = forwardRef<any, any>((props, fwd) =>
 ) as unknown as typeof RNW.View;
 (View as any).displayName = 'GapView';
 
+// Long press from the remote. react-native-web leaves it out on purpose for
+// keyboards (its key-up always calls onPress), so holding OK opened the item
+// instead of its menu. For a Pressable with onLongPress, OK is timed here:
+// released before DEFAULT_LONG_PRESS_MS → onPress, held past it → onLongPress
+// (once; the remote's auto-repeated key-downs are ignored).
+const DEFAULT_LONG_PRESS_MS = 500;
+let held: {onPress?: (e: any) => void; fired: boolean; timer: ReturnType<typeof setTimeout>} | null = null;
+const isOk = (e: any) => e.keyCode === 13 || e.key === 'Enter';
+if (typeof document !== 'undefined') {
+  document.addEventListener('keyup', e => {
+    if (!held || !isOk(e)) {
+      return;
+    }
+    const h = held;
+    held = null;
+    clearTimeout(h.timer);
+    if (!h.fired) {
+      h.onPress?.(e);
+    }
+  });
+}
+
+function withLongPress(props: any) {
+  const {onLongPress, onPress, onKeyDown, delayLongPress} = props;
+  return {
+    ...props,
+    onLongPress: undefined,
+    // RNW's own keyboard press (its key-up) is handled above instead; a
+    // click (pointer) still goes through.
+    onPress: onPress && ((e: any) => e?.nativeEvent?.type !== 'keyup' && e?.type !== 'keyup' && onPress(e)),
+    onKeyDown: (e: any) => {
+      onKeyDown?.(e);
+      if (!isOk(e.nativeEvent ?? e) || held || props.disabled) {
+        return;
+      }
+      const h = {
+        onPress,
+        fired: false,
+        timer: setTimeout(() => {
+          h.fired = true;
+          onLongPress(e);
+        }, delayLongPress ?? DEFAULT_LONG_PRESS_MS),
+      };
+      held = h;
+    },
+  };
+}
+
 function renderPressable(props: any, ref: any) {
+  if (props.onLongPress) {
+    props = withLongPress(props);
+  }
   const {style, children} = props;
   // The gap is read from the idle state; Pressable styles here only change
   // colours and borders with focus, never the layout.

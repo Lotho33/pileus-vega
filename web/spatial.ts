@@ -203,11 +203,44 @@ export function moveFocus(dir: Dir): boolean {
 
 let installed = false;
 
+/**
+ * focus() as Vega does it: a clipped box (overflow hidden) never scrolls by
+ * itself to show what gets focus. The browser scrolls it anyway, and Chrome
+ * 56 has no preventScroll, so the series page's 5-row episode window, which
+ * already slides by translateY, moved twice from the 6th episode on: two or
+ * three rows left at the top, the rest empty. Real scrollers (overflow auto
+ * / scroll) still follow focus.
+ */
+function keepClippedBoxesStill(): void {
+  const nativeFocus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (this: HTMLElement, opts?: FocusOptions) {
+    const before: Array<[HTMLElement, number, number]> = [];
+    for (let n = this.parentElement; n && n !== document.body; n = n.parentElement) {
+      before.push([n, n.scrollTop, n.scrollLeft]);
+    }
+    nativeFocus.call(this, opts);
+    for (let i = 0; i < before.length; i++) {
+      const [n, top, left] = before[i];
+      if (n.scrollTop === top && n.scrollLeft === left) {
+        continue;
+      }
+      const cs = getComputedStyle(n);
+      if (cs.overflowY === 'hidden' && n.scrollTop !== top) {
+        n.scrollTop = top;
+      }
+      if (cs.overflowX === 'hidden' && n.scrollLeft !== left) {
+        n.scrollLeft = left;
+      }
+    }
+  };
+}
+
 export function installSpatialNavigation(): void {
   if (installed) {
     return;
   }
   installed = true;
+  keepClippedBoxesStill();
   document.addEventListener(
     'keydown',
     e => {

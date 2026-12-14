@@ -122,27 +122,50 @@ export function installRemoteKeys(): void {
   // Bubble phase: spatial navigation (capture) has moved focus first, as on
   // Vega where the focus engine runs before the JS event arrives.
   document.addEventListener('keydown', e => {
-    const type = KEYS[e.keyCode];
-    if (!type) {
-      return;
-    }
-    // Backspace/Space inside a text field stay text.
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if ((e.keyCode === 8 || e.keyCode === 32) && (tag === 'INPUT' || tag === 'TEXTAREA')) {
-      return;
-    }
-    if (type === 'back' || type === 'playpause') {
-      e.preventDefault();
-    }
-    emit({eventType: type, eventKeyAction: 0, keyCode: e.keyCode});
-    if (type === 'back' && !e.repeat) {
-      runBack();
-    }
+    seen.add(e);
+    onKeyDown(e);
   });
+  // A focused Pressable stops OK's key-down (react-native-web's press
+  // responder), so it never bubbles up here; on Vega every key reaches the
+  // TV event handlers. Those still get it, right after the press began: the
+  // long-press menu waits for a fresh OK to arm its rows, and without this
+  // its first row ignored a quick second press.
+  window.addEventListener(
+    'keydown',
+    e => {
+      setTimeout(() => {
+        if (!seen.has(e)) {
+          onKeyDown(e);
+        }
+      }, 0);
+    },
+    true,
+  );
   document.addEventListener('keyup', e => {
     const type = KEYS[e.keyCode];
     if (type) {
       emit({eventType: type, eventKeyAction: 1, keyCode: e.keyCode});
     }
   });
+}
+
+const seen = new WeakSet<KeyboardEvent>();
+
+function onKeyDown(e: KeyboardEvent): void {
+  const type = KEYS[e.keyCode];
+  if (!type) {
+    return;
+  }
+  // Backspace/Space inside a text field stay text.
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if ((e.keyCode === 8 || e.keyCode === 32) && (tag === 'INPUT' || tag === 'TEXTAREA')) {
+    return;
+  }
+  if (type === 'back' || type === 'playpause') {
+    e.preventDefault();
+  }
+  emit({eventType: type, eventKeyAction: 0, keyCode: e.keyCode});
+  if (type === 'back' && !e.repeat) {
+    runBack();
+  }
 }
