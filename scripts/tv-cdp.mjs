@@ -21,9 +21,20 @@ const PORT = process.env.TV_CDP_PORT || '9222';
 const [cmd, ...args] = process.argv.slice(2);
 
 const KEYS = {
-  left: 37, up: 38, right: 39, down: 40, enter: 13, ok: 13,
-  back: 10009, playpause: 10252, play: 415, pause: 19, stop: 413,
-  ff: 417, rw: 412, info: 457,
+  left: 37,
+  up: 38,
+  right: 39,
+  down: 40,
+  enter: 13,
+  ok: 13,
+  back: 10009,
+  playpause: 10252,
+  play: 415,
+  pause: 19,
+  stop: 413,
+  ff: 417,
+  rw: 412,
+  info: 457,
 };
 
 const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
@@ -63,16 +74,36 @@ function fmtArg(a) {
   return a.description ?? a.type;
 }
 
+// One remote key: down (+ the char an Enter needs to reach a press handler) and up.
+async function press(code) {
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', {
+      type,
+      windowsVirtualKeyCode: code,
+      nativeVirtualKeyCode: code,
+      key: code === 13 ? 'Enter' : undefined,
+      code: code === 13 ? 'Enter' : undefined,
+    });
+    if (code === 13 && type === 'rawKeyDown') {
+      await send('Input.dispatchKeyEvent', {type: 'char', text: '\r', windowsVirtualKeyCode: 13});
+    }
+  }
+}
+
 switch (cmd) {
   case 'mem': {
     // After a forced GC: JS heap, DOM nodes, listeners, documents — run it
     // between rounds of the same navigation; steady growth is a leak.
     await send('HeapProfiler.enable');
     await send('HeapProfiler.collectGarbage');
-    let h = await send("Runtime.getHeapUsage");
+    let h = await send('Runtime.getHeapUsage');
     if (!h.result?.usedSize) {
-      const m = await send("Runtime.evaluate", {expression: "JSON.stringify({usedSize: performance.memory.usedJSHeapSize, totalSize: performance.memory.totalJSHeapSize})", returnByValue: true});
-      h = {result: JSON.parse(m.result?.result?.value ?? "{}")};
+      const m = await send('Runtime.evaluate', {
+        expression:
+          'JSON.stringify({usedSize: performance.memory.usedJSHeapSize, totalSize: performance.memory.totalJSHeapSize})',
+        returnByValue: true,
+      });
+      h = {result: JSON.parse(m.result?.result?.value ?? '{}')};
     }
     const d = await send('Memory.getDOMCounters');
     const imgs = await send('Runtime.evaluate', {
@@ -80,7 +111,9 @@ switch (cmd) {
       returnByValue: true,
     });
     console.log(
-      `heap ${((h.result?.usedSize ?? 0) / 1048576).toFixed(1)}/${((h.result?.totalSize ?? 0) / 1048576).toFixed(1)} MiB · ` +
+      `heap ${((h.result?.usedSize ?? 0) / 1048576).toFixed(1)}/${((h.result?.totalSize ?? 0) / 1048576).toFixed(
+        1,
+      )} MiB · ` +
         `nodes ${d.result?.nodes} · listeners ${d.result?.jsEventListeners} · docs ${d.result?.documents} · ${imgs.result?.result?.value}`,
     );
     break;
@@ -92,7 +125,10 @@ switch (cmd) {
     }
     const res = r.result?.result;
     if (r.result?.exceptionDetails) {
-      console.log('EXCEPTION', JSON.stringify(r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails));
+      console.log(
+        'EXCEPTION',
+        JSON.stringify(r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails),
+      );
     } else {
       console.log(typeof res?.value === 'string' ? res.value : JSON.stringify(res?.value ?? res?.description, null, 1));
     }
@@ -108,21 +144,34 @@ switch (cmd) {
     console.log('saved', args[0] || 'tv.png');
     break;
   }
+  case 'hold': {
+    // A held key: down, auto-repeat downs every 100 ms for `ms`, then up —
+    // as a remote sends it (node scripts/tv-cdp.mjs hold enter 900).
+    const code = KEYS[args[0]] ?? Number(args[0]);
+    const ms = Number(args[1] || 900);
+    const ev = (type, extra = {}) =>
+      send('Input.dispatchKeyEvent', {
+        type,
+        windowsVirtualKeyCode: code,
+        nativeVirtualKeyCode: code,
+        key: code === 13 ? 'Enter' : undefined,
+        code: code === 13 ? 'Enter' : undefined,
+        ...extra,
+      });
+    await ev('rawKeyDown');
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await sleep(100);
+      await ev('rawKeyDown', {autoRepeat: true});
+    }
+    await ev('keyUp');
+    console.log('held', args[0], ms, 'ms');
+    break;
+  }
   case 'keys': {
     for (const k of args) {
       const code = KEYS[k] ?? Number(k);
-      for (const type of ['rawKeyDown', 'keyUp']) {
-        await send('Input.dispatchKeyEvent', {
-          type,
-          windowsVirtualKeyCode: code,
-          nativeVirtualKeyCode: code,
-          key: code === 13 ? 'Enter' : undefined,
-          code: code === 13 ? 'Enter' : undefined,
-        });
-        if (code === 13 && type === 'rawKeyDown') {
-          await send('Input.dispatchKeyEvent', {type: 'char', text: '\r', windowsVirtualKeyCode: 13});
-        }
-      }
+      await press(code);
       await sleep(Number(process.env.KEY_GAP_MS || 350));
     }
     console.log('sent', args.join(' '));
@@ -157,8 +206,7 @@ switch (cmd) {
     await send('Profiler.start');
     for (const k of keys) {
       const code = KEYS[k] ?? Number(k);
-      await send('Input.dispatchKeyEvent', {type: 'rawKeyDown', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
-      await send('Input.dispatchKeyEvent', {type: 'keyUp', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
+      await press(code);
       await sleep(Number(process.env.KEY_GAP_MS || 400));
     }
     await sleep(800);
@@ -185,8 +233,12 @@ switch (cmd) {
     });
     const total = [...self.values()].reduce((a, b) => a + b, 0);
     console.log(`total ${total.toFixed(0)} ms sampled`);
-    [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, Number(process.env.TOP || 30))
-      .forEach(([k, v]) => console.log(v.toFixed(0).padStart(7), 'ms', ((100 * v) / total).toFixed(1).padStart(5) + '%', k));
+    [...self.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, Number(process.env.TOP || 30))
+      .forEach(([k, v]) =>
+        console.log(v.toFixed(0).padStart(7), 'ms', ((100 * v) / total).toFixed(1).padStart(5) + '%', k),
+      );
     break;
   }
   case 'trace': {
@@ -203,13 +255,14 @@ switch (cmd) {
       if (m.method === 'Tracing.tracingComplete') done();
     });
     await send('Tracing.start', {
-      categories: 'devtools.timeline,disabled-by-default-devtools.timeline,v8.execute,blink.user_timing',
+      categories:
+        process.env.TRACE_CATS ||
+        'devtools.timeline,disabled-by-default-devtools.timeline,v8.execute,blink.user_timing',
       options: 'record-as-much-as-possible',
     });
     for (const k of keys) {
       const code = KEYS[k] ?? Number(k);
-      await send('Input.dispatchKeyEvent', {type: 'rawKeyDown', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
-      await send('Input.dispatchKeyEvent', {type: 'keyUp', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code});
+      await press(code);
       await sleep(Number(process.env.KEY_GAP_MS || 400));
     }
     await sleep(800);
@@ -217,16 +270,52 @@ switch (cmd) {
     await finished;
     const sum = new Map();
     const count = new Map();
+    const add = (name, ms) => {
+      sum.set(name, (sum.get(name) ?? 0) + ms);
+      count.set(name, (count.get(name) ?? 0) + 1);
+    };
+    // Complete events (X) and begin/end pairs (B/E: Layout, style recalcs
+    // and more on this Chrome), per thread.
+    const open = new Map();
     for (const e of events) {
       if (e.ph === 'X' && e.dur) {
-        sum.set(e.name, (sum.get(e.name) ?? 0) + e.dur / 1000);
-        count.set(e.name, (count.get(e.name) ?? 0) + 1);
+        add(e.name, e.dur / 1000);
+      } else if (e.ph === 'B') {
+        const k = `${e.tid}:${e.name}`;
+        (open.get(k) ?? open.set(k, []).get(k)).push(e.ts);
+      } else if (e.ph === 'E') {
+        const start = open.get(`${e.tid}:${e.name}`)?.pop();
+        if (start !== undefined) add(e.name, (e.ts - start) / 1000);
       }
     }
-    if (args[0] && process.env.TRACE_OUT) writeFileSync(process.env.TRACE_OUT, JSON.stringify(events));
+    if (process.env.TRACE_OUT) writeFileSync(process.env.TRACE_OUT, JSON.stringify(events));
     console.log(`${events.length} events`);
-    [...sum.entries()].sort((a, b) => b[1] - a[1]).slice(0, Number(process.env.TOP || 25))
+    [...sum.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, Number(process.env.TOP || 25))
       .forEach(([k, v]) => console.log(v.toFixed(0).padStart(7), 'ms', String(count.get(k)).padStart(6), 'x', k));
+    break;
+  }
+  case 'layers': {
+    // Composited layers and why each exists: their count drives the main
+    // thread's CompositeLayers time on this Chrome.
+    let tree;
+    onEvent.push(m => {
+      if (m.method === 'LayerTree.layerTreeDidChange') tree = m.params.layers;
+    });
+    await send('DOM.getDocument', {depth: 0});
+    await send('LayerTree.enable');
+    await sleep(1500);
+    const layers = tree ?? [];
+    const why = new Map();
+    for (const l of layers) {
+      const r = await send('LayerTree.compositingReasons', {layerId: l.layerId});
+      const key = (r.result?.compositingReasons ?? []).join(',') || '(root)';
+      why.set(key, (why.get(key) ?? 0) + 1);
+    }
+    console.log(`${layers.length} layers, ${layers.filter(l => l.drawsContent).length} drawing`);
+    [...why.entries()].sort((a, b) => b[1] - a[1]).forEach(([k, n]) => console.log(String(n).padStart(5), k));
+    await send('LayerTree.disable');
     break;
   }
   case 'reload':

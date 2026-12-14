@@ -45,8 +45,13 @@
   var since = 0;
   function walk(f) {
     while (f) {
+      // A bailout on the way to an update deeper down also gets a fresh
+      // stamp, but keeps the very same props and state objects: not a render
+      // (its children are still walked).
+      var bailed = f.alternate && f.memoizedProps === f.alternate.memoizedProps &&
+        f.memoizedState === f.alternate.memoizedState;
       if (f.actualStartTime >= since) {
-        var name = nameOf(f);
+        var name = !bailed && nameOf(f);
         if (name) {
           var s = stats[name] || (stats[name] = {renders: 0, ms: 0});
           s.renders++;

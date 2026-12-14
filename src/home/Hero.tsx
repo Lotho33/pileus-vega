@@ -18,20 +18,11 @@ import type {HeroItem} from './model';
 // rendition about as wide as the logo box, as meta_zone.dart's posterSrc.
 const logoSrc = (logo: string, L: HomeLayout) => posterSrc(logoUrlOnly(logo), L.metaW * 0.65);
 
-/**
- * The backdrop's requested width: the screen's, or two thirds of it in
- * "Hardware modesto" (a quarter of the pixels less to fetch and decode; the
- * picture sits under three scrims anyway).
- */
-function backdropWidth(W: number): number {
-  return Math.round(lowPowerUi() ? W * 0.67 : W);
-}
-
 /** URLs the hero will display for `item`, so callers can prefetch them. */
 export function heroImageUrls(item: HeroItem, L: HomeLayout): string[] {
   const out: string[] = [];
   if (item.background) {
-    out.push(backdropSrc(item.background, backdropWidth(L.W), true));
+    out.push(backdropSrc(item.background, L.W, true));
   }
   if (item.logo) {
     out.push(logoSrc(item.logo, L));
@@ -197,7 +188,7 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
       {layers.map(layer => (
         <Animated.Image
           key={layer.url}
-          source={{uri: backdropSrc(layer.url, backdropWidth(W), true)}}
+          source={{uri: backdropSrc(layer.url, W, true)}}
           // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
           // than the screen at its own size, a framed picture top right.
           style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}
