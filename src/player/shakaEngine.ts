@@ -21,6 +21,8 @@ export interface Track {
   label: string;
   language: string;
   active: boolean;
+  /** A forced subtitle track (only what the audio doesn't translate). */
+  forced?: boolean;
 }
 
 export type EngineEvent =
@@ -544,6 +546,7 @@ export class PlayerEngine {
         label: t.label || t.language || 'Sottotitoli',
         language: t.language ?? '',
         active: visible && !!t.active,
+        forced: !!t.forced,
       }));
     }
     const list: any = (this.video as any)?.textTracks;

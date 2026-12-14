@@ -605,6 +605,7 @@ export class AvplayEngine {
         label: named[i]?.name || lang || `Sottotitoli ${i + 1}`,
         language: lang,
         active: this.textOn === Number(t.index),
+        forced: named[i]?.forced || /^forced/i.test(String(x.track_lang ?? '')),
       };
     });
   }
