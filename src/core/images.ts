@@ -11,6 +11,7 @@
 //   Detail pages load the upstream directly, like pileus-player's.
 
 import {PixelRatio} from 'react-native';
+import {lowPowerUi} from './lowPower';
 import {encode as base64} from 'base-64';
 
 // Widths come in dp (layout units); TMDB needs real pixels, twice as many on
@@ -135,8 +136,14 @@ export function posterSrc(upstream: string, widthDp: number, proxy = false): str
 // /original file, often a 4K image of several MB to download and decode on
 // every hero change.
 const BACKDROP_MAX_PX = 1280;
+// "Hardware modesto": TMDB's w780, under the same scrims. On a 2018 Samsung
+// decoding a w1280 JPEG took 110-180 ms of the raster thread at every hero
+// change and details page; w780 has 2.7 times fewer pixels. (Asking for two
+// thirds of the screen, as before, still rounded up to w1280.)
+const BACKDROP_LOW_POWER_PX = 780;
 
 /** `widthDp`: the on-screen width in layout units; `proxy` as posterSrc. */
 export function backdropSrc(upstream: string, widthDp: number, proxy = false): string {
-  return source(upstream, Math.min(toPx(widthDp), BACKDROP_MAX_PX), BACKDROP_LADDER, JELLYFIN_BACKDROP_LADDER, proxy);
+  const cap = lowPowerUi() ? BACKDROP_LOW_POWER_PX : BACKDROP_MAX_PX;
+  return source(upstream, Math.min(toPx(widthDp), cap), BACKDROP_LADDER, JELLYFIN_BACKDROP_LADDER, proxy);
 }

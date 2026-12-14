@@ -1,4 +1,5 @@
 import React, {useEffect, useRef} from 'react';
+import {lowPowerUi} from '../core/lowPower';
 import {Animated, Easing, View} from 'react-native';
 import {Text} from '../components/Text';
 import {colors, scaledStyles} from '../theme';
@@ -30,6 +31,11 @@ export function SectionHeader({
   const target = total > 1 ? Math.min(1, active / (total - 1)) * span : 0;
 
   useEffect(() => {
+    // Hardware modesto: the dot jumps instead of gliding for 420 ms.
+    if (lowPowerUi()) {
+      y.setValue(target);
+      return;
+    }
     Animated.timing(y, {
       toValue: target,
       duration: 420,
@@ -60,16 +66,15 @@ export function SectionHeader({
             ]}
           />
           <Animated.View
-            style={[
-              styles.dot,
-              {width: dot, height: dot, borderRadius: dot / 2, transform: [{translateY: y}]},
-            ]}
+            style={[styles.dot, {width: dot, height: dot, borderRadius: dot / 2, transform: [{translateY: y}]}]}
           />
         </View>
       ) : (
         <View style={[styles.bar, {width: L.H * ((large ? 6 : 5) / 1080), height: L.H * (large ? 0.041 : 0.033)}]} />
       )}
-      <Text style={[styles.title, {fontSize: L.H * (large ? 0.039 : 0.03), marginLeft: L.H * (18 / 1080)}]} numberOfLines={1}>
+      <Text
+        style={[styles.title, {fontSize: L.H * (large ? 0.039 : 0.03), marginLeft: L.H * (18 / 1080)}]}
+        numberOfLines={1}>
         {title}
       </Text>
     </View>

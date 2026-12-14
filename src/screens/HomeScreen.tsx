@@ -17,6 +17,7 @@ import {emptyRequest, PlayRequest, progressSettled, requestFromCw} from '../play
 import {ContextMenu, MenuAction} from '../components/ContextMenu';
 import {FocusButton} from '../components/FocusButton';
 import {MediaInfoPopup} from '../details/MediaInfoPopup';
+import * as perf from '../core/perf';
 import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import {mycelium} from '../core/api';
 import {fetchContinueWatching} from '../core/cwOffline';
@@ -73,14 +74,19 @@ export function HomeScreen() {
   const {profile, exitProfile, sessionExpired} = useAuth();
   const L = useHomeLayout();
   const keplerBack = useKeplerBackHandler();
-  const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
+  // The server's list as fetched; the profile's order/visibility applied on
+  // top. Saving prefs must not refetch: that dropped the list for a moment,
+  // the spinner replaced everything and the settings page open on top closed
+  // before the change was even confirmed.
+  const [rawPlugins, setRawPlugins] = useState<PluginInfo[] | null>(null);
   const [cw, setCw] = useState<ContinueWatchingItem[]>([]);
   // The row on screen: what an unreachable server leaves up, with what was
   // watched offline laid over it (cwOffline.fetchContinueWatching).
   const cwRef = useRef(cw);
   cwRef.current = cw;
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState(0);
+  // By id: reordering or hiding plugins keeps the one on screen.
+  const [selectedId, setSelectedId] = useState('');
   const [navOpen, setNavOpen] = useState(false);
   const [refocus, setRefocus] = useState({token: 0, restore: false});
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -151,10 +157,10 @@ export function HomeScreen() {
 
   const load = useCallback(async () => {
     setError('');
-    setPlugins(null);
+    setRawPlugins(null);
     try {
       const [list, items] = await Promise.all([mycelium.listPlugins(), fetchContinueWatching(cwRef.current)]);
-      setPlugins(applyPluginPrefs(list, prefs));
+      setRawPlugins(list);
       prefetchPluginIcons(list.map(p => p.pluginId));
       setCw(items);
     } catch (e) {
@@ -164,9 +170,11 @@ export function HomeScreen() {
         return;
       }
       setError(errorText(e));
-      setPlugins([]);
+      setRawPlugins([]);
     }
-  }, [prefs, sessionExpired]);
+  }, [sessionExpired]);
+
+  const plugins = useMemo(() => (rawPlugins ? applyPluginPrefs(rawPlugins, prefs) : null), [rawPlugins, prefs]);
 
   useEffect(() => {
     load();
@@ -210,6 +218,11 @@ export function HomeScreen() {
       setLive(card.open);
       return;
     }
+    setStack(st => [...st, card.open]);
+  }, []);
+
+  const openFromInfo = useCallback((card: CardModel) => {
+    setInfo(null);
     setStack(st => [...st, card.open]);
   }, []);
 
@@ -339,9 +352,13 @@ export function HomeScreen() {
         {
           icon: 'info',
           label: 'Dettagli',
+          // The same popup as every other card (plot, cast…); its "Episodi"
+          // / "Vai ai dettagli" opens the page (not the resume, so no cw).
+          // No poster of its own: the card's is a landscape still, the
+          // popup takes the title's from GetDetails.
           onPress: () => {
             setMenu(null);
-            setStack(st => [...st, {...card.open, cw: undefined}]);
+            setInfo({...card, title: card.open.title || card.title, image: '', open: {...card.open, cw: undefined}});
           },
         },
         {
@@ -371,16 +388,9 @@ export function HomeScreen() {
           setInfo(card);
         },
       });
-      if (mt === 'series') {
-        out.push({
-          icon: 'playlist',
-          label: 'Episodi',
-          onPress: () => {
-            setMenu(null);
-            setStack(st => [...st, card.open]);
-          },
-        });
-      } else {
+      // A series' episodes are one press away from "Dettagli" (its
+      // "Episodi" button), so the menu doesn't list them twice.
+      if (mt !== 'series') {
         out.push({
           icon: 'play',
           label: 'Riproduci',
@@ -417,6 +427,7 @@ export function HomeScreen() {
         },
       });
     }
+    out.push({icon: 'close', label: 'Annulla', onPress: closeMenu});
     return out;
   }, [menu, closeMenu, playFirstSource, refreshCw, myListSupported, toggleMyList]);
 
@@ -446,7 +457,8 @@ export function HomeScreen() {
     }
   }, [myListSupported, myListOpen, closeMyList]);
 
-  const plugin = plugins?.length ? plugins[Math.min(selected, plugins.length - 1)] : undefined;
+  const selected = Math.max(0, plugins?.findIndex(p => p.pluginId === selectedId) ?? 0);
+  const plugin = plugins?.length ? plugins[selected] : undefined;
   const pluginNames = useMemo(
     () => Object.fromEntries((plugins ?? []).map(p => [p.pluginId, p.name || p.pluginId])),
     [plugins],
@@ -594,7 +606,11 @@ export function HomeScreen() {
       )}
       {ready ? (
         <QuickSearch
-          key={plugin.pluginId}
+          // Not the bare plugin id: PluginHome, its sibling, has that key, and
+          // with two siblings sharing a key React lost track of one — every
+          // plugin switch left the old home mounted (and on screen) behind
+          // the new one, until the 2018 Samsung TV ran out of memory.
+          key={`search:${plugin.pluginId}`}
           plugin={plugin}
           L={L}
           open={searchOpen && !settingsOpen}
@@ -613,7 +629,11 @@ export function HomeScreen() {
           L={L}
           focusAction={backTo}
           onSelect={i => {
-            setSelected(i);
+            if (plugins[i]?.pluginId !== plugin?.pluginId) {
+              perf.begin('plugin mount');
+              perf.begin('plugin switch');
+            }
+            setSelectedId(plugins[i]?.pluginId ?? '');
             closeNav();
           }}
           actions={[
@@ -727,6 +747,12 @@ export function HomeScreen() {
           plot={info.open.item?.extra?.plot}
           W={L.W}
           H={L.H}
+          // Straight on from the popup: no close-then-reopen to get there.
+          open={
+            info.open.mediaType === 'series'
+              ? {label: 'Episodi', icon: 'playlist', onPress: () => openFromInfo(info)}
+              : {label: 'Vai ai dettagli', icon: 'info', onPress: () => openFromInfo(info)}
+          }
           onClose={closeInfo}
         />
       ) : null}

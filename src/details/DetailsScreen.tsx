@@ -28,7 +28,7 @@ import {colors, scaledStyles} from '../theme';
 import {BrowseScreen} from './BrowseScreen';
 import {EpisodeScreen} from './EpisodeScreen';
 import {isAnimeItem} from './format';
-import {InfoPopup} from './InfoPopup';
+import {MediaInfoPopup} from './MediaInfoPopup';
 import {LivePopup} from './LivePopup';
 import {MovieLayout} from './MovieLayout';
 import {SeriesLayout} from './SeriesLayout';
@@ -205,17 +205,25 @@ export function DetailsScreen({
     <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
       {body}
       {peek ? (
-        <InfoPopup
+        // The home's "Dettagli" popup, so both look and work the same.
+        <MediaInfoPopup
           pluginId={peek.open.pluginId}
           mediaId={peek.open.mediaId}
           title={peek.title}
           poster={peek.image}
-          relLabel={peek.rel ?? ''}
+          rating={peek.open.item?.rating}
+          year={peek.open.item?.year}
+          plot={peek.open.item?.extra?.plot}
+          tag={peek.rel ?? ''}
           W={L.W}
           H={L.H}
-          onNavigate={() => {
-            setPeek(null);
-            onOpen(peek);
+          open={{
+            label: peek.open.mediaType === 'series' ? 'Episodi' : 'Vai ai dettagli',
+            icon: peek.open.mediaType === 'series' ? 'playlist' : 'info',
+            onPress: () => {
+              setPeek(null);
+              onOpen(peek);
+            },
           }}
           onClose={closePeek}
         />

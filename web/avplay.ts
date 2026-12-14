@@ -1,0 +1,661 @@
+// The Samsung TV's own player (webapis.avplay) behind the app's engine API
+// (src/player/shakaEngine.ts has the same public shape). It plays what the
+// TV's media pipeline plays — HLS, MPEG-TS with any broadcast audio (MP2,
+// AC-3), interlaced video, MP4/MKV files — in hardware, with no JavaScript
+// in the media path. The picture is a hardware plane under the web page, in
+// the rectangle of the screen's KeplerVideoSurfaceView; while it plays the
+// page is transparent except for the player (body.avplay, web/index.html).
+//
+// What AVPlay can't do, the facade (src/player/engine.web.ts) hands to the
+// Shaka engine: arbitrary request headers, and anything AVPlay refuses to
+// prepare.
+
+import {loadDevicePrefs} from '../src/core/devicePrefs';
+import type {EngineEvent, MediaKeyActions, Track} from '../src/player/shakaEngine';
+import {qualityTier, tierLabel} from '../src/player/quality';
+import {CueStore} from '../src/player/subtitles';
+import {adaptiveInfo, hasVideo, parseRenditions, parseVariants, Rendition, Variant} from './hlsMaster';
+import {surfaces} from './surfaces';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+type AvState = 'NONE' | 'IDLE' | 'READY' | 'PLAYING' | 'PAUSED';
+
+function api(): any {
+  return (window as any).webapis?.avplay ?? null;
+}
+
+export function avplayAvailable(): boolean {
+  try {
+    return !!api();
+  } catch {
+    return false;
+  }
+}
+
+/** Headers AVPlay can send; any other one means the Shaka engine. */
+const AVPLAY_HEADERS: Record<string, string> = {'user-agent': 'USER_AGENT', cookie: 'COOKIE'};
+
+export function avplayCanSend(headers: Record<string, string> | undefined): boolean {
+  return Object.keys(headers ?? {}).every(k => k.toLowerCase() in AVPLAY_HEADERS);
+}
+
+/** AVPlay draws in a 1920×1080 space whatever the page's size. */
+const SPACE_W = 1920;
+const SPACE_H = 1080;
+
+let plane: HTMLElement | null = null;
+/** The <object> AVPlay needs in the document before open(). */
+function ensurePlane() {
+  if (plane) {
+    return;
+  }
+  plane = document.createElement('object');
+  plane.setAttribute('type', 'application/avplayer');
+  plane.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none';
+  document.body.appendChild(plane);
+}
+
+function setPageTransparent(on: boolean) {
+  document.documentElement.classList.toggle('avplay', on);
+  document.body.classList.toggle('avplay', on);
+}
+
+function info(t: any): any {
+  try {
+    return typeof t.extra_info === 'string' ? JSON.parse(t.extra_info) : t.extra_info ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export class AvplayEngine {
+  lastError = '';
+  private listeners = new Map<EngineEvent, Set<(arg?: unknown) => void>>();
+  private surface: string | null = null;
+  private watcher: MutationObserver | null = null;
+  private wantPlay = false;
+  private prepared = false;
+  private rate = 1;
+  private pos = 0;
+  private lastTimeEmit = 0;
+  private live = false;
+  private url = '';
+  private opts: {startAt?: number; headers?: Record<string, string>; isLive?: boolean} = {};
+  private variants: Variant[] = [];
+  private renditions: Rendition[] = [];
+  /** A fixed quality from the menu (a height), 0 = automatic. */
+  private fixedHeight = 0;
+  private textOn: number | null = null;
+  private muted = false;
+  private onVisibility = () => this.visibilityChanged();
+
+  constructor(readonly cues: CueStore = new CueStore()) {}
+
+  async init(): Promise<void> {
+    ensurePlane();
+    document.addEventListener('visibilitychange', this.onVisibility);
+  }
+
+  // Media keys arrive as key events in a browser (PlayerScreen handles them).
+  async attachMediaControls(_instance: unknown, _a: MediaKeyActions): Promise<void> {}
+
+  on(type: EngineEvent, cb: (arg?: unknown) => void): () => void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(cb);
+    return () => set?.delete(cb);
+  }
+
+  private emit(type: EngineEvent, arg?: unknown) {
+    this.listeners.get(type)?.forEach(cb => cb(arg));
+  }
+
+  private state(): AvState {
+    try {
+      return api()?.getState() ?? 'NONE';
+    } catch {
+      return 'NONE';
+    }
+  }
+
+  /** Opens `url` paused at `startAt`; rejects if the TV won't play it. */
+  async open(
+    url: string,
+    opts: {startAt?: number; headers?: Record<string, string>; isLive?: boolean} = {},
+  ): Promise<void> {
+    const av = api();
+    if (!av) {
+      throw new Error('AVPlay non disponibile');
+    }
+    this.url = url;
+    this.opts = opts;
+    this.lastError = '';
+    this.prepared = false;
+    this.pos = opts.startAt && opts.startAt > 0 ? opts.startAt : 0;
+    this.cues.remove(0, Infinity);
+    this.close();
+
+    // The master playlist's variants: the quality cap and menu. A media
+    // playlist or a file gives none, and AVPlay picks on its own.
+    this.variants = [];
+    this.renditions = [];
+    if (/\.m3u8($|\?)|\/playlist\//i.test(url)) {
+      try {
+        const res = await fetch(url, {headers: opts.headers});
+        if (res.ok) {
+          const text = await res.text();
+          this.variants = parseVariants(text);
+          this.renditions = parseRenditions(text);
+          this.live = !!opts.isLive || (!/#EXT-X-STREAM-INF/.test(text) && !/#EXT-X-ENDLIST/.test(text));
+        }
+      } catch {
+        // AVPlay will say whether the stream is reachable.
+      }
+    }
+    if (!this.variants.length) {
+      this.live = !!opts.isLive;
+    }
+
+    av.open(url);
+    for (const [k, v] of Object.entries(opts.headers ?? {})) {
+      const prop = AVPLAY_HEADERS[k.toLowerCase()];
+      if (prop) {
+        av.setStreamingProperty(prop, v);
+      }
+    }
+    const prefs = await loadDevicePrefs();
+    const adaptive = adaptiveInfo(this.variants, prefs.maxVideoHeight, this.fixedHeight);
+    if (adaptive) {
+      try {
+        av.setStreamingProperty('ADAPTIVE_INFO', adaptive);
+      } catch {
+        // Older firmware: AVPlay's own choice.
+      }
+    }
+    // Start once a little is in; the rest keeps filling while it plays.
+    try {
+      av.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', this.live ? 4 : 3);
+      av.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', this.live ? 6 : 5);
+    } catch {
+      // Defaults.
+    }
+    av.setListener({
+      onbufferingstart: () => this.emit('waiting'),
+      onbufferingcomplete: () => {
+        if (this.state() === 'PLAYING') {
+          this.emit('playing');
+        }
+      },
+      oncurrentplaytime: (ms: number) => {
+        this.pos = ms / 1000;
+        const now = Date.now();
+        if (now - this.lastTimeEmit >= 250) {
+          this.lastTimeEmit = now;
+          this.emit('timeupdate');
+        }
+      },
+      onstreamcompleted: () => {
+        this.wantPlay = false;
+        this.emit('ended');
+      },
+      onerror: (e: unknown) => {
+        this.lastError = `Lettore TV: ${String(e)}`;
+        console.warn(`[player] avplay error ${String(e)}`);
+        this.emit('error');
+      },
+      onevent: () => {},
+      onsubtitlechange: (duration: number, text: string) => {
+        // AVPlay hands each cue as it comes due: kept for its duration in
+        // the app's store, drawn like Shaka's (profile style).
+        const t = this.pos;
+        this.cues.remove(0, t - 30);
+        this.cues.append([
+          {
+            startTime: t,
+            endTime: t + Math.max(0.5, Number(duration) / 1000),
+            payload: String(text ?? '').replace(/<br\s*\/?>/gi, '\n'),
+          },
+        ]);
+      },
+      ondrmevent: () => {},
+    });
+    this.placePlane();
+    await new Promise<void>((resolve, reject) =>
+      av.prepareAsync(resolve, (e: unknown) => reject(new Error(`Lettore TV: ${String(e)}`))),
+    );
+    this.prepared = true;
+    if (!this.live && opts.startAt && opts.startAt > 0) {
+      await new Promise<void>(resolve => av.seekTo(Math.round(opts.startAt! * 1000), resolve, () => resolve()));
+    }
+    // Subtitles start off, as with Shaka (the screen turns the chosen one on).
+    try {
+      av.setSilentSubtitle(this.textOn === null);
+    } catch {
+      // No subtitle support on this stream.
+    }
+    this.applyRate();
+    this.emit('loadedmetadata');
+    this.emit('resize');
+    this.emit('tracks');
+    if (this.wantPlay || this.surface) {
+      this.play();
+    }
+  }
+
+  private close() {
+    const av = api();
+    if (!av) {
+      return;
+    }
+    try {
+      if (this.state() !== 'NONE') {
+        av.stop();
+        av.close();
+      }
+    } catch {
+      // Already closed.
+    }
+  }
+
+  /** The plane in the surface box's rectangle (the box encodes "Formato"). */
+  private placePlane() {
+    const av = api();
+    const box = this.surface ? surfaces.get(this.surface) : null;
+    if (!av || !box) {
+      return;
+    }
+    const r = box.getBoundingClientRect();
+    const sx = SPACE_W / (window.innerWidth || SPACE_W);
+    const sy = SPACE_H / (window.innerHeight || SPACE_H);
+    const x = Math.round(r.left * sx);
+    const y = Math.round(r.top * sy);
+    const w = Math.round(r.width * sx);
+    const h = Math.round(r.height * sy);
+    const full = x <= 0 && y <= 0 && x + w >= SPACE_W && y + h >= SPACE_H;
+    try {
+      // A box that is the whole screen is "fit" before the picture's size
+      // is known: letterbox. Any other box already has the picture's shape
+      // (or the forced 16:9/4:3), so the picture fills it.
+      av.setDisplayMethod(
+        full && !this.oversized(w, h) ? 'PLAYER_DISPLAY_MODE_LETTER_BOX' : 'PLAYER_DISPLAY_MODE_FULL_SCREEN',
+      );
+      av.setDisplayRect(x, y, w, h);
+    } catch {
+      // "Riempi" boxes reach past the screen, which some firmware refuses:
+      // the visible part, letterboxed.
+      try {
+        av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+        av.setDisplayRect(Math.max(0, x), Math.max(0, y), Math.min(SPACE_W, w), Math.min(SPACE_H, h));
+      } catch {
+        // Keep the last rectangle.
+      }
+    }
+  }
+
+  /** A box larger than the screen ("Riempi") or stretched over it ("Allunga"). */
+  private oversized(w: number, h: number): boolean {
+    const {w: vw, h: vh} = this.videoSize;
+    if (w > SPACE_W || h > SPACE_H) {
+      return true;
+    }
+    return vw > 0 && vh > 0 && Math.abs(vw / vh - SPACE_W / SPACE_H) > 0.02;
+  }
+
+  setMuted(muted: boolean) {
+    // AVPlay has no mute of its own: the TV's sound, restored on destroy.
+    this.muted = muted;
+    try {
+      (window as any).tizen?.tvaudiocontrol?.setMute(muted);
+    } catch {
+      // Not allowed on this firmware.
+    }
+  }
+
+  setRate(rate: number) {
+    this.rate = rate;
+    this.applyRate();
+  }
+
+  get playbackRate(): number {
+    return this.rate;
+  }
+
+  private applyRate() {
+    if (!this.prepared || this.live) {
+      return;
+    }
+    try {
+      api()?.setSpeed(this.rate);
+    } catch {
+      // AVPlay takes whole speeds only on some streams: stay at 1×.
+    }
+  }
+
+  setSurface(handle: string) {
+    this.surface = handle;
+    setPageTransparent(true);
+    this.placePlane();
+    // "Formato" changes restyle the box: follow it.
+    this.watcher?.disconnect();
+    const box = surfaces.get(handle);
+    if (box && typeof MutationObserver !== 'undefined') {
+      this.watcher = new MutationObserver(() => this.placePlane());
+      this.watcher.observe(box, {attributes: true, attributeFilter: ['style', 'class']});
+    }
+    if (this.wantPlay) {
+      this.play();
+    }
+  }
+
+  clearSurface(handle: string) {
+    if (this.surface === handle) {
+      this.surface = null;
+      this.watcher?.disconnect();
+      this.watcher = null;
+      setPageTransparent(false);
+    }
+  }
+
+  setCaptions(_handle: string) {}
+
+  play() {
+    this.wantPlay = true;
+    const st = this.state();
+    if (this.surface && this.prepared && (st === 'READY' || st === 'PAUSED')) {
+      try {
+        api().play();
+        this.emit('playing');
+      } catch (e) {
+        this.lastError = `Lettore TV: ${String(e)}`;
+        this.emit('error');
+      }
+    }
+  }
+
+  pause() {
+    this.wantPlay = false;
+    if (this.state() === 'PLAYING') {
+      try {
+        api().pause();
+      } catch {
+        // Not pausable now (seeking): the next state change reports it.
+      }
+    }
+    this.emit('pause');
+  }
+
+  get paused(): boolean {
+    return this.state() !== 'PLAYING';
+  }
+
+  get position(): number {
+    return this.pos;
+  }
+
+  get duration(): number {
+    if (this.live || !this.prepared) {
+      return 0;
+    }
+    try {
+      const d = api().getDuration() / 1000;
+      return Number.isFinite(d) && d > 0 ? d : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** The live window's end, in seconds; 0 outside live. */
+  get liveEdge(): number {
+    if (!this.live || !this.prepared) {
+      return 0;
+    }
+    try {
+      const [, end] = String(api().getStreamingProperty('GET_LIVE_DURATION') ?? '')
+        .split('|')
+        .map(Number);
+      return end > 0 ? end / 1000 : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  seek(t: number) {
+    if (!this.prepared) {
+      return;
+    }
+    const d = this.duration;
+    const to = Math.max(0, d > 0 ? Math.min(t, d - 1) : t);
+    this.pos = to;
+    this.cues.remove(0, Infinity);
+    try {
+      api().seekTo(
+        Math.round(to * 1000),
+        () => this.emit('timeupdate'),
+        () => {},
+      );
+    } catch {
+      // Not seekable (some lives).
+    }
+  }
+
+  private trackList(type: 'AUDIO' | 'VIDEO' | 'TEXT'): any[] {
+    if (!this.prepared) {
+      return [];
+    }
+    try {
+      return (api().getTotalTrackInfo() ?? []).filter((t: any) => t.type === type);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * The playlist's renditions of `type`, when they line up one to one with
+   * AVPlay's tracks (same count): their names and language codes.
+   */
+  private named(type: Rendition['type'], count: number): Rendition[] {
+    const r = this.renditions.filter(x => x.type === type);
+    return r.length === count ? r : [];
+  }
+
+  private currentIndex(type: 'AUDIO' | 'VIDEO' | 'TEXT'): number {
+    try {
+      const cur = (api().getCurrentStreamInfo() ?? []).find((t: any) => t.type === type);
+      return cur ? Number(cur.index) : -1;
+    } catch {
+      return -1;
+    }
+  }
+
+  audioTracks(): Track[] {
+    const cur = this.currentIndex('AUDIO');
+    const list = this.trackList('AUDIO');
+    const named = this.named('AUDIO', list.length);
+    return list.map((t, i) => {
+      const x = info(t);
+      const lang = named[i]?.language || x.language || x.track_lang || '';
+      return {
+        id: `a${t.index}`,
+        label: named[i]?.name || lang || `Traccia ${i + 1}`,
+        language: lang,
+        active: Number(t.index) === cur,
+      };
+    });
+  }
+
+  selectAudio(id: string) {
+    try {
+      api().setSelectTrack('AUDIO', Number(id.slice(1)));
+    } catch (e) {
+      console.warn(`[player] avplay audio switch failed ${String(e)}`);
+    }
+    this.emit('tracks');
+  }
+
+  /** 'auto' first, then one entry per quality tier (from the master playlist), best first. */
+  videoTracks(): Track[] {
+    const video = this.variants.filter(hasVideo).filter(v => v.height > 0);
+    const byTier = new Map<number, Variant>();
+    for (const v of video) {
+      const tier = qualityTier(v.width, v.height);
+      const cur = byTier.get(tier);
+      if (!cur || v.bandwidth > cur.bandwidth) {
+        byTier.set(tier, v);
+      }
+    }
+    const tiers = [...byTier.keys()].sort((a, b) => b - a);
+    if (tiers.length < 2) {
+      return [];
+    }
+    const size = this.videoSize;
+    const playing = size.h > 0 ? qualityTier(size.w, size.h) : 0;
+    return [
+      {
+        id: 'auto',
+        label: !this.fixedHeight && playing ? `Automatica (${tierLabel(playing)})` : 'Automatica',
+        language: '',
+        active: !this.fixedHeight,
+      },
+      ...tiers.map(h => {
+        const v = byTier.get(h)!;
+        const parts = [tierLabel(h)];
+        if (v.frameRate > 0) {
+          parts.push(`${Math.round(v.frameRate)} fps`);
+        }
+        parts.push(`${(v.bandwidth / 1e6).toFixed(1)} Mbps`);
+        return {
+          id: `v${h}`,
+          label: parts.join(' · '),
+          language: '',
+          active: qualityTier(this.fixedHeightWidth(), this.fixedHeight) === h,
+        };
+      }),
+    ];
+  }
+
+  private fixedHeightWidth(): number {
+    const v = this.variants.find(x => x.height === this.fixedHeight);
+    return v?.width ?? 0;
+  }
+
+  /**
+   * AVPlay takes its bitrate range before prepare only: a new quality
+   * reopens the stream where it is (a live at its edge).
+   */
+  selectVideo(id: string) {
+    let height = 0;
+    if (id !== 'auto') {
+      const tier = Number(id.slice(1));
+      const best = this.variants
+        .filter(hasVideo)
+        .filter(v => v.height > 0 && qualityTier(v.width, v.height) === tier)
+        .sort((a, b) => b.bandwidth - a.bandwidth)[0];
+      height = best?.height ?? 0;
+    }
+    if (height === this.fixedHeight) {
+      return;
+    }
+    this.fixedHeight = height;
+    const at = this.live ? 0 : this.pos;
+    const resume = this.wantPlay;
+    this.open(this.url, {...this.opts, startAt: at})
+      .then(() => {
+        if (resume) {
+          this.play();
+        }
+      })
+      .catch(e => {
+        this.lastError = String(e?.message ?? e);
+        this.emit('error');
+      });
+    this.emit('tracks');
+  }
+
+  get videoSize(): {w: number; h: number} {
+    // The current stream's own info: its VIDEO index counts within the
+    // variant playing, not getTotalTrackInfo's list (0 was the 720p one
+    // while the list's 0 was 480p).
+    let t: any = null;
+    if (this.prepared) {
+      try {
+        t = (api().getCurrentStreamInfo() ?? []).find((x: any) => x.type === 'VIDEO') ?? null;
+      } catch {
+        t = null;
+      }
+    }
+    if (!t) {
+      return {w: 0, h: 0};
+    }
+    const x = info(t);
+    return {w: Number(x.Width) || 0, h: Number(x.Height) || 0};
+  }
+
+  textTracks(): Track[] {
+    const list = this.trackList('TEXT');
+    const named = this.named('SUBTITLES', list.length);
+    return list.map((t, i) => {
+      const x = info(t);
+      const lang = named[i]?.language || x.track_lang || x.language || '';
+      return {
+        id: `t${t.index}`,
+        label: named[i]?.name || lang || `Sottotitoli ${i + 1}`,
+        language: lang,
+        active: this.textOn === Number(t.index),
+        forced: named[i]?.forced || /^forced/i.test(String(x.track_lang ?? '')),
+      };
+    });
+  }
+
+  selectText(id: string | null) {
+    const av = api();
+    try {
+      if (id === null) {
+        this.textOn = null;
+        av.setSilentSubtitle(true);
+      } else {
+        this.textOn = Number(id.slice(1));
+        av.setSelectTrack('TEXT', this.textOn);
+        av.setSilentSubtitle(false);
+      }
+    } catch (e) {
+      console.warn(`[player] avplay subtitle switch failed ${String(e)}`);
+    }
+    this.cues.remove(0, Infinity);
+    this.cues.setTextVisibility(id !== null);
+    this.emit('tracks');
+  }
+
+  /** The TV pauses apps it hides (Home, source change): AVPlay must let go of the decoder and take it back. */
+  private visibilityChanged() {
+    const av = api();
+    if (!av || !this.prepared) {
+      return;
+    }
+    try {
+      if (document.hidden) {
+        av.suspend();
+      } else {
+        av.restore();
+      }
+    } catch {
+      // Nothing playing to suspend.
+    }
+  }
+
+  async destroy(): Promise<void> {
+    this.listeners.clear();
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.watcher?.disconnect();
+    this.watcher = null;
+    this.close();
+    this.prepared = false;
+    if (this.muted) {
+      this.setMuted(false);
+    }
+    setPageTransparent(false);
+  }
+}

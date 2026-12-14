@@ -2,7 +2,8 @@
 // _CwContextMenu in pileus-player: a title, then one row per action. Focus is
 // trapped in it and starts on the first row; Back closes it.
 // It opens while OK is still held: the release would "press" the first row,
-// so rows stay inert until that key-up has gone by.
+// so that one press is dropped — and only that one: the next OK goes down
+// fresh and counts at once, however quickly it follows.
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
@@ -21,9 +22,7 @@ export interface MenuAction {
 }
 
 const DESTRUCTIVE = '#EF4444';
-// After the opening key's release (the press it triggers lands around it),
-// or this long at most if that key-up never shows up.
-const ARM_AFTER_KEYUP_MS = 150;
+// If the opening key's release never shows up (opened some other way).
 const ARM_FALLBACK_MS = 1200;
 
 function MenuRow({action, first, armed}: {action: MenuAction; first: boolean; armed: () => boolean}) {
@@ -41,10 +40,7 @@ function MenuRow({action, first, armed}: {action: MenuAction; first: boolean; ar
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={() => armed() && action.onPress()}
-      style={[
-        styles.row,
-        focused && {backgroundColor: `rgba(${tint},0.14)`, borderColor: `rgba(${tint},0.55)`},
-      ]}>
+      style={[styles.row, focused && {backgroundColor: `rgba(${tint},0.14)`, borderColor: `rgba(${tint},0.55)`}]}>
       <Icon name={action.icon} size={px(44)} color={color} />
       <Text style={[styles.label, {color}]} numberOfLines={1}>
         {action.label}
@@ -92,19 +88,37 @@ export function ContextMenu({
       }
     };
   }, []);
+  // 'held' until the opening OK goes up, then 'released' until a new OK goes
+  // down: that key-down arms the rows, so its own press works. The opening
+  // release's press (whichever side of its key-up it lands) finds them inert.
+  const phase = useRef<'held' | 'released'>('held');
   useTVEventHandler(evt => {
-    // Vega names OK 'enter' ('select' elsewhere): matching only 'select',
-    // the key-up was never seen and the rows stayed dead for the 3 s fallback.
-    // While OK is still held its repeats keep pushing the fallback back:
-    // otherwise it ran out mid-hold and the next repeat pressed the first row.
-    if (!armedRef.current && (evt.eventType === 'select' || evt.eventType === 'enter')) {
-      arm(evt.eventKeyAction === 1 ? ARM_AFTER_KEYUP_MS : ARM_FALLBACK_MS);
+    // Vega names OK 'enter' ('select' elsewhere).
+    if (armedRef.current || (evt.eventType !== 'select' && evt.eventType !== 'enter')) {
+      return;
+    }
+    if (evt.eventKeyAction === 1) {
+      phase.current = 'released';
+      arm(ARM_FALLBACK_MS);
+    } else if (phase.current === 'released') {
+      if (armTimer.current) {
+        clearTimeout(armTimer.current);
+      }
+      armedRef.current = true;
+    } else {
+      // Repeats of the held key push the fallback back.
+      arm(ARM_FALLBACK_MS);
     }
   });
   const armed = () => armedRef.current;
   return (
     <View style={styles.scrim}>
-      <TVFocusGuideView style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+      <TVFocusGuideView
+        style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
+        trapFocusLeft
+        trapFocusRight
+        trapFocusUp
+        trapFocusDown>
         <Text style={styles.title} numberOfLines={2}>
           {title}
         </Text>

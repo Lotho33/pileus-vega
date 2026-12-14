@@ -86,5 +86,6 @@ describe('browse and quick look', () => {
       DetailsResponse.fromPartial({item: {extra: {plot: 'Item plot'}}, series: {status: 'Ended', episodeRuntime: '24 min'}}),
     );
     expect(series).toMatchObject({plot: 'Item plot', status: 'Ended', runtime: '24 min'});
+    expect(infoOf(DetailsResponse.fromPartial({item: {posterUrl: 'p.jpg'}})).poster).toBe('p.jpg');
   });
 });

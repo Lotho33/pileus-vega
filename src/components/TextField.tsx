@@ -53,7 +53,10 @@ const styles = scaledStyles({
     justifyContent: 'center',
   },
   inCard: {
-    width: undefined,
+    // 'auto', not undefined: react-native-web (Samsung build) skips
+    // undefined values when merging styles, so `box`'s 720 stayed and the
+    // field ran past the card's right edge.
+    width: 'auto',
     alignSelf: 'stretch',
     height: 64,
     paddingHorizontal: 18,

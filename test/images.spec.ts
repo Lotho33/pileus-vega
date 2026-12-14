@@ -1,5 +1,6 @@
 import {PixelRatio} from 'react-native';
 import {backdropSrc, imgProxy, isMyceliumImage, posterSrc, setImageProxyBase} from '../src/core/images';
+import {applyLowPower} from '../src/core/lowPower';
 
 jest.spyOn(PixelRatio, 'get').mockReturnValue(2);
 
@@ -22,6 +23,17 @@ describe('images', () => {
   test('TMDB picks its own size and never goes through the proxy', () => {
     const up = 'https://image.tmdb.org/t/p/original/abc.jpg';
     expect(posterSrc(up, 120, true)).toBe('https://image.tmdb.org/t/p/w342/abc.jpg');
+    expect(backdropSrc(up, 960, true)).toBe('https://image.tmdb.org/t/p/w1280/abc.jpg');
+  });
+
+  test('"Hardware modesto" stops full-screen backdrops at w780', () => {
+    const up = 'https://image.tmdb.org/t/p/original/abc.jpg';
+    applyLowPower('on');
+    try {
+      expect(backdropSrc(up, 960, true)).toBe('https://image.tmdb.org/t/p/w780/abc.jpg');
+    } finally {
+      applyLowPower('off');
+    }
     expect(backdropSrc(up, 960, true)).toBe('https://image.tmdb.org/t/p/w1280/abc.jpg');
   });
 

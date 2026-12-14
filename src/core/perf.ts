@@ -48,6 +48,22 @@ export function failure(name: string) {
   ensureRunning();
 }
 
+const pending = new Map<string, number>();
+
+/** Starts `name` here; end(name), wherever it happens, records it. */
+export function begin(name: string) {
+  pending.set(name, Date.now());
+}
+
+/** Records `name` since its begin(), once (nothing if it never began). */
+export function end(name: string) {
+  const t0 = pending.get(name);
+  if (t0 !== undefined) {
+    pending.delete(name);
+    sample(name, Date.now() - t0);
+  }
+}
+
 /** Starts a timer; the returned function records it under `name`. */
 export function start(name: string): () => void {
   const t0 = Date.now();
@@ -120,6 +136,17 @@ let lastActivity = 0;
 let summaryTimer: ReturnType<typeof setInterval> | null = null;
 let frameId: ReturnType<typeof setTimeout> | null = null;
 
+// The web build (Samsung) sets this: there requestAnimationFrame is paced by
+// the display and a 60 Hz timer only adds work.
+const useRaf =
+  !!(globalThis as {__pileusRafFrames?: boolean}).__pileusRafFrames && typeof requestAnimationFrame === 'function';
+
+function nextFrame() {
+  frameId = useRaf
+    ? (requestAnimationFrame(t => onFrame(t)) as unknown as ReturnType<typeof setTimeout>)
+    : setTimeout(() => onFrame(Date.now()), FRAME_MS);
+}
+
 function onFrame(now: number) {
   if (!running) {
     return;
@@ -141,7 +168,7 @@ function onFrame(now: number) {
     j.worst = Math.max(j.worst, gap);
   }
   lastFrame = now;
-  frameId = setTimeout(() => onFrame(Date.now()), FRAME_MS);
+  nextFrame();
 }
 
 function ensureRunning() {
@@ -151,7 +178,7 @@ function ensureRunning() {
   }
   running = true;
   lastFrame = 0;
-  frameId = setTimeout(() => onFrame(Date.now()), FRAME_MS);
+  nextFrame();
   summaryTimer = setInterval(() => {
     const lines = summaryLines();
     const heap = heapLine();
@@ -175,7 +202,11 @@ function ensureRunning() {
 function stop() {
   running = false;
   if (frameId !== null) {
-    clearTimeout(frameId);
+    if (useRaf) {
+      cancelAnimationFrame(frameId as unknown as number);
+    } else {
+      clearTimeout(frameId);
+    }
   }
   frameId = null;
   if (summaryTimer) {

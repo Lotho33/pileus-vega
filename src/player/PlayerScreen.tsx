@@ -43,6 +43,7 @@ import {deleteProgress, updateProgress} from '../core/cwOffline';
 import {focusSoon} from '../core/focus';
 import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
+import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
 import {backdropSrc} from '../core/images';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
 import {useAuth} from '../state/auth';
@@ -294,6 +295,9 @@ export function PlayerScreen({
   const errorGrace = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Audio track remembered per series (audio_lang_pref.dart), and the live
   // node failover (live_failover.dart), rebuilt for each live request.
+  // Forced subtitles follow the language being heard (forcedSubs.ts) until
+  // the viewer picks subtitles; `heard` is the language last applied.
+  const subsAuto = useRef({heard: '', user: false});
   const audioPref = useRef(
     new AudioLangPref(() => ({
       pluginId: reqRef.current.pluginId,
@@ -336,6 +340,7 @@ export function PlayerScreen({
       setPhase({kind: 'resolving', message: ''});
       setPanel(null);
       audioPref.reset();
+      subsAuto.current = {heard: '', user: false};
       if (r.isLive) {
         const ids = r.sources.map(x => x.id);
         if (!failover.current || failover.current.sources.join('\n') !== ids.join('\n')) {
@@ -441,6 +446,23 @@ export function PlayerScreen({
             // variant, which right after load dropped 1080p to 720p.
             if (want && !want.active) {
               e.selectAudio(want.id);
+            }
+            const subs = subsAuto.current;
+            const tt = e.textTracks();
+            const heard = heardLanguage(e.audioTracks(), reqRef.current.sourceLabel);
+            if (!subs.user && tt.length && heard && heard !== subs.heard) {
+              subs.heard = heard;
+              const on = tt.find(t => t.active);
+              // Only over nothing or another forced track: never over
+              // subtitles that are on for a reason.
+              if (!on || isForced(on)) {
+                const forced = forcedTrackFor(tt, heard);
+                if (forced && !forced.active) {
+                  e.selectText(forced.id);
+                } else if (!forced && on) {
+                  e.selectText(null);
+                }
+              }
             }
             setAudio(e.audioTracks());
             setText(e.textTracks());
@@ -1008,6 +1030,7 @@ export function PlayerScreen({
         return;
       }
       if (c.subtitleId !== undefined && e) {
+        subsAuto.current.user = true;
         e.selectText(c.subtitleId || null);
         setText(e.textTracks());
       }
@@ -1410,13 +1433,18 @@ export function PlayerScreen({
         key: 'off',
         label: 'Disattivati',
         active: !activeText,
-        onPress: () => (engine.current?.selectText(null), done()),
+        onPress: () => {
+          subsAuto.current.user = true;
+          engine.current?.selectText(null);
+          done();
+        },
       },
       ...text.map(t => ({
         key: t.id,
         label: t.label,
         active: t.active,
         onPress: () => {
+          subsAuto.current.user = true;
           engine.current?.selectText(t.id);
           done();
         },
@@ -1473,7 +1501,15 @@ export function PlayerScreen({
   // Trapped as a whole: the details page below keeps its focusables, and
   // with the overlay hidden the catcher is the only thing to focus here.
   return (
-    <TVFocusGuideView style={styles.root} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+    <TVFocusGuideView
+      // The web build shows only this subtree while the TV's own player
+      // draws under the page (web/index.html, body.avplay).
+      nativeID="pileus-player"
+      style={styles.root}
+      trapFocusUp
+      trapFocusDown
+      trapFocusLeft
+      trapFocusRight>
       <VideoSurface
         style={surfaceStyle}
         onCreated={onSurfaceCreated}

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+<style>body{background:#111;color:#eee;font:22px monospace;margin:40px}b{color:#c8f}.no{color:#f66}.ok{color:#6f6}</style>
+</head><body><h2>Pileus probe — Back per uscire</h2><div id="o"></div>
+<script>
+// Results are also POSTed to a PC on the LAN listening on :8765 (set it here).
+var REPORT_HOST = '192.168.1.2';
+var out = [];
+function row(k, v) { out.push('<b>' + k + '</b>: ' + v); }
+function yn(k, ok) { row(k, '<span class="' + (ok ? 'ok">sì' : 'no">no') + '</span>'); }
+function syn(src) { try { new Function(src); return true; } catch (e) { return false; } }
+row('UA', navigator.userAgent);
+row('schermo', screen.width + 'x' + screen.height + ' dpr ' + window.devicePixelRatio + ' viewport ' + innerWidth + 'x' + innerHeight);
+yn('ES2015 class/arrow/let', syn('class A{}; let f=()=>1; const [a]=[1];'));
+yn('async/await (ES2017)', syn('async function f(){await 1}'));
+yn('object spread (ES2018)', syn('var a={...{}}'));
+yn('?. e ?? (ES2020)', syn('var a=null; a?.b ?? 1'));
+yn('Promise', typeof Promise !== 'undefined');
+yn('fetch', typeof fetch !== 'undefined');
+yn('Proxy', typeof Proxy !== 'undefined');
+yn('Symbol.asyncIterator', typeof Symbol !== 'undefined' && !!Symbol.asyncIterator);
+yn('TextDecoder', typeof TextDecoder !== 'undefined');
+yn('ReadableStream body', typeof Response !== 'undefined' && 'body' in Response.prototype);
+yn('AbortController', typeof AbortController !== 'undefined');
+yn('IntersectionObserver', typeof IntersectionObserver !== 'undefined');
+yn('ResizeObserver', typeof ResizeObserver !== 'undefined');
+yn('WebAssembly', typeof WebAssembly !== 'undefined');
+var c = document.createElement('canvas');
+yn('WebGL', !!(c.getContext('webgl') || c.getContext('experimental-webgl')));
+yn('WebGL2', !!c.getContext('webgl2'));
+yn('CSS flex gap', typeof CSS !== 'undefined' && CSS.supports && CSS.supports('gap', '1px'));
+yn('CSS backdrop-filter', typeof CSS !== 'undefined' && CSS.supports && (CSS.supports('backdrop-filter','blur(2px)') || CSS.supports('-webkit-backdrop-filter','blur(2px)')));
+yn('MediaSource', typeof MediaSource !== 'undefined');
+if (typeof MediaSource !== 'undefined') {
+  yn('MSE H.264', MediaSource.isTypeSupported('video/mp4; codecs="avc1.640028"'));
+  yn('MSE HEVC', MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"'));
+  yn('MSE AAC', MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'));
+}
+var v = document.createElement('video');
+row('video canPlayType HLS', '"' + v.canPlayType('application/vnd.apple.mpegurl') + '"');
+yn('webapis', typeof webapis !== 'undefined');
+yn('webapis.avplay', typeof webapis !== 'undefined' && !!webapis.avplay);
+try { row('avplay version', webapis.avplay.getVersion()); } catch (e) {}
+try { row('modello', webapis.productinfo.getRealModel() + ' fw ' + webapis.productinfo.getFirmware()); } catch (e) {}
+try { row('IP TV', webapis.network.getIp()); } catch (e) {}
+try { row('tizen platform', tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version')); } catch (e) {}
+try { tizen.systeminfo.getPropertyValue('MEMORY', function (m) { row('memoria libera', Math.round(m.availableCapacity / 1048576) + ' MiB'); draw(); }); } catch (e) {}
+function draw() { document.getElementById('o').innerHTML = out.join('<br>'); }
+draw();
+try { tizen.tvinputdevice.registerKey('MediaPlayPause'); } catch (e) {}
+document.addEventListener('keydown', function (e) {
+  if (e.keyCode === 10009) { try { tizen.application.getCurrentApplication().exit(); } catch (x) {} }
+  row('tasto', e.keyCode + ' ' + (e.key || '')); draw();
+});
+function send() { try { var x = new XMLHttpRequest(); x.open('POST', 'http://' + REPORT_HOST + ':8765/probe'); x.send(out.join('\n').replace(/<[^>]+>/g, '')); } catch (e) {} }
+send(); setTimeout(send, 3000);
+</script></body></html>

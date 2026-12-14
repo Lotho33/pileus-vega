@@ -97,6 +97,16 @@ export function ReorderDialog({
     }
   });
 
+  // Moving a row re-orders native views: Vega can drop focus on the way, and
+  // with every other row unfocusable it went to whatever was focusable
+  // behind the dialog. Put it back on the held row after each move.
+  const heldId = grabbed ? list[focusIdx.current]?.pluginId : undefined;
+  useEffect(() => {
+    if (heldId) {
+      return focusSoon(() => refs.current.get(heldId));
+    }
+  }, [heldId, list]);
+
   const press = (i: number) => {
     if (grabbed) {
       setGrabbed(false);
@@ -150,7 +160,16 @@ export function ReorderDialog({
 }
 
 const styles = scaledStyles({
-  scrim: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center'},
+  scrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   card: {
     width: 900,
     maxHeight: 1000,

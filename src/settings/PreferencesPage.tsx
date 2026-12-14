@@ -1,8 +1,8 @@
 // Impostazioni › Preferenze (preferences_screen.dart), the part that applies
 // to Vega: subtitle style (profile blob, synced with the other apps), and the
-// player's quality cap and playback reserve (per device). The Android-only
-// switches (software decoding, compatible rendering, modest hardware) have
-// no counterpart here.
+// player's quality cap and playback reserve, and "Hardware modesto" (per
+// device). The Android-only switches (software decoding, compatible
+// rendering) have no counterpart here.
 
 import React, {useEffect, useRef, useState} from 'react';
 import {View} from 'react-native';
@@ -16,6 +16,7 @@ import {
   VOD_BUFFER,
 } from '../core/devicePrefs';
 import {mycelium} from '../core/api';
+import {autoLowPower, LowPowerSetting} from '../core/lowPower';
 import {
   argbToCss,
   parseSubtitleStyle,
@@ -33,6 +34,10 @@ import {Note, Page, Row, SectionHeader, StepperRow} from './ui';
 const SAVE_AFTER_MS = 700;
 
 const heightLabel = (h: number) => (h === 0 ? 'Automatica' : `${h}p`);
+
+const LOW_POWER_OPTIONS: LowPowerSetting[] = ['auto', 'on', 'off'];
+const lowPowerLabel = (v: LowPowerSetting) =>
+  v === 'on' ? 'Sì' : v === 'off' ? 'No' : `Automatico (${autoLowPower() ? 'attivo' : 'non attivo'})`;
 
 function step(v: number, r: {min: number; max: number; step: number}, dir: -1 | 1) {
   return Math.min(r.max, Math.max(r.min, v + dir * r.step));
@@ -186,6 +191,18 @@ export function PreferencesPage() {
             onStep={dir => update({...prefs, liveBufferSec: step(prefs.liveBufferSec, LIVE_BUFFER, dir)})}
           />
           <Note text="Valgono per questo dispositivo, dalla prossima riproduzione. ← e → cambiano il valore." />
+          <SectionHeader title="Interfaccia" />
+          <StepperRow
+            label="Hardware modesto"
+            subtitle="Meno effetti grafici (aloni, ingrandimenti, dissolvenze) e immagini più leggere"
+            value={lowPowerLabel(prefs.lowPower)}
+            onStep={dir => {
+              const i = LOW_POWER_OPTIONS.indexOf(prefs.lowPower);
+              const n = LOW_POWER_OPTIONS.length;
+              update({...prefs, lowPower: LOW_POWER_OPTIONS[(i + dir + n) % n]});
+            }}
+          />
+          <Note text="Automatico lo attiva sui televisori più lenti. Vale per questo dispositivo, subito." />
         </>
       ) : null}
     </Page>
