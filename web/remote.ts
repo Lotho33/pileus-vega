@@ -133,6 +133,12 @@ export function installRemoteKeys(): void {
   window.addEventListener(
     'keydown',
     e => {
+      if (tooSoon(e)) {
+        // Seen by nobody: not spatial navigation, React or the handlers.
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
       setTimeout(() => {
         if (!seen.has(e)) {
           onKeyDown(e);
@@ -142,6 +148,7 @@ export function installRemoteKeys(): void {
     true,
   );
   document.addEventListener('keyup', e => {
+    held.delete(e.keyCode);
     const type = KEYS[e.keyCode];
     if (type) {
       emit({eventType: type, eventKeyAction: 1, keyCode: e.keyCode});
@@ -150,6 +157,27 @@ export function installRemoteKeys(): void {
 }
 
 const seen = new WeakSet<KeyboardEvent>();
+
+// A held arrow moves focus at Vega's pace: its remote repeats every ~200 ms,
+// a Samsung remote much faster, and every repeat was a step, so rows and
+// cards flew past. Repeats in between are dropped.
+const ARROWS = new Set([37, 38, 39, 40]);
+const HOLD_STEP_MS = 200;
+const held = new Map<number, number>();
+
+function tooSoon(e: KeyboardEvent): boolean {
+  if (!ARROWS.has(e.keyCode)) {
+    return false;
+  }
+  const now = Date.now();
+  const last = held.get(e.keyCode);
+  // Still held (no key-up since the last step) and too early for the next.
+  if (last !== undefined && now - last < HOLD_STEP_MS) {
+    return true;
+  }
+  held.set(e.keyCode, now);
+  return false;
+}
 
 function onKeyDown(e: KeyboardEvent): void {
   const type = KEYS[e.keyCode];

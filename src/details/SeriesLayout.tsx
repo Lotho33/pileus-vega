@@ -102,6 +102,8 @@ const EpisodeRow = memo(
       height: number;
       s: number;
       hidden: boolean;
+      /** The height the text is sized for (≤ height). */
+      textH: number;
       onFocus: () => void;
       onBlur: () => void;
       onPress: () => void;
@@ -109,13 +111,13 @@ const EpisodeRow = memo(
   >(
     // `hidden`: outside the 5-row window. Still mounted and focusable (the
     // window follows focus), just not drawn, so no row peeks past the clip.
-    function EpisodeRow({ep, height, s, hidden, onFocus, onBlur, onPress}, ref) {
+    function EpisodeRow({ep, height, textH, s, hidden, onFocus, onBlur, onPress}, ref) {
       const [focused, setFocused] = useState(false);
       const n = ep.episodeNumber > 0 ? ep.episodeNumber : null;
       // This episode's own language versions, when the plugin says.
       const badges = languageBadges(ep.extra?.lang);
       const kind = episodeKindLabel(ep.extra?.filler);
-      const avail = Math.max(12, height - 18);
+      const avail = Math.max(12, textH - 18);
       const titleFs = Math.min(28 * s, avail * 0.52);
       const numFs = Math.min(38 * s, avail * 0.7);
       return (
@@ -454,6 +456,10 @@ export function SeriesLayout({
   // exactly that (fractional heights crept a little further every step).
   const tileMax = h * detailsEpisodeTileHRatio;
   const tileH = Math.round(Math.max(Math.min(tileMax, 40 * k), Math.min(tileMax, avail / PAGE)));
+  // The rows' text is sized as if the season pills were there: a series
+  // without seasons gets taller rows (more room), not bigger titles.
+  const availWithPills = seasons.length > 1 ? avail : Math.max(0, avail - (pillsH + 10 * k));
+  const textH = Math.min(tileH, Math.round(Math.max(Math.min(tileMax, 40 * k), Math.min(tileMax, availWithPills / PAGE))));
   const winEnd = Math.min(start + PAGE, episodes.length);
   const downloadMeta = (ep: EpisodeInfo): DownloadMeta => ({
     mediaId: ep.id,
@@ -597,6 +603,7 @@ export function SeriesLayout({
                     }}
                     ep={ep}
                     height={tileH}
+                    textH={textH}
                     s={s}
                     onBlur={() => {
                       inEpisodes.current = false;
