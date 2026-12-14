@@ -128,7 +128,7 @@ export function MetaRow({
       {kind ? <Text style={[styles.metaKind, {fontSize: fs}]}>{kind}</Text> : null}
       {contentRating ? (
         <View style={[styles.cr, {paddingHorizontal: 7 * s, paddingVertical: 2 * s}]}>
-          <Text style={[styles.metaLow, {fontSize: 13 * s}]}>{contentRating}</Text>
+          <Text style={[styles.metaLow, {fontSize: 15 * s}]}>{contentRating}</Text>
         </View>
       ) : null}
     </View>

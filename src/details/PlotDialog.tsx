@@ -9,7 +9,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
-import {CloseBar, popupStyles as ps, Section} from './MediaInfoPopup';
+import {CloseBar, popupFs, popupStyles as ps, Section} from './MediaInfoPopup';
 
 export interface InfoFact {
   label: string;
@@ -85,9 +85,8 @@ export function PlotDialog({
   });
 
   const k = H / 1080;
-  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-  const bodyFs = clamp(H * (15 / 1080), 11, 36);
-  const factFs = clamp(H * (14 / 1080), 10, 34);
+  const bodyFs = popupFs(H, 15, 22);
+  const factFs = popupFs(H, 14, 20);
   return (
     <View style={ps.scrim}>
       <TVFocusGuideView
@@ -110,7 +109,7 @@ export function PlotDialog({
             measure();
           }}>
           <View style={[ps.headInfo, {padding: 24 * k, paddingBottom: 20 * k}]}>
-            <Text style={[ps.title, {fontSize: clamp(H * (22 / 1080), 14, 52)}]} numberOfLines={2}>
+            <Text style={[ps.title, {fontSize: popupFs(H, 22, 28)}]} numberOfLines={2}>
               {title}
             </Text>
           </View>

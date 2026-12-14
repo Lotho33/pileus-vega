@@ -127,6 +127,8 @@ export interface Info {
   genres: string[];
   plot: string;
   cast: string[];
+  /** The title's own poster (for a caller that has none, like a CW card). */
+  poster: string;
 }
 
 export function infoOf(r: DetailsResponse): Info {
@@ -143,6 +145,7 @@ export function infoOf(r: DetailsResponse): Info {
     genres: (m?.genres?.length ? m.genres : s?.genres) ?? [],
     plot: m?.plot || s?.plot || r.episode?.plot || item?.extra?.plot || '',
     cast: (m?.cast?.length ? m.cast : s?.cast) ?? [],
+    poster: item?.posterUrl ?? '',
   };
 }
 

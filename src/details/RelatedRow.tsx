@@ -183,6 +183,6 @@ const styles = scaledStyles({
   header: {flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8},
   title: {color: colors.textHigh, fontWeight: '700', letterSpacing: 0.5},
   arrows: {alignItems: 'center'},
-  arrow: {color: 'rgba(255,255,255,0.24)', fontSize: 12, lineHeight: 14},
+  arrow: {color: 'rgba(255,255,255,0.24)', fontSize: 16, lineHeight: 18},
   arrowOn: {color: 'rgba(255,255,255,0.54)'},
 });

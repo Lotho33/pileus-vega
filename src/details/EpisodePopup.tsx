@@ -144,22 +144,22 @@ export function EpisodePopup({
                 {vote > 0 ? (
                   <Rating value={vote} fs={16 * s} textStyle={styles.vote} style={{marginRight: 12 * s}} />
                 ) : null}
-                <Text style={[styles.meta, {fontSize: 16 * s}]}>
+                <Text style={[styles.meta, {fontSize: 18 * s}]}>
                   <MetaWithKind parts={meta} kind={kind} at={meta.length} />
                 </Text>
               </View>
             ) : null}
             {plot ? (
-              <Text style={[styles.plot, {fontSize: 16 * s, lineHeight: 16 * s * 1.6, marginTop: 14 * s}]}>{plot}</Text>
+              <Text style={[styles.plot, {fontSize: 19 * s, lineHeight: 19 * s * 1.6, marginTop: 14 * s}]}>{plot}</Text>
             ) : null}
             {directors.length ? (
-              <Text style={[styles.credit, {fontSize: 14 * s, marginTop: 14 * s}]}>
+              <Text style={[styles.credit, {fontSize: 16 * s, marginTop: 14 * s}]}>
                 <Text style={styles.creditKey}>Regia </Text>
                 {directors.join(', ')}
               </Text>
             ) : null}
             {guests.length ? (
-              <Text style={[styles.credit, {fontSize: 14 * s, marginTop: 6 * s}]}>
+              <Text style={[styles.credit, {fontSize: 16 * s, marginTop: 6 * s}]}>
                 <Text style={styles.creditKey}>Guest </Text>
                 {guests.slice(0, 6).join(', ')}
               </Text>

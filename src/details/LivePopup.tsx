@@ -17,7 +17,14 @@ import {focusSoon} from '../core/focus';
 import {backdropSrc} from '../core/images';
 import type {CatalogItem, StreamSource} from '../gen/media';
 import {colors, scaledStyles} from '../theme';
-import {isLiveNow, livePlotWithoutStatus, liveStartAt, liveStartTimeLabel, liveWhenLabel, sportAccentColor} from './live';
+import {
+  isLiveNow,
+  livePlotWithoutStatus,
+  liveStartAt,
+  liveStartTimeLabel,
+  liveWhenLabel,
+  sportAccentColor,
+} from './live';
 import {useSources} from './Sources';
 import {Spinner} from '../components/Spinner';
 
@@ -178,7 +185,7 @@ export function LivePopup({
                   {paddingHorizontal: 8 * u, paddingVertical: 3 * u, borderRadius: 6 * u},
                   {backgroundColor: `${accent}2E`, borderColor: `${accent}73`},
                 ]}>
-                <Text style={[styles.sportText, {fontSize: 14 * k, color: accent}]}>
+                <Text style={[styles.sportText, {fontSize: 17 * k, color: accent}]}>
                   {sport.toUpperCase().replace(/-/g, ' ')}
                 </Text>
               </View>
@@ -186,17 +193,19 @@ export function LivePopup({
             {live ? (
               <View style={[styles.liveChip, {gap: 5 * u}]}>
                 <View style={[styles.dot, {width: 7 * u, height: 7 * u, borderRadius: 3.5 * u}]} />
-                <Text style={[styles.liveText, {fontSize: 15 * k}]}>IN DIRETTA</Text>
+                <Text style={[styles.liveText, {fontSize: 17 * k}]}>IN DIRETTA</Text>
               </View>
             ) : start ? (
-              <Text style={[styles.start, {fontSize: 15 * k}]}>{start}</Text>
+              <Text style={[styles.start, {fontSize: 17 * k}]}>{start}</Text>
             ) : null}
           </View>
           <Text style={[styles.title, {fontSize: 28 * k, lineHeight: 34 * k, marginTop: 8 * u}]} numberOfLines={2}>
             {item.title}
           </Text>
           {plot && !live ? (
-            <Text style={[styles.plot, {fontSize: 18 * k, lineHeight: 18 * k * 1.4, marginTop: 6 * u}]} numberOfLines={2}>
+            <Text
+              style={[styles.plot, {fontSize: 18 * k, lineHeight: 18 * k * 1.4, marginTop: 6 * u}]}
+              numberOfLines={2}>
               {plot}
             </Text>
           ) : null}
@@ -223,7 +232,7 @@ export function LivePopup({
               <Text style={[styles.note, {fontSize: 18 * k}]}>Nessuna sorgente disponibile</Text>
             ) : (
               <>
-                <Text style={[styles.header, {fontSize: 14 * k, marginBottom: 8 * u}]}>SORGENTI</Text>
+                <Text style={[styles.header, {fontSize: 17 * k, marginBottom: 8 * u}]}>SORGENTI</Text>
                 <ScrollView style={{maxHeight: 5 * (14 * k * 1.3 + 22 * u + 7 * u)}}>
                   {sources.sources.map((src, i) => (
                     <SourceRow

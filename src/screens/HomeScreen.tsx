@@ -352,9 +352,13 @@ export function HomeScreen() {
         {
           icon: 'info',
           label: 'Dettagli',
+          // The same popup as every other card (plot, cast…); its "Episodi"
+          // / "Vai ai dettagli" opens the page (not the resume, so no cw).
+          // No poster of its own: the card's is a landscape still, the
+          // popup takes the title's from GetDetails.
           onPress: () => {
             setMenu(null);
-            setStack(st => [...st, {...card.open, cw: undefined}]);
+            setInfo({...card, title: card.open.title || card.title, image: '', open: {...card.open, cw: undefined}});
           },
         },
         {
@@ -384,16 +388,9 @@ export function HomeScreen() {
           setInfo(card);
         },
       });
-      if (mt === 'series') {
-        out.push({
-          icon: 'playlist',
-          label: 'Episodi',
-          onPress: () => {
-            setMenu(null);
-            setStack(st => [...st, card.open]);
-          },
-        });
-      } else {
+      // A series' episodes are one press away from "Dettagli" (its
+      // "Episodi" button), so the menu doesn't list them twice.
+      if (mt !== 'series') {
         out.push({
           icon: 'play',
           label: 'Riproduci',

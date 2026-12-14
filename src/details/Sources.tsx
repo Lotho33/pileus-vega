@@ -327,6 +327,6 @@ const styles = scaledStyles({
   chipFocused: {backgroundColor: colors.primary, borderColor: colors.primary},
   chipText: {fontSize: 16, fontWeight: '600'},
   // 11 type, w700, letterSpacing 1.5 units, 12 units above the buttons.
-  header: {color: colors.textLow, fontSize: 11, fontWeight: '700', letterSpacing: 3, marginBottom: 24},
+  header: {color: colors.textLow, fontSize: 16, fontWeight: '700', letterSpacing: 3, marginBottom: 24},
   note: {color: colors.textLow, marginBottom: 10},
 });

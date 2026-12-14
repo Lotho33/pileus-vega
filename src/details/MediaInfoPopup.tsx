@@ -1,9 +1,11 @@
 // "Dettagli" from a card's long-press menu: pileus-player's
-// _MediaDetailsPopup (home_screen/popups.dart). Poster, title, meta chips and
+// _MediaDetailsPopup (home_screen/popups.dart). The details page's related /
+// similar cards open the same popup, with their relation ("Sequel"…) as `tag`. Poster, title, meta chips and
 // genres on top, then TRAMA and CAST, and a "Chiudi" bar at the bottom that
 // holds focus: ↑/↓ scroll the text, OK and Back close it.
-// Sizes are Flutter's, in dp of the 540-tall TV canvas — the same unit as
-// dp here, so no px() / scaledStyles.
+// Sizes are Flutter's, in dp of its 540-tall TV canvas, written here doubled
+// as 1080p pixels (scaledStyles / px), so the Samsung web build — whose
+// window is 1080 tall, not 540 — draws them at the same size as Vega.
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
@@ -13,7 +15,7 @@ import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {posterSrc} from '../core/images';
-import {colors} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import {Info, infoOf} from './format';
 import {Spinner} from '../components/Spinner';
 
@@ -23,6 +25,9 @@ const META = '#9E9EA8';
 const SCROLL_STEP = 140;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** A screen-relative font size (`frac` of a 1080 screen) with a floor in 1080p px. */
+export const popupFs = (H: number, frac: number, min: number) => Math.max(px(min), H * (frac / 1080));
 
 // `color` is the icon's only: a rating's star is yellow, its number like the rest.
 function MetaChip({icon, label, color = META, fs}: {icon: IconName; label: string; color?: string; fs: number}) {
@@ -49,7 +54,7 @@ export function CloseBar({onClose, hint = true}: {onClose: () => void; hint?: bo
       onBlur={() => setFocused(false)}
       onPress={onClose}
       style={[popupStyles.bar, focused && popupStyles.barOn]}>
-      <Icon name="close" size={8} color={color} />
+      <Icon name="close" size={px(20)} color={color} />
       <Text style={[popupStyles.barText, {color}]}>CHIUDI</Text>
       {hint ? (
         <View style={popupStyles.key}>
@@ -85,7 +90,7 @@ function BarButton({
       onBlur={() => setFocused(false)}
       onPress={onPress}
       style={[popupStyles.bar, popupStyles.half, focused && popupStyles.barOn]}>
-      <Icon name={icon} size={8} color={color} />
+      <Icon name={icon} size={px(20)} color={color} />
       <Text style={[popupStyles.barText, {color}]}>{label.toUpperCase()}</Text>
     </Pressable>
   );
@@ -122,6 +127,7 @@ export function MediaInfoPopup({
   rating = 0,
   year = 0,
   plot = '',
+  tag = '',
   W,
   H,
   open,
@@ -135,6 +141,8 @@ export function MediaInfoPopup({
   rating?: number;
   year?: number;
   plot?: string;
+  /** A related card's relation ("Sequel", "Prequel"…), a chip under the title. */
+  tag?: string;
   W: number;
   H: number;
   /** The page beyond the popup: series → its episodes, a film → its details. */
@@ -182,10 +190,11 @@ export function MediaInfoPopup({
 
   const k = H / 1080;
   const posterW = clamp(H * (140 / 1080), 100, 360);
-  const metaFs = clamp(H * (13 / 1080), 10, 32);
+  const metaFs = popupFs(H, 13, 20);
   const shownYear = info?.year || year;
   const shownRating = info?.rating || rating;
   const shownPlot = info?.plot || plot;
+  const shownPoster = poster || info?.poster || '';
 
   const meta: {icon: IconName; label: string; color?: string}[] = [];
   if (shownYear > 0) {
@@ -239,13 +248,13 @@ export function MediaInfoPopup({
             onScroll={e => (offset.current = e.nativeEvent.contentOffset.y)}
             showsVerticalScrollIndicator={false}>
             <View
-              style={[popupStyles.header, poster ? {minHeight: posterW * 1.5} : null]}
+              style={[popupStyles.header, shownPoster ? {minHeight: posterW * 1.5} : null]}
               onLayout={e => setHeadH(e.nativeEvent.layout.height)}>
-              {poster ? (
+              {shownPoster ? (
                 <View style={[popupStyles.poster, {width: posterW}]}>
                   {headH > 0 ? (
                     <Image
-                      source={{uri: posterSrc(poster, Math.round(posterW), true)}}
+                      source={{uri: posterSrc(shownPoster, Math.round(posterW), true)}}
                       style={{width: posterW, height: headH}}
                       resizeMode="cover"
                     />
@@ -253,7 +262,19 @@ export function MediaInfoPopup({
                 </View>
               ) : null}
               <View style={[popupStyles.headInfo, {padding: 24 * k, paddingBottom: 20 * k}]}>
-                <Text style={[popupStyles.title, {fontSize: clamp(H * (22 / 1080), 14, 52)}]}>{title}</Text>
+                <Text style={[popupStyles.title, {fontSize: popupFs(H, 22, 28)}]}>{title}</Text>
+                {tag ? (
+                  <View
+                    style={[
+                      popupStyles.genre,
+                      popupStyles.tag,
+                      {paddingHorizontal: 10 * k, paddingVertical: 3 * k, marginTop: 8 * k},
+                    ]}>
+                    <Text style={[popupStyles.genreText, {fontSize: popupFs(H, 12, 18), fontWeight: '700'}]}>
+                      {tag}
+                    </Text>
+                  </View>
+                ) : null}
                 {meta.length ? (
                   <View style={[popupStyles.wrap, {marginTop: 10 * k, columnGap: 12 * k, rowGap: 6 * k}]}>
                     {meta.map(m => (
@@ -265,7 +286,7 @@ export function MediaInfoPopup({
                   <View style={[popupStyles.wrap, {marginTop: 10 * k, gap: 6 * k}]}>
                     {info.genres.map(g => (
                       <View key={g} style={[popupStyles.genre, {paddingHorizontal: 10 * k, paddingVertical: 3 * k}]}>
-                        <Text style={[popupStyles.genreText, {fontSize: clamp(H * (12 / 1080), 9, 30)}]}>{g}</Text>
+                        <Text style={[popupStyles.genreText, {fontSize: popupFs(H, 12, 18)}]}>{g}</Text>
                       </View>
                     ))}
                   </View>
@@ -274,22 +295,14 @@ export function MediaInfoPopup({
             </View>
             {shownPlot ? (
               <Section title="TRAMA">
-                <Text
-                  style={[
-                    popupStyles.plot,
-                    {fontSize: clamp(H * (15 / 1080), 11, 36), lineHeight: clamp(H * (15 / 1080), 11, 36) * 1.65},
-                  ]}>
+                <Text style={[popupStyles.plot, {fontSize: popupFs(H, 15, 22), lineHeight: popupFs(H, 15, 22) * 1.65}]}>
                   {shownPlot}
                 </Text>
               </Section>
             ) : null}
             {info?.cast.length ? (
               <Section title="CAST">
-                <Text
-                  style={[
-                    popupStyles.cast,
-                    {fontSize: clamp(H * (14 / 1080), 10, 34), lineHeight: clamp(H * (14 / 1080), 10, 34) * 1.5},
-                  ]}>
+                <Text style={[popupStyles.cast, {fontSize: popupFs(H, 14, 20), lineHeight: popupFs(H, 14, 20) * 1.5}]}>
                   {info.cast.slice(0, 10).join(', ')}
                 </Text>
               </Section>
@@ -303,16 +316,16 @@ export function MediaInfoPopup({
   );
 }
 
-export const popupStyles = StyleSheet.create({
+export const popupStyles = scaledStyles({
   scrim: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.54)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  card: {borderRadius: 18, overflow: 'hidden', backgroundColor: BG, borderWidth: 1, borderColor: '#2A2A4A'},
-  loading: {height: 200, alignItems: 'center', justifyContent: 'center'},
-  error: {color: '#E57373', fontSize: 11},
+  card: {borderRadius: 36, overflow: 'hidden', backgroundColor: BG, borderWidth: 2, borderColor: '#2A2A4A'},
+  loading: {height: 400, alignItems: 'center', justifyContent: 'center'},
+  error: {color: '#E57373', fontSize: 24},
   flexible: {flexGrow: 0, flexShrink: 1},
   header: {flexDirection: 'row', alignItems: 'stretch'},
   poster: {backgroundColor: '#1A1A2A'},
@@ -321,36 +334,37 @@ export const popupStyles = StyleSheet.create({
   wrap: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center'},
   metaChip: {flexDirection: 'row', alignItems: 'center'},
   genre: {
-    borderRadius: 20,
-    borderWidth: 1,
+    borderRadius: 40,
+    borderWidth: 2,
     borderColor: 'rgba(124,106,247,0.4)',
     backgroundColor: 'rgba(124,106,247,0.18)',
   },
   genreText: {color: LILAC, fontWeight: '500'},
-  section: {paddingHorizontal: 12, paddingTop: 10, paddingBottom: 2},
-  sectionTitle: {color: colors.textLow, fontSize: 8, fontWeight: '700', letterSpacing: 1.5, marginBottom: 5},
+  tag: {alignSelf: 'flex-start'},
+  section: {paddingHorizontal: 24, paddingTop: 20, paddingBottom: 4},
+  sectionTitle: {color: colors.textLow, fontSize: 18, fontWeight: '700', letterSpacing: 3, marginBottom: 10},
   plot: {color: 'rgba(255,255,255,0.8)'},
   cast: {color: 'rgba(255,255,255,0.7)'},
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 18,
-    borderTopWidth: 1,
+    paddingVertical: 36,
+    borderTopWidth: 2,
     borderTopColor: 'rgba(242,242,240,0.08)',
   },
   barOn: {backgroundColor: 'rgba(124,106,247,0.15)'},
-  barRow: {flexDirection: 'row', borderTopWidth: 1, borderTopColor: 'rgba(242,242,240,0.08)'},
+  barRow: {flexDirection: 'row', borderTopWidth: 2, borderTopColor: 'rgba(242,242,240,0.08)'},
   half: {flex: 1, borderTopWidth: 0},
-  barDivider: {width: 1, backgroundColor: 'rgba(242,242,240,0.08)'},
-  barText: {fontSize: 6.5, fontWeight: '700', letterSpacing: 1.5, marginLeft: 10},
+  barDivider: {width: 2, backgroundColor: 'rgba(242,242,240,0.08)'},
+  barText: {fontSize: 18, fontWeight: '700', letterSpacing: 3, marginLeft: 20},
   key: {
-    marginLeft: 24,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 5,
-    borderWidth: 1,
+    marginLeft: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 2,
     borderColor: 'rgba(242,242,240,0.18)',
   },
-  keyText: {color: colors.textLow, fontSize: 5.5, fontWeight: '600'},
+  keyText: {color: colors.textLow, fontSize: 15, fontWeight: '600'},
 });
