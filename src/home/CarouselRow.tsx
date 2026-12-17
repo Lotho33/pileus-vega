@@ -174,20 +174,19 @@ const LoadMoreCard = forwardRef<
 
 /** Pace of the steps while ←/→ is held (the remote repeats faster). */
 const HOLD_STEP_MS = 150;
-/** One held step's glide: what's left to travel at the hold's speed, within these. */
-const HOLD_GLIDE_MIN_MS = 120;
-const HOLD_GLIDE_MAX_MS = 420;
-/** A held glide outlasts its step by this much, so the next one always
- *  takes over while it's still moving: the JS thread stalls up to ~170 ms
- *  on the Fire TV while new cells mount, and a 40 ms margin let the row
- *  stop between cards. The row then trails the focus by about half a card
- *  (EDGE_MARGIN keeps the focused one in view). */
-const HOLD_OVERLAP_MS = 110;
+/** Held: how far (in cards) the row may trail or lead the focus before
+ *  the continuous glide is re-paced. */
+const HOLD_BEHIND_MAX = 1.6;
+const HOLD_AHEAD_MAX = 0.6;
 /** The pace of a held step, from the time between two steps. */
 const HOLD_PACE_MIN_MS = HOLD_STEP_MS;
 const HOLD_PACE_MAX_MS = 260;
+/** The remote's repeat on the Fire TV (measured). */
+const HOLD_PACE_TYPICAL_MS = 200;
 /** The last held glide easing to a stop on release, at most this long. */
-const HOLD_STOP_MAX_MS = 320;
+const HOLD_STOP_MAX_MS = 520;
+/** On release the row stops at a card boundary at least this far ahead (cards). */
+const HOLD_STOP_MIN = 0.33;
 /** One step's glide (fixed_carousel.dart: 260 ms, easeOutCubic). */
 const GLIDE_MS = 260;
 /** Rows mounting this close together are being skipped through. */
@@ -234,7 +233,7 @@ export function CarouselRow(p: Props) {
   const gliding = useRef(false);
   // The glide under way (linear while held): where the row is now, without
   // asking the native driver.
-  const glide = useRef<{from: number; to: number; t0: number; ms: number; linear: boolean} | null>(null);
+  const glide = useRef<{from: number; to: number; t0: number; ms: number; linear: boolean; dir?: number} | null>(null);
   const glideNow = (): number => {
     const g = glide.current;
     if (!g) {
@@ -244,9 +243,17 @@ export function CarouselRow(p: Props) {
     return g.linear ? g.from + (g.to - g.from) * k : g.to;
   };
   const queued = useRef<(() => void) | null>(null);
-  const [win, setWin] = useState(0);
-  const winRef = useRef(0);
-  winRef.current = win;
+  // The cells drawn (first index of the window): a store read only by
+  // RowCells, not this component's state — re-rendering the sliding strip
+  // while its native glide runs drew it for a frame where JS last knew it
+  // (Vega), a hitch each time cells mounted.
+  const [winStore] = useState(() => numberStore(0));
+  const setWin = winStore.set;
+  const winRef = {
+    get current() {
+      return winStore.get();
+    },
+  };
 
   // A new row comes in whole: it stays (nearly) transparent until the
   // covers in view are in, then fades in — not dark tiles filling in one
@@ -306,6 +313,107 @@ export function CarouselRow(p: Props) {
     const t = setTimeout(revealRow, REVEAL_CAP_MS);
     return () => clearTimeout(t);
   }, [revealRow]);
+  // ── Held ←/→: one continuous glide ───────────────────────────────────
+  // Restarting a native animation at every step (one per key repeat) made
+  // the row jerk back now and then on Vega: a stopped animation reports
+  // where it stopped a moment later, when the next one is already moving,
+  // and that stale value is drawn for a frame. So while held the row runs
+  // ONE linear animation towards the row's end at the steps' pace; the
+  // steps only move focus. It's restarted only when row and focus drift
+  // too far apart, and on release it eases to the next card boundary.
+  /** px per ms of the running held glide. */
+  const holdSpeed = useRef(0);
+  const runHold = (from: number, dir: number, v: number) => {
+    const end = dir > 0 ? -stride * Math.max(0, slots - fit) : 0;
+    const dist = Math.abs(end - from);
+    pos.stopAnimation();
+    if (dist < 1) {
+      glide.current = null;
+      gliding.current = false;
+      return;
+    }
+    const ms = dist / v;
+    holdSpeed.current = v;
+    glide.current = {from, to: end, t0: Date.now(), ms, linear: true, dir};
+    gliding.current = true;
+    Animated.timing(pos, {toValue: end, duration: ms, easing: Easing.linear, useNativeDriver: true}).start(
+      ({finished}) => {
+        if (finished) {
+          glide.current = null;
+          gliding.current = false;
+        }
+      },
+    );
+  };
+  const holdGlide = (f: number, to: number, pace: number) => {
+    const dir = to > offset.current ? 1 : -1;
+    offset.current = to;
+    // One new cell per step (three every third step stalled the JS thread
+    // ~230 ms on the Fire TV).
+    if (f !== winRef.current) {
+      setWin(f);
+    }
+    const v = stride / pace;
+    const g = glide.current;
+    const at = glideNow();
+    // How far the row is ahead of where focus wants it (in px, + = ahead).
+    const ahead = (-at - to) * dir;
+    if (g && g.linear && g.dir === dir) {
+      if (ahead > -HOLD_BEHIND_MAX * stride && ahead < HOLD_AHEAD_MAX * stride) {
+        return;
+      }
+      // Drifted: same direction, speed nudged to close the gap.
+      runHold(at, dir, holdSpeed.current * Math.max(0.6, Math.min(1.5, 1 - ahead / (2 * stride))));
+      return;
+    }
+    runHold(at, dir, v);
+  };
+  /** Released: from where the row is, ease on to the next card boundary. */
+  const holdRelease = (): boolean => {
+    const g = glide.current;
+    if (!g || !g.linear || !g.dir || !motionOn('carouselGlide')) {
+      return false;
+    }
+    const at = glideNow();
+    const atOff = -at;
+    const margin = Math.min(EDGE_MARGIN, Math.floor((fit - 1) / 2));
+    // The next card boundary at least HOLD_STOP_MIN cards ahead: closer than
+    // that, the brake would be a jolt.
+    let f = g.dir > 0 ? Math.ceil(atOff / stride + HOLD_STOP_MIN) : Math.floor(atOff / stride - HOLD_STOP_MIN);
+    const i = current.current;
+    if (i > f + fit - 1 - margin) {
+      f = i - fit + 1 + margin;
+    } else if (i < f + margin) {
+      f = i - margin;
+    }
+    f = Math.max(0, Math.min(f, slots - fit));
+    const to = stride * f;
+    offset.current = to;
+    const v = holdSpeed.current || stride / HOLD_PACE_MAX_MS;
+    // Ease-out (quad) starting at the glide's own speed: its initial speed
+    // is 2·distance/duration, so duration = 2·distance/v.
+    const ms = Math.max(120, Math.min(HOLD_STOP_MAX_MS, (2 * Math.abs(to - atOff)) / v));
+    glide.current = {from: at, to: -to, t0: Date.now(), ms, linear: false};
+    gliding.current = true;
+    pos.stopAnimation();
+    Animated.timing(pos, {toValue: -to, duration: ms, easing: Easing.out(Easing.quad), useNativeDriver: true}).start(
+      ({finished}) => {
+        if (!finished) {
+          return;
+        }
+        glide.current = null;
+        gliding.current = false;
+        setWin(f);
+        const q = queued.current;
+        queued.current = null;
+        if (q) {
+          q();
+        }
+      },
+    );
+    return true;
+  };
+
   const slideTo = (i: number, animated: boolean, ms = GLIDE_MS, held = false): boolean => {
     // The first card in view moves only when `i` gets within EDGE_MARGIN
     // cards of either edge.
@@ -323,6 +431,10 @@ export function CarouselRow(p: Props) {
       return gliding.current;
     }
     const from = glideNow();
+    if (held && animated && motionOn('carouselGlide')) {
+      holdGlide(f, to, ms);
+      return true;
+    }
     offset.current = to;
     pos.stopAnimation();
     if (!animated || !motionOn('carouselGlide')) {
@@ -335,32 +447,15 @@ export function CarouselRow(p: Props) {
     // The cells already drawn cover a step either way (WINDOW_BUFFER):
     // the new ones mount once the glide is over, not during it (each brings
     // a cover to decode, and that cost frames right at the edge).
-    // Held: one new cell per step instead of three every third step — the
-    // same work in small pieces the glide's overlap covers (three at once
-    // stalled the JS thread ~230 ms on the Fire TV and the row stopped).
-    if (Math.abs(f - winRef.current) > (held ? 0 : WINDOW_BUFFER - 1)) {
+    if (Math.abs(f - winRef.current) > WINDOW_BUFFER - 1) {
       setWin(f);
     }
     gliding.current = true;
-    const linear = held;
-    // Held: ms is the time one card takes at the hold's pace, so the glide
-    // lasts what the distance left (this step plus what the last one hadn't
-    // covered yet) takes at that speed — one even speed, not a surge at
-    // each repeat.
-    const duration = linear
-      ? Math.max(
-          HOLD_GLIDE_MIN_MS,
-          Math.min(HOLD_GLIDE_MAX_MS, Math.max((Math.abs(-to - from) / stride) * ms, ms + HOLD_OVERLAP_MS)),
-        )
-      : ms;
-    glide.current = {from, to: -to, t0: Date.now(), ms: duration, linear};
+    glide.current = {from, to: -to, t0: Date.now(), ms, linear: false};
     Animated.timing(pos, {
       toValue: -to,
-      duration,
-      // Held steps are linear and last exactly one step: each picks up
-      // where the last one is, so the row moves at one even speed instead
-      // of a series of starts and stops.
-      easing: linear ? Easing.linear : Easing.out(Easing.cubic),
+      duration: ms,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start(({finished}) => {
       // Cut short by the next glide: that one carries on from here.
@@ -503,35 +598,10 @@ export function CarouselRow(p: Props) {
     if (evt.eventKeyAction === 1) {
       const h = holding.current;
       holding.current = null;
-      // Released mid-glide: the rest of the way eases out instead of the
-      // linear run stopping dead.
-      const g = glide.current;
-      if (h && h.steps > 1 && g && g.linear && gliding.current && motionOn('carouselGlide')) {
-        const at = glideNow();
-        const left = Math.abs(g.to - at);
-        if (left > 1) {
-          const ms = Math.min(HOLD_STOP_MAX_MS, ((g.ms * left) / Math.max(1, Math.abs(g.to - g.from))) * 1.8);
-          glide.current = {from: at, to: g.to, t0: Date.now(), ms, linear: false};
-          pos.stopAnimation();
-          Animated.timing(pos, {
-            toValue: g.to,
-            duration: ms,
-            easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
-          }).start(({finished}) => {
-            if (!finished) {
-              return;
-            }
-            glide.current = null;
-            gliding.current = false;
-            setWin(Math.round(offset.current / stride));
-            const q = queued.current;
-            queued.current = null;
-            if (q) {
-              q();
-            }
-          });
-        }
+      // Released mid-glide: the rest of the way eases out to a card
+      // boundary instead of the linear run stopping dead.
+      if (h && h.steps > 1) {
+        holdRelease();
       }
       if (h && h.steps > 1 && !gliding.current) {
         setWin(Math.round(offset.current / stride));
@@ -554,7 +624,13 @@ export function CarouselRow(p: Props) {
     // The pace of the hold: the time since the last step (not since the
     // last raw repeat, which comes faster than the steps and made each
     // glide end before the next step: a stop between cards).
-    const pace = repeat ? Math.max(HOLD_PACE_MIN_MS, Math.min(HOLD_PACE_MAX_MS, now - h.last)) : 0;
+    // The first repeat comes after the remote's initial delay (~500 ms), not
+    // at the hold's pace: the typical one there (measured: ~200 ms).
+    const pace = !repeat
+      ? 0
+      : h.steps < 2
+      ? HOLD_PACE_TYPICAL_MS
+      : Math.max(HOLD_PACE_MIN_MS, Math.min(HOLD_PACE_MAX_MS, now - h.last));
     if (repeat) {
       h.seen = now;
     }
@@ -757,12 +833,15 @@ export function CarouselRow(p: Props) {
     ) : null;
   // The window drawn: from a few cards before the first in view to a few
   // past the last (the ones gliding in and out, and the next steps).
-  const from = Math.max(0, win - WINDOW_BUFFER);
-  const to = Math.min(slots, win + fit + 1 + (grown ? WINDOW_BUFFER : 0));
-  const cells: React.ReactNode[] = [];
-  for (let i = from; i < to; i++) {
-    cells.push(cellFor(i));
-  }
+  const renderCells = (win: number) => {
+    const from = Math.max(0, win - WINDOW_BUFFER);
+    const to = Math.min(slots, win + fit + 1 + (grown ? WINDOW_BUFFER : 0));
+    const cells: React.ReactNode[] = [];
+    for (let i = from; i < to; i++) {
+      cells.push(cellFor(i));
+    }
+    return cells;
+  };
 
   return (
     <View style={[styles.wrap, {height: rowH}]}>
@@ -772,10 +851,37 @@ export function CarouselRow(p: Props) {
           styles.strip,
           {height: rowH, width: hPad * 2 + slots * stride, opacity: shown, transform: [{translateX: pos}]},
         ]}>
-        {cells}
+        <RowCells store={winStore} render={renderCells} />
       </Animated.View>
     </View>
   );
+}
+
+/** A number some children read (useSyncExternalStore) without the owner re-rendering. */
+function numberStore(initial: number) {
+  let cur = initial;
+  const subs = new Set<() => void>();
+  return {
+    get: () => cur,
+    set: (v: number) => {
+      if (v !== cur) {
+        cur = v;
+        subs.forEach(f => f());
+      }
+    },
+    subscribe: (f: () => void) => {
+      subs.add(f);
+      return () => {
+        subs.delete(f);
+      };
+    },
+  };
+}
+
+/** The window of cells: re-renders on its own when the window moves. */
+function RowCells({store, render}: {store: ReturnType<typeof numberStore>; render: (win: number) => React.ReactNode}) {
+  const win = useSyncExternalStore(store.subscribe, store.get);
+  return <>{render(win)}</>;
 }
 
 function litStore() {
