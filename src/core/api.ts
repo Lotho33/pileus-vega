@@ -404,6 +404,17 @@ export class Mycelium {
     });
   }
 
+  /** The TV's answer to a phone's access request (mycelium 2.1.2+). */
+  answerRemoteAccess(fromDeviceId: string, allow: boolean) {
+    return this.rpc.unary(
+      M + 'AnswerRemoteAccess',
+      media.AnswerRemoteAccessRequest,
+      media.AnswerRemoteAccessResponse,
+      {fromDeviceId, allow},
+      {timeoutMs: 8000},
+    );
+  }
+
   reportRemoteState(state: Partial<media.RemotePlayerState>) {
     return this.rpc.unary(
       M + 'ReportRemoteState',

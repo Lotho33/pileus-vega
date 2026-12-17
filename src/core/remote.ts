@@ -71,7 +71,77 @@ export function setRemotePlayHandler(h: ((p: RemotePlay) => void) | null) {
   playHandler = h;
 }
 
-function apply(c: RemoteCommand) {
+// ── Profiles: a phone on another profile asks first ──────────────────────
+// (mycelium "Remote control" → "Profiles"). The TV shows "<telefono>
+// (<profilo>) vuole usare il telecomando" (components/RemoteAccessDialog)
+// and answers with AnswerRemoteAccess within 60 s; unanswered, the dialog
+// closes by itself and the phone's request expires on the server.
+
+/** A phone's request on screen. */
+export interface RemoteAccessAsk {
+  fromDeviceId: string;
+  fromLabel: string;
+  fromProfileName: string;
+}
+
+/** How long a request stays on screen: the server's own window. */
+export const REMOTE_ACCESS_TIMEOUT_MS = 60000;
+
+let asks: RemoteAccessAsk[] = [];
+const askListeners = new Set<(a: RemoteAccessAsk[]) => void>();
+
+function setAsks(next: RemoteAccessAsk[]) {
+  asks = next;
+  askListeners.forEach(l => l(asks));
+}
+
+/** The requests waiting for an answer, oldest first (one shown at a time). */
+export function onRemoteAccessAsks(l: (a: RemoteAccessAsk[]) => void): () => void {
+  askListeners.add(l);
+  l(asks);
+  return () => askListeners.delete(l);
+}
+
+/** A request is on screen: the player leaves the remote's keys to it. */
+export function remoteAccessAsking(): boolean {
+  return asks.length > 0;
+}
+
+/**
+ * Takes `ask` off the screen; `allow` undefined = no answer (it timed out).
+ */
+export async function answerRemoteAccess(ask: RemoteAccessAsk, allow?: boolean) {
+  setAsks(asks.filter(a => a !== ask));
+  if (allow === undefined) {
+    return;
+  }
+  try {
+    await mycelium.answerRemoteAccess(ask.fromDeviceId, allow);
+  } catch {
+    // Too late (FAILED_PRECONDITION) or offline: the request expires on the
+    // server by itself.
+  }
+}
+
+/** "<label> (<profile>) vuole usare il telecomando". */
+export function remoteAccessMessage(label: string, profile: string): string {
+  const who = label.trim() || 'Un telefono';
+  const p = profile.trim();
+  return p ? `${who} (${p}) vuole usare il telecomando` : `${who} vuole usare il telecomando`;
+}
+
+/** Carries out one command from the poll (exported for the tests). */
+export function applyRemoteCommand(c: RemoteCommand) {
+  if (c.accessRequest) {
+    // One per phone: a repeated request replaces nothing.
+    if (c.fromDeviceId && !asks.some(a => a.fromDeviceId === c.fromDeviceId)) {
+      setAsks([
+        ...asks,
+        {fromDeviceId: c.fromDeviceId, fromLabel: c.fromLabel, fromProfileName: c.accessRequest.fromProfileName},
+      ]);
+    }
+    return;
+  }
   if (c.play) {
     playHandler?.(c.play);
     return;
@@ -90,7 +160,12 @@ async function loop(gen: number) {
   let backoff = 1000;
   while (running && gen === generation) {
     try {
-      const r = await mycelium.pollRemote({afterSeq, state: state() as RemotePlayerState, platform: 'vega', navigation: false});
+      const r = await mycelium.pollRemote({
+        afterSeq,
+        state: state() as RemotePlayerState,
+        platform: 'vega',
+        navigation: false,
+      });
       if (gen !== generation) {
         return;
       }
@@ -103,7 +178,7 @@ async function loop(gen: number) {
         if (c.seq > afterSeq) {
           afterSeq = c.seq;
         }
-        apply(c);
+        applyRemoteCommand(c);
       }
     } catch (e) {
       if (gen !== generation) {

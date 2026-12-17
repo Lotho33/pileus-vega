@@ -20,6 +20,11 @@ export interface PlayRequest {
   /** Show name for episodes (CW navigation_context). */
   showTitle: string;
   poster: string;
+  /**
+   * A landscape image of the title (its backdrop), for the phone's remote
+   * when the episode has no still (RemotePlayerState.backdrop).
+   */
+  backdrop?: string;
   plot: string;
   genres: string[];
   rating: number;

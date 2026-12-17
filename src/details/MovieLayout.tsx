@@ -152,6 +152,7 @@ export function MovieLayout({
     title: item.title,
     // posterForMovie in pileus-player: cover, then fanart, then poster.
     poster: item.extra?.cover_url || fanart || item.posterUrl,
+    backdrop: fanart,
     plot,
     genres,
     rating: item.rating,

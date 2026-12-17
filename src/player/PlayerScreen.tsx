@@ -38,7 +38,13 @@ import {Gradient} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {numberingOf} from '../core/episodeNumbering';
-import {attachRemotePlayer, detachRemotePlayer, remoteChanged, RemotePlayerControl} from '../core/remote';
+import {
+  attachRemotePlayer,
+  detachRemotePlayer,
+  remoteAccessAsking,
+  remoteChanged,
+  RemotePlayerControl,
+} from '../core/remote';
 import {deleteProgress, updateProgress} from '../core/cwOffline';
 import {focusSoon} from '../core/focus';
 import * as perf from '../core/perf';
@@ -965,6 +971,9 @@ export function PlayerScreen({
         title: r.title,
         showTitle: r.showTitle,
         poster: r.poster,
+        // The phone's landscape image: this episode's still, else the
+        // title's backdrop ("" = none: the phone uses the poster).
+        backdrop: r.nav?.episodes[r.nav.index]?.thumb || r.backdrop || '',
         seasonNumber: r.seasonNumber,
         episodeNumber: r.episodeNumber,
         episodeNumbering: numberingOf(r.pluginId, r.parentId),
@@ -1133,6 +1142,11 @@ export function PlayerScreen({
     clearHeld();
   };
   useTVEventHandler(evt => {
+    // A phone's access request is on screen (components/RemoteAccessDialog):
+    // its buttons take the keys, ←/→ must not seek under it.
+    if (remoteAccessAsking()) {
+      return;
+    }
     if (evt.eventKeyAction !== 1) {
       stillWatching.current.noteInput();
     }
@@ -1204,6 +1218,11 @@ export function PlayerScreen({
 
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      // The access request's own Back (Rifiuta) comes first, even when this
+      // listener re-registered after it.
+      if (remoteAccessAsking()) {
+        return false;
+      }
       stillWatching.current.noteInput();
       if (asking) {
         onExit();

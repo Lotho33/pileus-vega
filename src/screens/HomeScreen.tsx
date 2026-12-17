@@ -119,6 +119,7 @@ export function HomeScreen() {
           title: p.title,
           showTitle: p.showTitle,
           poster: p.poster,
+          backdrop: p.backdrop,
           plot: p.plot,
           seasonNumber: p.seasonNumber,
           episodeNumber: p.episodeNumber,

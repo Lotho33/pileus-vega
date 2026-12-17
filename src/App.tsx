@@ -9,6 +9,7 @@ import {PairingScreen} from './screens/PairingScreen';
 import {ProfilesScreen} from './screens/ProfilesScreen';
 import {BootSplash} from './screens/BootSplash';
 import {ErrorBoundary, GlobalErrorPanel} from './components/ErrorBoundary';
+import {RemoteAccessHost} from './components/RemoteAccessDialog';
 
 function Root() {
   const {phase} = useAuth();
@@ -51,6 +52,8 @@ loadDevicePrefs().catch(() => {});
 export const App = () => (
   <AuthProvider>
     <SafeRoot />
+    {/* A phone on another profile asking for the remote: above every screen. */}
+    <RemoteAccessHost />
     <GlobalErrorPanel />
   </AuthProvider>
 );

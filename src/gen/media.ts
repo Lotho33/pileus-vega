@@ -42,6 +42,23 @@ export enum SeasonKind {
   UNRECOGNIZED = -1,
 }
 
+/** What a phone may do with a TV. */
+export enum RemoteAccess {
+  /** REMOTE_ACCESS_UNSPECIFIED - an older server: no profile rules */
+  REMOTE_ACCESS_UNSPECIFIED = 0,
+  /** REMOTE_ACCESS_OPEN - the TV is on the phone's profile, or on the picker */
+  REMOTE_ACCESS_OPEN = 1,
+  /** REMOTE_ACCESS_GRANTED - another profile, the TV said yes */
+  REMOTE_ACCESS_GRANTED = 2,
+  /** REMOTE_ACCESS_PENDING - asked, the TV hasn't answered yet */
+  REMOTE_ACCESS_PENDING = 3,
+  /** REMOTE_ACCESS_LOCKED - another profile: RequestRemoteAccess first */
+  REMOTE_ACCESS_LOCKED = 4,
+  /** REMOTE_ACCESS_DENIED - the TV said no (asking again is possible later) */
+  REMOTE_ACCESS_DENIED = 5,
+  UNRECOGNIZED = -1,
+}
+
 export enum RemoteAction {
   REMOTE_ACTION_UNSPECIFIED = 0,
   REMOTE_PLAY = 1,
@@ -1189,6 +1206,11 @@ export interface RemotePlayerState {
    * none: REMOTE_SKIP presses it.
    */
   skipLabel: string;
+  /**
+   * A landscape image of what is playing (the episode's still, else the
+   * backdrop) for the phone's remote; "" = none, use poster.
+   */
+  backdrop: string;
 }
 
 export enum RemotePlayerState_Phase {
@@ -1226,6 +1248,8 @@ export interface RemotePlay {
   liveMediaId: string;
   seasonNumber: number;
   episodeNumber: number;
+  /** landscape image, as RemotePlayerState */
+  backdrop: string;
 }
 
 export interface RemoteTarget {
@@ -1244,6 +1268,18 @@ export interface RemoteTarget {
    * the player commands (Vega).
    */
   navigation: boolean;
+  /** LOCKED / PENDING / DENIED: state carries only profile_name. */
+  access: RemoteAccess;
+}
+
+/**
+ * A phone on another profile asks to drive the TV: the TV shows who
+ * (RemoteCommand.from_label and from_profile_name) and answers with
+ * AnswerRemoteAccess(from_device_id, allow).
+ */
+export interface RemoteAccessRequest {
+  /** "" = the phone has no profile open */
+  fromProfileName: string;
 }
 
 export interface RemoteCommand {
@@ -1273,7 +1309,11 @@ export interface RemoteCommand {
     | string
     | undefined;
   /** replaces the focused field's text */
-  text?: string | undefined;
+  text?:
+    | string
+    | undefined;
+  /** set by the server only */
+  accessRequest?: RemoteAccessRequest | undefined;
 }
 
 export interface PollRemoteRequest {
@@ -1316,8 +1356,31 @@ export interface SendRemoteCommandRequest {
 export interface SendRemoteCommandResponse {
   /** queued for a TV seen polling in the last ~40 s */
   delivered: boolean;
-  /** "offline" | "not_lan" | "self" | "rate_limited" | "empty" */
+  /**
+   * "offline" | "not_lan" | "self" | "rate_limited" | "empty" |
+   * "not_allowed" (another profile: RequestRemoteAccess first)
+   */
   reason: string;
+}
+
+export interface RequestRemoteAccessRequest {
+  targetDeviceId: string;
+}
+
+export interface RequestRemoteAccessResponse {
+  /** PENDING when asked; OPEN/GRANTED: no need */
+  access: RemoteAccess;
+  /** as SendRemoteCommandResponse.reason, "" = ok */
+  reason: string;
+}
+
+/** The TV's answer to a RemoteAccessRequest. */
+export interface AnswerRemoteAccessRequest {
+  fromDeviceId: string;
+  allow: boolean;
+}
+
+export interface AnswerRemoteAccessResponse {
 }
 
 export interface WatchRemoteStateRequest {
@@ -1327,9 +1390,11 @@ export interface WatchRemoteStateRequest {
 }
 
 export interface WatchRemoteStateResponse {
+  /** only profile_name unless access is OPEN/GRANTED */
   state: RemotePlayerState | undefined;
   version: number;
   online: boolean;
+  access: RemoteAccess;
 }
 
 function createBaseCatalogItem(): CatalogItem {
@@ -10608,6 +10673,7 @@ function createBaseRemotePlayerState(): RemotePlayerState {
     profileName: "",
     textInput: false,
     skipLabel: "",
+    backdrop: "",
   };
 }
 
@@ -10684,6 +10750,9 @@ export const RemotePlayerState: MessageFns<RemotePlayerState> = {
     }
     if (message.skipLabel !== "") {
       writer.uint32(194).string(message.skipLabel);
+    }
+    if (message.backdrop !== "") {
+      writer.uint32(202).string(message.backdrop);
     }
     return writer;
   },
@@ -10893,6 +10962,14 @@ export const RemotePlayerState: MessageFns<RemotePlayerState> = {
             message.skipLabel = reader.string();
             continue;
           }
+          case 25: {
+            if (tag !== 202) {
+              break;
+            }
+
+            message.backdrop = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10934,6 +11011,7 @@ export const RemotePlayerState: MessageFns<RemotePlayerState> = {
     message.profileName = object.profileName ?? "";
     message.textInput = object.textInput ?? false;
     message.skipLabel = object.skipLabel ?? "";
+    message.backdrop = object.backdrop ?? "";
     return message;
   },
 };
@@ -10953,6 +11031,7 @@ function createBaseRemotePlay(): RemotePlay {
     liveMediaId: "",
     seasonNumber: 0,
     episodeNumber: 0,
+    backdrop: "",
   };
 }
 
@@ -10996,6 +11075,9 @@ export const RemotePlay: MessageFns<RemotePlay> = {
     }
     if (message.episodeNumber !== 0) {
       writer.uint32(104).int32(message.episodeNumber);
+    }
+    if (message.backdrop !== "") {
+      writer.uint32(114).string(message.backdrop);
     }
     return writer;
   },
@@ -11117,6 +11199,14 @@ export const RemotePlay: MessageFns<RemotePlay> = {
             message.episodeNumber = reader.int32();
             continue;
           }
+          case 14: {
+            if (tag !== 114) {
+              break;
+            }
+
+            message.backdrop = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -11147,12 +11237,13 @@ export const RemotePlay: MessageFns<RemotePlay> = {
     message.liveMediaId = object.liveMediaId ?? "";
     message.seasonNumber = object.seasonNumber ?? 0;
     message.episodeNumber = object.episodeNumber ?? 0;
+    message.backdrop = object.backdrop ?? "";
     return message;
   },
 };
 
 function createBaseRemoteTarget(): RemoteTarget {
-  return { deviceId: "", label: "", platform: "", state: undefined, lastSeen: 0, navigation: false };
+  return { deviceId: "", label: "", platform: "", state: undefined, lastSeen: 0, navigation: false, access: 0 };
 }
 
 export const RemoteTarget: MessageFns<RemoteTarget> = {
@@ -11174,6 +11265,9 @@ export const RemoteTarget: MessageFns<RemoteTarget> = {
     }
     if (message.navigation !== false) {
       writer.uint32(48).bool(message.navigation);
+    }
+    if (message.access !== 0) {
+      writer.uint32(56).int32(message.access);
     }
     return writer;
   },
@@ -11239,6 +11333,14 @@ export const RemoteTarget: MessageFns<RemoteTarget> = {
             message.navigation = reader.bool();
             continue;
           }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.access = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -11264,6 +11366,62 @@ export const RemoteTarget: MessageFns<RemoteTarget> = {
       : undefined;
     message.lastSeen = object.lastSeen ?? 0;
     message.navigation = object.navigation ?? false;
+    message.access = object.access ?? 0;
+    return message;
+  },
+};
+
+function createBaseRemoteAccessRequest(): RemoteAccessRequest {
+  return { fromProfileName: "" };
+}
+
+export const RemoteAccessRequest: MessageFns<RemoteAccessRequest> = {
+  encode(message: RemoteAccessRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.fromProfileName !== "") {
+      writer.uint32(10).string(message.fromProfileName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RemoteAccessRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRemoteAccessRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.fromProfileName = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RemoteAccessRequest>, I>>(base?: I): RemoteAccessRequest {
+    return RemoteAccessRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RemoteAccessRequest>, I>>(object: I): RemoteAccessRequest {
+    const message = createBaseRemoteAccessRequest();
+    message.fromProfileName = object.fromProfileName ?? "";
     return message;
   },
 };
@@ -11281,6 +11439,7 @@ function createBaseRemoteCommand(): RemoteCommand {
     audioId: undefined,
     subtitleId: undefined,
     text: undefined,
+    accessRequest: undefined,
   };
 }
 
@@ -11318,6 +11477,9 @@ export const RemoteCommand: MessageFns<RemoteCommand> = {
     }
     if (message.text !== undefined) {
       writer.uint32(130).string(message.text);
+    }
+    if (message.accessRequest !== undefined) {
+      RemoteAccessRequest.encode(message.accessRequest, writer.uint32(138).fork()).join();
     }
     return writer;
   },
@@ -11423,6 +11585,14 @@ export const RemoteCommand: MessageFns<RemoteCommand> = {
             message.text = reader.string();
             continue;
           }
+          case 17: {
+            if (tag !== 138) {
+              break;
+            }
+
+            message.accessRequest = RemoteAccessRequest.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -11453,6 +11623,9 @@ export const RemoteCommand: MessageFns<RemoteCommand> = {
     message.audioId = object.audioId ?? undefined;
     message.subtitleId = object.subtitleId ?? undefined;
     message.text = object.text ?? undefined;
+    message.accessRequest = (object.accessRequest !== undefined && object.accessRequest !== null)
+      ? RemoteAccessRequest.fromPartial(object.accessRequest)
+      : undefined;
     return message;
   },
 };
@@ -11963,6 +12136,238 @@ export const SendRemoteCommandResponse: MessageFns<SendRemoteCommandResponse> = 
   },
 };
 
+function createBaseRequestRemoteAccessRequest(): RequestRemoteAccessRequest {
+  return { targetDeviceId: "" };
+}
+
+export const RequestRemoteAccessRequest: MessageFns<RequestRemoteAccessRequest> = {
+  encode(message: RequestRemoteAccessRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.targetDeviceId !== "") {
+      writer.uint32(10).string(message.targetDeviceId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RequestRemoteAccessRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRequestRemoteAccessRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.targetDeviceId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RequestRemoteAccessRequest>, I>>(base?: I): RequestRemoteAccessRequest {
+    return RequestRemoteAccessRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RequestRemoteAccessRequest>, I>>(object: I): RequestRemoteAccessRequest {
+    const message = createBaseRequestRemoteAccessRequest();
+    message.targetDeviceId = object.targetDeviceId ?? "";
+    return message;
+  },
+};
+
+function createBaseRequestRemoteAccessResponse(): RequestRemoteAccessResponse {
+  return { access: 0, reason: "" };
+}
+
+export const RequestRemoteAccessResponse: MessageFns<RequestRemoteAccessResponse> = {
+  encode(message: RequestRemoteAccessResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.access !== 0) {
+      writer.uint32(8).int32(message.access);
+    }
+    if (message.reason !== "") {
+      writer.uint32(18).string(message.reason);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RequestRemoteAccessResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRequestRemoteAccessResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.access = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.reason = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RequestRemoteAccessResponse>, I>>(base?: I): RequestRemoteAccessResponse {
+    return RequestRemoteAccessResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RequestRemoteAccessResponse>, I>>(object: I): RequestRemoteAccessResponse {
+    const message = createBaseRequestRemoteAccessResponse();
+    message.access = object.access ?? 0;
+    message.reason = object.reason ?? "";
+    return message;
+  },
+};
+
+function createBaseAnswerRemoteAccessRequest(): AnswerRemoteAccessRequest {
+  return { fromDeviceId: "", allow: false };
+}
+
+export const AnswerRemoteAccessRequest: MessageFns<AnswerRemoteAccessRequest> = {
+  encode(message: AnswerRemoteAccessRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.fromDeviceId !== "") {
+      writer.uint32(10).string(message.fromDeviceId);
+    }
+    if (message.allow !== false) {
+      writer.uint32(16).bool(message.allow);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AnswerRemoteAccessRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAnswerRemoteAccessRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.fromDeviceId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.allow = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AnswerRemoteAccessRequest>, I>>(base?: I): AnswerRemoteAccessRequest {
+    return AnswerRemoteAccessRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AnswerRemoteAccessRequest>, I>>(object: I): AnswerRemoteAccessRequest {
+    const message = createBaseAnswerRemoteAccessRequest();
+    message.fromDeviceId = object.fromDeviceId ?? "";
+    message.allow = object.allow ?? false;
+    return message;
+  },
+};
+
+function createBaseAnswerRemoteAccessResponse(): AnswerRemoteAccessResponse {
+  return {};
+}
+
+export const AnswerRemoteAccessResponse: MessageFns<AnswerRemoteAccessResponse> = {
+  encode(_: AnswerRemoteAccessResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AnswerRemoteAccessResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAnswerRemoteAccessResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AnswerRemoteAccessResponse>, I>>(base?: I): AnswerRemoteAccessResponse {
+    return AnswerRemoteAccessResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AnswerRemoteAccessResponse>, I>>(_: I): AnswerRemoteAccessResponse {
+    const message = createBaseAnswerRemoteAccessResponse();
+    return message;
+  },
+};
+
 function createBaseWatchRemoteStateRequest(): WatchRemoteStateRequest {
   return { targetDeviceId: "", afterVersion: 0 };
 }
@@ -12031,7 +12436,7 @@ export const WatchRemoteStateRequest: MessageFns<WatchRemoteStateRequest> = {
 };
 
 function createBaseWatchRemoteStateResponse(): WatchRemoteStateResponse {
-  return { state: undefined, version: 0, online: false };
+  return { state: undefined, version: 0, online: false, access: 0 };
 }
 
 export const WatchRemoteStateResponse: MessageFns<WatchRemoteStateResponse> = {
@@ -12044,6 +12449,9 @@ export const WatchRemoteStateResponse: MessageFns<WatchRemoteStateResponse> = {
     }
     if (message.online !== false) {
       writer.uint32(24).bool(message.online);
+    }
+    if (message.access !== 0) {
+      writer.uint32(32).int32(message.access);
     }
     return writer;
   },
@@ -12085,6 +12493,14 @@ export const WatchRemoteStateResponse: MessageFns<WatchRemoteStateResponse> = {
             message.online = reader.bool();
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.access = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -12107,6 +12523,7 @@ export const WatchRemoteStateResponse: MessageFns<WatchRemoteStateResponse> = {
       : undefined;
     message.version = object.version ?? 0;
     message.online = object.online ?? false;
+    message.access = object.access ?? 0;
     return message;
   },
 };
