@@ -187,6 +187,8 @@ const HOLD_PACE_TYPICAL_MS = 200;
 const HOLD_STOP_MAX_MS = 520;
 /** On release the row stops at a card boundary at least this far ahead (cards). */
 const HOLD_STOP_MIN = 0.33;
+/** A row held to its end eases out over this last part of a card. */
+const HOLD_END_EASE = 0.6;
 /** One step's glide (fixed_carousel.dart: 260 ms, easeOutCubic). */
 const GLIDE_MS = 260;
 /** Rows mounting this close together are being skipped through. */
@@ -226,6 +228,55 @@ export function CarouselRow(p: Props) {
   // view also clipped the card leaving the screen and the focus zoom.
   const offset = useRef(0);
   const pos = useRef(new Animated.Value(0)).current;
+  // The stop after a held ←/→ runs on its own value, on a view inside the
+  // strip: braking on `pos` meant interrupting its glide, and Vega then
+  // redraws the strip a moment later where that glide stopped — while the
+  // brake has already moved it on (a jerk back). Stopped instead of
+  // redirected, `pos` sits exactly where Vega redraws it. The row is at
+  // pos + brakeVal.
+  const brake = useRef(new Animated.Value(0)).current;
+  const brakeVal = useRef(0);
+  // While held, `pos` reports its native value each frame (a listener): the
+  // release brakes from where the row really is. Estimated from the clock,
+  // it was off by a few frames (the native glide starts late) and the row
+  // stopped beside the card, then nudged across.
+  const posSeen = useRef<{value: number; t: number} | null>(null);
+  const posListen = useRef<string | null>(null);
+  const listenPos = (on: boolean) => {
+    if (on && posListen.current === null) {
+      posListen.current = pos.addListener(({value}) => {
+        posSeen.current = {value, t: Date.now()};
+      });
+    } else if (!on && posListen.current !== null) {
+      pos.removeListener(posListen.current);
+      posListen.current = null;
+      posSeen.current = null;
+    }
+  };
+  useEffect(() => () => listenPos(false), []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The held glide's position now: the last reported frame, carried on. */
+  const holdNow = (): number => {
+    const g = glide.current;
+    const seen = posSeen.current;
+    if (!g || !g.linear || !seen || Date.now() - seen.t > 100) {
+      return glideNow();
+    }
+    const v = g.v ?? (g.to - g.from) / g.ms;
+    const x = seen.value + v * (Date.now() - seen.t);
+    return g.to < g.from ? Math.max(g.to, x) : Math.min(g.to, x);
+  };
+  const braking = useRef<{target: number} | null>(null);
+  /** A brake still running when something else moves the row: end it now. */
+  const settleBrake = () => {
+    const b = braking.current;
+    if (!b) {
+      return;
+    }
+    braking.current = null;
+    brake.stopAnimation();
+    brake.setValue(b.target);
+    brakeVal.current = b.target;
+  };
   // A single press while the row is still gliding doesn't start a second
   // glide over the first (two overlapping slides looked broken): it waits
   // for the glide to end. Only the latest one is kept. A held key isn't
@@ -233,11 +284,20 @@ export function CarouselRow(p: Props) {
   const gliding = useRef(false);
   // The glide under way (linear while held): where the row is now, without
   // asking the native driver.
-  const glide = useRef<{from: number; to: number; t0: number; ms: number; linear: boolean; dir?: number} | null>(null);
+  const glide = useRef<{
+    from: number;
+    to: number;
+    t0: number;
+    ms: number;
+    linear: boolean;
+    dir?: number;
+    /** Held: the glide's speed (px/ms, signed). */
+    v?: number;
+  } | null>(null);
   const glideNow = (): number => {
     const g = glide.current;
     if (!g) {
-      return -offset.current;
+      return -offset.current - brakeVal.current;
     }
     const k = Math.min(1, (Date.now() - g.t0) / g.ms);
     return g.linear ? g.from + (g.to - g.from) * k : g.to;
@@ -324,7 +384,8 @@ export function CarouselRow(p: Props) {
   /** px per ms of the running held glide. */
   const holdSpeed = useRef(0);
   const runHold = (from: number, dir: number, v: number) => {
-    const end = dir > 0 ? -stride * Math.max(0, slots - fit) : 0;
+    settleBrake();
+    const end = (dir > 0 ? -stride * Math.max(0, slots - fit) : 0) - brakeVal.current;
     const dist = Math.abs(end - from);
     pos.stopAnimation();
     if (dist < 1) {
@@ -332,18 +393,30 @@ export function CarouselRow(p: Props) {
       gliding.current = false;
       return;
     }
-    const ms = dist / v;
+    // Linear at the hold's speed, easing out over the last stretch so a
+    // row held to its end doesn't stop dead there (ease-out quad from speed
+    // v over `tail` px takes 2·tail/v).
+    const tail = Math.min(dist, stride * HOLD_END_EASE);
+    const tLin = (dist - tail) / v;
+    const ms = tLin + (2 * tail) / v;
+    const easing = (x: number) => {
+      const t = x * ms;
+      if (t <= tLin) {
+        return (v * t) / dist;
+      }
+      const u = Math.min(1, (t - tLin) / ((2 * tail) / v));
+      return (dist - tail + tail * (1 - (1 - u) * (1 - u))) / dist;
+    };
     holdSpeed.current = v;
-    glide.current = {from, to: end, t0: Date.now(), ms, linear: true, dir};
+    listenPos(true);
+    glide.current = {from, to: end, t0: Date.now(), ms, linear: true, dir, v: ((end - from) / dist) * v};
     gliding.current = true;
-    Animated.timing(pos, {toValue: end, duration: ms, easing: Easing.linear, useNativeDriver: true}).start(
-      ({finished}) => {
-        if (finished) {
-          glide.current = null;
-          gliding.current = false;
-        }
-      },
-    );
+    Animated.timing(pos, {toValue: end, duration: ms, easing, useNativeDriver: true}).start(({finished}) => {
+      if (finished) {
+        glide.current = null;
+        gliding.current = false;
+      }
+    });
   };
   const holdGlide = (f: number, to: number, pace: number) => {
     const dir = to > offset.current ? 1 : -1;
@@ -355,9 +428,9 @@ export function CarouselRow(p: Props) {
     }
     const v = stride / pace;
     const g = glide.current;
-    const at = glideNow();
+    const at = holdNow();
     // How far the row is ahead of where focus wants it (in px, + = ahead).
-    const ahead = (-at - to) * dir;
+    const ahead = (-(at + brakeVal.current) - to) * dir;
     if (g && g.linear && g.dir === dir) {
       if (ahead > -HOLD_BEHIND_MAX * stride && ahead < HOLD_AHEAD_MAX * stride) {
         return;
@@ -372,10 +445,12 @@ export function CarouselRow(p: Props) {
   const holdRelease = (): boolean => {
     const g = glide.current;
     if (!g || !g.linear || !g.dir || !motionOn('carouselGlide')) {
+      listenPos(false);
       return false;
     }
-    const at = glideNow();
-    const atOff = -at;
+    const at = holdNow();
+    listenPos(false);
+    const atOff = -(at + brakeVal.current);
     const margin = Math.min(EDGE_MARGIN, Math.floor((fit - 1) / 2));
     // The next card boundary at least HOLD_STOP_MIN cards ahead: closer than
     // that, the brake would be a jolt.
@@ -393,24 +468,35 @@ export function CarouselRow(p: Props) {
     // Ease-out (quad) starting at the glide's own speed: its initial speed
     // is 2·distance/duration, so duration = 2·distance/v.
     const ms = Math.max(120, Math.min(HOLD_STOP_MAX_MS, (2 * Math.abs(to - atOff)) / v));
-    glide.current = {from: at, to: -to, t0: Date.now(), ms, linear: false};
-    gliding.current = true;
+    // `pos` stops where it is (its real value comes back for the final
+    // touch-up); the brake covers the rest on its own value.
     pos.stopAnimation();
-    Animated.timing(pos, {toValue: -to, duration: ms, easing: Easing.out(Easing.quad), useNativeDriver: true}).start(
-      ({finished}) => {
-        if (!finished) {
-          return;
-        }
-        glide.current = null;
-        gliding.current = false;
-        setWin(f);
-        const q = queued.current;
-        queued.current = null;
-        if (q) {
-          q();
-        }
-      },
-    );
+    glide.current = {from: at, to: at, t0: Date.now(), ms: 1, linear: false};
+    gliding.current = true;
+    const target = -to - at;
+    braking.current = {target};
+    Animated.timing(brake, {
+      toValue: target,
+      duration: ms,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start(({finished}) => {
+      if (!finished || braking.current?.target !== target) {
+        return;
+      }
+      braking.current = null;
+      brakeVal.current = target;
+      // `pos` really stopped a hair from the estimate: left as is (a few
+      // px, invisible); the next glide aims at absolute targets again.
+      glide.current = null;
+      gliding.current = false;
+      setWin(f);
+      const q = queued.current;
+      queued.current = null;
+      if (q) {
+        q();
+      }
+    });
     return true;
   };
 
@@ -430,6 +516,9 @@ export function CarouselRow(p: Props) {
     if (to === offset.current) {
       return gliding.current;
     }
+    if (!held) {
+      settleBrake();
+    }
     const from = glideNow();
     if (held && animated && motionOn('carouselGlide')) {
       holdGlide(f, to, ms);
@@ -441,7 +530,7 @@ export function CarouselRow(p: Props) {
       glide.current = null;
       gliding.current = false;
       setWin(f);
-      pos.setValue(-to);
+      pos.setValue(-to - brakeVal.current);
       return false;
     }
     // The cells already drawn cover a step either way (WINDOW_BUFFER):
@@ -451,9 +540,9 @@ export function CarouselRow(p: Props) {
       setWin(f);
     }
     gliding.current = true;
-    glide.current = {from, to: -to, t0: Date.now(), ms, linear: false};
+    glide.current = {from, to: -to - brakeVal.current, t0: Date.now(), ms, linear: false};
     Animated.timing(pos, {
-      toValue: -to,
+      toValue: -to - brakeVal.current,
       duration: ms,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
@@ -851,7 +940,11 @@ export function CarouselRow(p: Props) {
           styles.strip,
           {height: rowH, width: hPad * 2 + slots * stride, opacity: shown, transform: [{translateX: pos}]},
         ]}>
-        <RowCells store={winStore} render={renderCells} />
+        <Animated.View
+          collapsable={false}
+          style={[styles.strip, {height: rowH, width: hPad * 2 + slots * stride, transform: [{translateX: brake}]}]}>
+          <RowCells store={winStore} render={renderCells} />
+        </Animated.View>
       </Animated.View>
     </View>
   );

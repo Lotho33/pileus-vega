@@ -2,7 +2,7 @@
 // opened with ← from a row's first card, closed with →/Back or by picking.
 // Focus is trapped inside while it's open: ← at its edge does nothing.
 
-import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
+import React, {forwardRef, memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Pressable, View} from 'react-native';
 import {FOCUS_MS, useFocusScale, useInOut} from '../components/Motion';
 import {motionOn} from '../core/motion';
@@ -262,7 +262,9 @@ export function PluginNav({
   const t = useInOut(closing, 'navSlide', instant ? 0 : NAV_IN_MS, NAV_OUT_MS);
   // Translate only, from fully off-screen: no opacity (a faded panel is
   // composed off-screen on Vega, and it flickered).
-  const slide = t.interpolate({inputRange: [0, 1], outputRange: [-L.navW, 0]});
+  // One node for the panel's life: a new interpolation at each render
+  // re-attached the slide mid-way, drawn for a frame from the start.
+  const slide = useMemo(() => t.interpolate({inputRange: [0, 1], outputRange: [-L.navW, 0]}), [t, L.navW]);
   return (
     <Animated.View collapsable={false} style={[styles.root, {width: L.navW, transform: [{translateX: slide}]}]}>
       <TVFocusGuideView

@@ -108,6 +108,14 @@ export function useLinger(on: boolean, feature: MotionFeature, ms = EXIT_MS): bo
 export function useInOut(leaving: boolean, feature: MotionFeature, inMs = ENTER_MS, outMs = EXIT_MS): Animated.Value {
   // inMs 0: already in (no entrance).
   const t = useRef(new Animated.Value(!motionOn(feature) || inMs === 0 ? 1 : 0)).current;
+  // A listener makes the native driver report the value each frame while it
+  // runs: a re-render of the panel mid-slide (focus landing in it, the
+  // screen behind changing) is then drawn where the slide is, not where JS
+  // last knew it — on Vega that was a jump back to the start for a frame.
+  useEffect(() => {
+    const id = t.addListener(() => {});
+    return () => t.removeListener(id);
+  }, [t]);
   useEffect(() => {
     if (!motionOn(feature) || (!leaving && inMs === 0)) {
       t.setValue(leaving ? 0 : 1);
