@@ -8,7 +8,10 @@
 //   also sends the request a plain image host expects (Wikimedia, for one,
 //   refuses a request without a browser-like User-Agent, which Vega's image
 //   loader doesn't send) and fails open with a redirect to the original.
-//   Detail pages load the upstream directly, like pileus-player's.
+//   Given `&w=`, mycelium also scales it down to that width (rounded to the
+//   ladder below, shared with the server) from the copy it already caches:
+//   a card-sized WebP instead of a plugin's original upload. Detail pages
+//   ask for it too (as pileus-player does on a TV).
 
 import {PixelRatio} from 'react-native';
 import {lowPowerUi} from './lowPower';
@@ -92,13 +95,29 @@ export function isMyceliumImage(url: string): boolean {
   return path === '/img/versus' || (path === '/img' && /[?&]u=/.test(m[2] ?? ''));
 }
 
-/** `/img?u=<base64url, no padding>`, or null when there's no server to ask. */
-export function imgProxy(upstream: string): string | null {
+// mycelium's /img width ladder (internal/api/image_proxy.go, imgWidthLadder;
+// pileus-player's _imgWidthLadder): a width is rounded up to it, so the
+// server's cache and the client's image cache hold a few sizes per image,
+// not one per screen width. Wider than its top = no `w`, the full image. A
+// server without sizes ignores `w`.
+export const IMG_WIDTH_LADDER = [160, 240, 360, 480, 720, 960, 1280];
+
+/** The ladder width for `widthPx` (0 = none: past the ladder, or unknown). */
+export function imgWidthStep(widthPx: number): number {
+  return widthPx > 0 ? IMG_WIDTH_LADDER.find(s => s >= widthPx) ?? 0 : 0;
+}
+
+/**
+ * `/img?u=<base64url, no padding>&w=<ladder width>` for an image drawn
+ * `widthPx` real pixels wide, or null when there's no server to ask.
+ */
+export function imgProxy(upstream: string, widthPx: number): string | null {
   if (!proxyBase || upstream.startsWith(proxyBase) || isMyceliumImage(upstream)) {
     return null;
   }
   const u = base64(utf8(upstream)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${proxyBase}/img?u=${u}`;
+  const w = imgWidthStep(widthPx);
+  return w ? `${proxyBase}/img?u=${u}&w=${w}` : `${proxyBase}/img?u=${u}`;
 }
 
 function source(
@@ -119,7 +138,7 @@ function source(
     return rewriteTmdb(upstream, tmdbLadder, targetPx);
   }
   const url = rewriteJellyfin(upstream, jellyfinLadder, targetPx);
-  return (proxy && imgProxy(url)) || url;
+  return (proxy && imgProxy(url, targetPx)) || url;
 }
 
 /**

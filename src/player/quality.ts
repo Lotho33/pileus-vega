@@ -13,6 +13,14 @@
 // TV — and the segments' real throughput takes it down from there if the
 // network can't keep up. (What really kept Vega low was ABR having a single
 // variant to choose from: adaptationSet.ts.)
+//
+// "Can't keep up" is hard to see from here: mycelium's pre-buffer and warm
+// cache answer from the LAN, so the measured throughput is the LAN's and ABR
+// stays on top even on a slow CDN node, then buffers after every seek. The
+// server measures the real CDN speed and says which variant it carries
+// (upstream.ts): that cap is in place before the load when the server
+// already knows, so playback opens on the recommended variant rather than
+// the top one, and it follows the measure while playing.
 
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
 
@@ -38,6 +46,19 @@ export function capRestrictions(maxHeight: number): {maxHeight: number; maxWidth
   return maxHeight > 0
     ? {maxHeight, maxWidth: Math.round((maxHeight * 16) / 9)}
     : {maxHeight: Infinity, maxWidth: Infinity};
+}
+
+/**
+ * ABR's restrictions: the "Qualità video massima" box, tightened to the
+ * variant height mycelium measured the CDN can carry (0 = no measure). Only
+ * the automatic choice: a quality picked by hand isn't touched.
+ */
+export function abrRestrictions(
+  prefsMaxHeight: number,
+  upstreamMaxHeight: number,
+): {maxHeight: number; maxWidth: number} {
+  const r = capRestrictions(prefsMaxHeight);
+  return upstreamMaxHeight > 0 ? {...r, maxHeight: Math.min(r.maxHeight, upstreamMaxHeight)} : r;
 }
 
 const KEY = 'pileus.bandwidth.v1';

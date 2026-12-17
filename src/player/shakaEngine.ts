@@ -12,9 +12,10 @@ import type {IMediaControlHandlerAsync, ITimeValue} from '@amazon-devices/kepler
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {loadDevicePrefs} from '../core/devicePrefs';
 import {FamilyCriteria} from './adaptationSet';
-import {capRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
+import {abrRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
 import {loadShaka} from './shakaSetup';
 import {CueStore} from './subtitles';
+import {UpstreamSpeedMonitor} from './upstream';
 
 export interface Track {
   id: string;
@@ -94,6 +95,10 @@ const MEDIA_EVENTS: EngineEvent[] = [
 export class PlayerEngine {
   private video: VideoPlayer | null = null;
   private shaka: any = null;
+  // Real CDN speed (upstream.ts): caps ABR while playing on automatic.
+  private upstream: UpstreamSpeedMonitor | null = null;
+  private prefsMaxHeight = 0;
+  private upstreamCap = 0;
   private listeners = new Map<EngineEvent, Set<(arg?: unknown) => void>>();
   private surface: string | null = null;
   private wantPlay = false;
@@ -198,6 +203,7 @@ export class PlayerEngine {
       throw new Error('player non inizializzato');
     }
     this.lastError = '';
+    this.stopUpstream();
     if (isHlsUrl(url)) {
       const shaka = loadShaka();
       if (!this.shaka) {
@@ -235,6 +241,18 @@ export class PlayerEngine {
       // Preferenze: "Qualità video massima" and "Riserva di riproduzione".
       const prefs = await loadDevicePrefs();
       const startBps = await startBandwidth();
+      this.prefsMaxHeight = prefs.maxVideoHeight;
+      this.upstreamCap = 0;
+      const monitor = UpstreamSpeedMonitor.forStream(
+        url,
+        h => this.onUpstreamCap(monitor, h),
+        () => !!this.shaka && this.abrOn() && !this.paused,
+      );
+      this.upstream = monitor;
+      if (monitor) {
+        // Known already (the pre-buffer is metered too): open on it.
+        this.upstreamCap = await monitor.first(1200);
+      }
       const reserve = opts.isLive ? prefs.liveBufferSec : prefs.vodBufferSec;
       this.shaka.configure({
         streaming: {
@@ -250,7 +268,7 @@ export class PlayerEngine {
         },
         abr: {
           enabled: true,
-          restrictions: capRestrictions(prefs.maxVideoHeight),
+          restrictions: abrRestrictions(prefs.maxVideoHeight, this.upstreamCap),
           // Start from what the last playback measured, not Shaka's 1 Mbps
           // (or the system's estimate): see quality.ts.
           defaultBandwidthEstimate: startBps,
@@ -274,6 +292,7 @@ export class PlayerEngine {
         },
       });
       await this.shaka.load(url, opts.startAt && opts.startAt > 0 ? opts.startAt : null);
+      monitor?.start();
       this.emit('tracks');
       // The variant playback opened on: 'adaptation' fires only for later
       // switches.
@@ -316,6 +335,26 @@ export class PlayerEngine {
    * each as height@kbps/codecs: the quality often settled below the best one
    * (see quality.ts).
    */
+  private abrOn(): boolean {
+    return this.shaka?.getConfiguration?.().abr?.enabled !== false;
+  }
+
+  private onUpstreamCap(from: UpstreamSpeedMonitor | null, maxHeight: number) {
+    if (from !== this.upstream || !this.shaka || maxHeight === this.upstreamCap) {
+      return;
+    }
+    this.upstreamCap = maxHeight;
+    console.log(`[pileus/perf] abr upstream cap ${maxHeight > 0 ? `${maxHeight}p` : 'off'}`);
+    // abr.restrictions bind the automatic choice only; with a quality
+    // picked by hand (abr off) they wait for "Automatica".
+    this.shaka.configure({abr: {restrictions: abrRestrictions(this.prefsMaxHeight, maxHeight)}});
+  }
+
+  private stopUpstream() {
+    this.upstream?.stop();
+    this.upstream = null;
+  }
+
   private logAbr(when: string) {
     try {
       const st = this.shaka?.getStats();
@@ -424,6 +463,7 @@ export class PlayerEngine {
     }
     const d = this.duration;
     v.currentTime = Math.max(0, d > 0 ? Math.min(t, d - 1) : t);
+    this.upstream?.poke();
   }
 
   audioTracks(): Track[] {
@@ -591,6 +631,7 @@ export class PlayerEngine {
 
   async destroy(): Promise<void> {
     this.listeners.clear();
+    this.stopUpstream();
     // The next video starts from this throughput (quality.ts).
     try {
       rememberBandwidth(this.shaka?.getStats?.().estimatedBandwidth ?? 0);

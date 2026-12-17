@@ -14,6 +14,7 @@ import {loadDevicePrefs} from '../src/core/devicePrefs';
 import type {EngineEvent, MediaKeyActions, Track} from '../src/player/shakaEngine';
 import {qualityTier, tierLabel} from '../src/player/quality';
 import {CueStore} from '../src/player/subtitles';
+import {combineCaps, UpstreamSpeedMonitor} from '../src/player/upstream';
 import {adaptiveInfo, hasVideo, parseRenditions, parseVariants, Rendition, Variant} from './hlsMaster';
 import {surfaces} from './surfaces';
 
@@ -69,6 +70,11 @@ function info(t: any): any {
   }
 }
 
+// Buffering this long on a variant above the measured CDN cap → reopen under
+// it; not more often than CAP_REOPEN_GAP_MS.
+const STALL_REOPEN_MS = 2500;
+const CAP_REOPEN_GAP_MS = 60000;
+
 export class AvplayEngine {
   lastError = '';
   private listeners = new Map<EngineEvent, Set<(arg?: unknown) => void>>();
@@ -86,6 +92,16 @@ export class AvplayEngine {
   private renditions: Rendition[] = [];
   /** A fixed quality from the menu (a height), 0 = automatic. */
   private fixedHeight = 0;
+  // Real CDN speed (src/player/upstream.ts). AVPlay takes its bitrate range
+  // before prepare only: the measured cap goes into ADAPTIVE_INFO at open,
+  // and a stream that buffers on a variant above it is reopened under it.
+  private upstream: UpstreamSpeedMonitor | null = null;
+  private upstreamUrl = '';
+  private upstreamCap = 0;
+  /** The cap the open stream was prepared with (0 = none). */
+  private openedCap = 0;
+  private capReopenAt = 0;
+  private stallTimer: ReturnType<typeof setTimeout> | null = null;
   private textOn: number | null = null;
   private muted = false;
   private onVisibility = () => this.visibilityChanged();
@@ -168,7 +184,13 @@ export class AvplayEngine {
       }
     }
     const prefs = await loadDevicePrefs();
-    const adaptive = adaptiveInfo(this.variants, prefs.maxVideoHeight, this.fixedHeight);
+    if (url !== this.upstreamUrl) {
+      this.startUpstream(url);
+      // Known already (the pre-buffer is metered too): open on it.
+      this.upstreamCap = this.upstream && !this.live ? await this.upstream.first(1200) : 0;
+    }
+    this.openedCap = this.fixedHeight ? 0 : this.upstreamCap;
+    const adaptive = adaptiveInfo(this.variants, combineCaps(prefs.maxVideoHeight, this.openedCap), this.fixedHeight);
     if (adaptive) {
       try {
         av.setStreamingProperty('ADAPTIVE_INFO', adaptive);
@@ -184,8 +206,12 @@ export class AvplayEngine {
       // Defaults.
     }
     av.setListener({
-      onbufferingstart: () => this.emit('waiting'),
+      onbufferingstart: () => {
+        this.emit('waiting');
+        this.watchStall();
+      },
       onbufferingcomplete: () => {
+        this.clearStallTimer();
         if (this.state() === 'PLAYING') {
           this.emit('playing');
         }
@@ -247,6 +273,7 @@ export class AvplayEngine {
   }
 
   private close() {
+    this.clearStallTimer();
     const av = api();
     if (!av) {
       return;
@@ -542,6 +569,79 @@ export class AvplayEngine {
     return v?.width ?? 0;
   }
 
+  private startUpstream(url: string) {
+    this.upstream?.stop();
+    this.upstreamUrl = url;
+    this.upstreamCap = 0;
+    const monitor = UpstreamSpeedMonitor.forStream(
+      url,
+      h => {
+        if (monitor === this.upstream) {
+          this.upstreamCap = h;
+        }
+      },
+      () => this.prepared && !this.fixedHeight && this.state() === 'PLAYING',
+    );
+    this.upstream = monitor;
+    monitor?.start();
+  }
+
+  private clearStallTimer() {
+    if (this.stallTimer) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
+  }
+
+  /**
+   * Buffering on automatic quality: if it lasts and AVPlay is on a variant
+   * taller than the CDN carries, reopen under the cap (at most once a
+   * minute). A short wait after a seek is normal and left alone.
+   */
+  private watchStall() {
+    this.clearStallTimer();
+    this.upstream?.poke();
+    if (this.live || this.fixedHeight || !this.prepared) {
+      return;
+    }
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = null;
+      const cap = this.upstreamCap;
+      if (!cap || (this.openedCap && cap >= this.openedCap) || Date.now() - this.capReopenAt < CAP_REOPEN_GAP_MS) {
+        return;
+      }
+      let playing = 0;
+      try {
+        const t = (api().getCurrentStreamInfo() ?? []).find((x: any) => x.type === 'VIDEO');
+        playing = Number(JSON.parse(t?.extra_info ?? '{}').Height) || 0;
+      } catch {
+        playing = 0;
+      }
+      if (playing <= cap) {
+        return;
+      }
+      console.log(`[pileus/perf] avplay: buffering at ${playing}p, CDN carries ${cap}p: reopening capped`);
+      this.capReopenAt = Date.now();
+      this.reopenHere();
+    }, STALL_REOPEN_MS);
+  }
+
+  /** Reopens the stream where it is (a live at its edge), playing if it was. */
+  private reopenHere() {
+    const at = this.live ? 0 : this.pos;
+    const resume = this.wantPlay;
+    this.open(this.url, {...this.opts, startAt: at})
+      .then(() => {
+        if (resume) {
+          this.play();
+        }
+      })
+      .catch(e => {
+        this.lastError = String(e?.message ?? e);
+        this.emit('error');
+      });
+  }
+
   /**
    * AVPlay takes its bitrate range before prepare only: a new quality
    * reopens the stream where it is (a live at its edge).
@@ -560,18 +660,7 @@ export class AvplayEngine {
       return;
     }
     this.fixedHeight = height;
-    const at = this.live ? 0 : this.pos;
-    const resume = this.wantPlay;
-    this.open(this.url, {...this.opts, startAt: at})
-      .then(() => {
-        if (resume) {
-          this.play();
-        }
-      })
-      .catch(e => {
-        this.lastError = String(e?.message ?? e);
-        this.emit('error');
-      });
+    this.reopenHere();
     this.emit('tracks');
   }
 
@@ -648,6 +737,10 @@ export class AvplayEngine {
 
   async destroy(): Promise<void> {
     this.listeners.clear();
+    this.clearStallTimer();
+    this.upstream?.stop();
+    this.upstream = null;
+    this.upstreamUrl = '';
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.watcher?.disconnect();
     this.watcher = null;

@@ -1,5 +1,5 @@
 import {PixelRatio} from 'react-native';
-import {backdropSrc, imgProxy, isMyceliumImage, posterSrc, setImageProxyBase} from '../src/core/images';
+import {backdropSrc, imgProxy, imgWidthStep, isMyceliumImage, posterSrc, setImageProxyBase} from '../src/core/images';
 import {applyLowPower} from '../src/core/lowPower';
 
 jest.spyOn(PixelRatio, 'get').mockReturnValue(2);
@@ -9,9 +9,27 @@ describe('images', () => {
 
   test('/img takes the URL as base64url without padding, like image_sizing.dart', () => {
     // base64Url.encode(utf8.encode(u)).replaceAll('=', '') in Dart.
-    expect(imgProxy('https://example.com/a b/é?x=1')).toBe(
+    expect(imgProxy('https://example.com/a b/é?x=1', 0)).toBe(
       'http://10.0.0.204:8000/img?u=aHR0cHM6Ly9leGFtcGxlLmNvbS9hIGIvw6k_eD0x',
     );
+  });
+
+  test('/img is asked for the ladder width covering the image, none past it', () => {
+    expect([1, 160, 161, 300, 720, 1000, 1280].map(imgWidthStep)).toEqual([160, 160, 240, 360, 720, 1280, 1280]);
+    expect(imgWidthStep(1281)).toBe(0);
+    expect(imgWidthStep(0)).toBe(0);
+    const up = 'https://x.org/p.jpg';
+    // 200 dp at density 2 = 400 px → 480.
+    expect(posterSrc(up, 200, true)).toMatch(/\/img\?u=[\w-]+&w=480$/);
+    // A 1920 dp backdrop stops at 1280 px: the top of the ladder.
+    expect(backdropSrc(up, 1920, true)).toMatch(/&w=1280$/);
+    // Hardware modesto: 780 px → 960.
+    applyLowPower('on');
+    try {
+      expect(backdropSrc(up, 1920, true)).toMatch(/&w=960$/);
+    } finally {
+      applyLowPower('off');
+    }
   });
 
   test('home cards go through the proxy, detail pages load directly', () => {
@@ -55,7 +73,7 @@ describe('images', () => {
 
   test('a mycelium image under another base is left as it is', () => {
     const versus = 'https://media.example/img/versus?h=aA&a=bB';
-    expect(imgProxy(versus)).toBeNull();
+    expect(imgProxy(versus, 300)).toBeNull();
     expect(posterSrc(versus, 150, true)).toBe(versus);
     expect(posterSrc('http://other:8000/img?u=aHR0cA', 150, true)).toBe('http://other:8000/img?u=aHR0cA');
   });
