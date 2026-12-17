@@ -33,13 +33,16 @@ let running = false;
 let generation = 0;
 let afterSeq = 0;
 let player: RemotePlayerControl | null = null;
-let textSink: RemoteTextSink | null = null;
+// Search fields open, newest last: a phone types into the top one (the full
+// search opened over the quick one, not the quick one under it).
+let textSinks: RemoteTextSink[] = [];
+const topText = (): RemoteTextSink | null => textSinks[textSinks.length - 1] ?? null;
 let throttle: ReturnType<typeof setTimeout> | null = null;
 let positionTick: ReturnType<typeof setInterval> | null = null;
 
 function state(): Partial<RemotePlayerState> {
   // The search is behind the player while one is open: no typing then.
-  return {...(player?.state() ?? {}), textInput: !!textSink && !player};
+  return {...(player?.state() ?? {}), textInput: !!topText() && !player};
 }
 
 async function report() {
@@ -148,7 +151,7 @@ export function applyRemoteCommand(c: RemoteCommand) {
   }
   if (c.text !== undefined) {
     if (!player) {
-      textSink?.(c.text);
+      topText()?.(c.text);
     }
     return;
   }
@@ -244,14 +247,14 @@ export function detachRemotePlayer(c: RemotePlayerControl) {
 }
 
 export function attachRemoteText(s: RemoteTextSink) {
-  textSink = s;
+  textSinks = [...textSinks.filter(t => t !== s), s];
   remoteChanged();
 }
 
 export function detachRemoteText(s: RemoteTextSink) {
-  if (textSink !== s) {
+  if (!textSinks.includes(s)) {
     return;
   }
-  textSink = null;
+  textSinks = textSinks.filter(t => t !== s);
   remoteChanged();
 }

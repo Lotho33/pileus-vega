@@ -4,7 +4,8 @@
 // one is mounted.
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {StyleSheet, View} from 'react-native';
+import {Animated, StyleSheet, View} from 'react-native';
+import {Presence, useInOut} from '../components/Motion';
 import {Text} from '../components/Text';
 import {useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {DetailsScreen} from '../details/DetailsScreen';
@@ -29,7 +30,7 @@ import {CalendarScreen} from '../home/CalendarScreen';
 import {MyListScreen} from '../home/MyListScreen';
 import {PluginHome} from '../home/PluginHome';
 import type {CardModel, OpenTarget} from '../home/model';
-import {PluginNav, prefetchPluginIcons} from '../home/PluginNav';
+import {NAV_IN_MS, NAV_OUT_MS, PluginNav, prefetchPluginIcons} from '../home/PluginNav';
 import {QuickSearch} from '../home/QuickSearch';
 import {errorText, useAuth} from '../state/auth';
 import {SearchScreen} from '../search/SearchScreen';
@@ -622,9 +623,14 @@ export function HomeScreen() {
         />
       ) : null}
       {/* Same plain scrim as home_view.dart while the nav is out. */}
-      {navOpen && ready && !settingsOpen && !pageOpen ? <View style={styles.scrim} pointerEvents="none" /> : null}
-      {(navOpen || !ready) && !settingsOpen && !pageOpen ? (
+      {/* Kept under the settings page: it fades away onto the open nav. */}
+      {ready && !pageOpen ? <NavScrim leaving={!navOpen} instant={!!backTo || settingsOpen} /> : null}
+      {/* Always mounted (PluginNav: off-screen while closed). */}
+      {!pageOpen ? (
         <PluginNav
+          covered={settingsOpen}
+          instant={!!backTo || settingsOpen}
+          closing={!navOpen && ready}
           plugins={plugins}
           selected={selected}
           L={L}
@@ -705,58 +711,64 @@ export function HomeScreen() {
           />
         </ErrorBoundary>
       ) : null}
-      {live?.item ? (
-        <ErrorBoundary name="live" onReset={() => setLive(null)}>
-          <LivePopup
-            pluginId={live.pluginId}
-            item={live.item}
-            onClose={closeLive}
-            onPlay={(src, all) => {
-              const it = live.item!;
-              setLive(null);
-              setPlayer(
-                emptyRequest({
-                  pluginId: live.pluginId,
-                  streamId: src.id,
-                  sourceLabel: src.label,
-                  title: it.title,
-                  poster: it.posterUrl,
-                  isLive: true,
-                  sources: all,
-                }),
-              );
-            }}
+      <Presence>
+        {live?.item ? (
+          <ErrorBoundary name="live" onReset={() => setLive(null)}>
+            <LivePopup
+              pluginId={live.pluginId}
+              item={live.item}
+              onClose={closeLive}
+              onPlay={(src, all) => {
+                const it = live.item!;
+                setLive(null);
+                setPlayer(
+                  emptyRequest({
+                    pluginId: live.pluginId,
+                    streamId: src.id,
+                    sourceLabel: src.label,
+                    title: it.title,
+                    poster: it.posterUrl,
+                    isLive: true,
+                    sources: all,
+                  }),
+                );
+              }}
+            />
+          </ErrorBoundary>
+        ) : null}
+      </Presence>
+      <Presence>
+        {menu && menuActions.length ? (
+          <ContextMenu
+            wide={!!menu.card.open.cw}
+            title={menuTitle(menu.card)}
+            actions={menuActions}
+            onClose={closeMenu}
           />
-        </ErrorBoundary>
-      ) : null}
-      {menu && menuActions.length ? (
-        <ContextMenu
-          wide={!!menu.card.open.cw}
-          title={menuTitle(menu.card)}
-          actions={menuActions}
-          onClose={closeMenu}
-        />
-      ) : null}
-      {info ? (
-        <MediaInfoPopup
-          pluginId={info.open.pluginId}
-          mediaId={info.open.mediaId}
-          title={info.title}
-          poster={info.open.item?.posterUrl ?? info.image}
-          rating={info.open.item?.rating}
-          year={info.open.item?.year}
-          plot={info.open.item?.extra?.plot}
-          W={L.W}
-          H={L.H}
-          // Straight on from the popup: no close-then-reopen to get there.
-          open={
-            info.open.mediaType === 'series'
-              ? {label: 'Episodi', icon: 'playlist', onPress: () => openFromInfo(info)}
-              : {label: 'Vai ai dettagli', icon: 'info', onPress: () => openFromInfo(info)}
-          }
-          onClose={closeInfo}
-        />
-      ) : null}
+        ) : null}
+      </Presence>
+      <Presence>
+        {info ? (
+          <MediaInfoPopup
+            pluginId={info.open.pluginId}
+            mediaId={info.open.mediaId}
+            title={info.title}
+            poster={info.open.item?.posterUrl ?? info.image}
+            rating={info.open.item?.rating}
+            year={info.open.item?.year}
+            plot={info.open.item?.extra?.plot}
+            W={L.W}
+            H={L.H}
+            // Straight on from the popup: no close-then-reopen to get there.
+            open={
+              info.open.mediaType === 'series'
+                ? {label: 'Episodi', icon: 'playlist', onPress: () => openFromInfo(info)}
+                : {label: 'Vai ai dettagli', icon: 'info', onPress: () => openFromInfo(info)}
+            }
+            onClose={closeInfo}
+          />
+        ) : null}
+      </Presence>
       {player ? (
         <ErrorBoundary key={`eb${player.streamId}`} name="player" onReset={closePlayer}>
           <PlayerScreen
@@ -805,3 +817,9 @@ const styles = scaledStyles({
   },
   toastText: {color: colors.textHigh, fontSize: font.body},
 });
+
+/** The nav's scrim, fading with the panel. */
+function NavScrim({leaving, instant}: {leaving: boolean; instant: boolean}) {
+  const t = useInOut(leaving, 'navSlide', instant ? 0 : NAV_IN_MS, NAV_OUT_MS);
+  return <Animated.View collapsable={false} style={[styles.scrim, {opacity: t}]} pointerEvents="none" />;
+}

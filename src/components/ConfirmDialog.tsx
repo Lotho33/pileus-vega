@@ -3,6 +3,7 @@
 
 import React, {useEffect, useRef} from 'react';
 import {StyleSheet, View} from 'react-native';
+import {FadeIn} from './Motion';
 import {Text} from './Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {focusSoon} from '../core/focus';
@@ -37,21 +38,23 @@ export function ConfirmDialog({
     return () => sub.remove();
   }, [keplerBack]);
   return (
-    <View style={styles.scrim}>
-      <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.message}>{message}</Text>
-        <View style={styles.actions}>
-          <FocusButton ref={cancel} label="Annulla" onPress={onCancel} hasTVPreferredFocus />
-          <FocusButton
-            label={confirmLabel}
-            primary
-            onPress={onConfirm}
-            style={destructive ? styles.destructive : undefined}
-          />
-        </View>
-      </TVFocusGuideView>
-    </View>
+    <FadeIn style={styles.scrim} duration={180} feature="dialogs">
+      <FadeIn scaleFrom={0.95} duration={180} feature="dialogs">
+        <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.message}>{message}</Text>
+          <View style={styles.actions}>
+            <FocusButton ref={cancel} label="Annulla" onPress={onCancel} hasTVPreferredFocus />
+            <FocusButton
+              label={confirmLabel}
+              primary
+              onPress={onConfirm}
+              style={destructive ? styles.destructive : undefined}
+            />
+          </View>
+        </TVFocusGuideView>
+      </FadeIn>
+    </FadeIn>
   );
 }
 

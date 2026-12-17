@@ -31,6 +31,7 @@ export function SkeletonBox({
   usePulse();
   return (
     <Animated.View
+      collapsable={false}
       style={[{width, height, borderRadius: radius, backgroundColor: SKELETON_COLOR, opacity: pulse}, style]}
     />
   );

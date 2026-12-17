@@ -3,7 +3,8 @@
 // stepper rows of preferences_screen.dart).
 
 import React, {forwardRef, useEffect, useRef, useState} from 'react';
-import {Dimensions, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Animated, Dimensions, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -40,36 +41,40 @@ export const Row = forwardRef<View, RowProps>(function Row(
 ) {
   const [focused, setFocused] = useState(false);
   const fg = focused ? '#fff' : danger ? colors.error : colors.textMid;
+  const zoom = useFocusScale(focused, 1.02);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      onFocus={() => {
-        setFocused(true);
-        onFocusChange?.(true);
-      }}
-      onBlur={() => {
-        setFocused(false);
-        onFocusChange?.(false);
-      }}
-      onPress={disabled ? undefined : onPress}
-      style={[styles.row, focused && styles.rowFocused, disabled && styles.disabled]}>
-      {icon ? (
-        <View style={[styles.iconBox, focused && styles.iconBoxFocused]}>
-          <Icon name={icon} size={px(42.5)} color={focused ? '#fff' : danger ? colors.error : colors.textMid} />
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+          onFocusChange?.(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onFocusChange?.(false);
+        }}
+        onPress={disabled ? undefined : onPress}
+        style={[styles.row, disabled && styles.disabled]}>
+        <FocusTint on={focused} inset={px(4)} style={styles.rowFocused} />
+        {icon ? (
+          <View style={[styles.iconBox, focused && styles.iconBoxFocused]}>
+            <Icon name={icon} size={px(42.5)} color={focused ? '#fff' : danger ? colors.error : colors.textMid} />
+          </View>
+        ) : null}
+        <View style={styles.rowText}>
+          <Text style={[styles.label, {color: fg}]}>{label}</Text>
+          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
-      ) : null}
-      <View style={styles.rowText}>
-        <Text style={[styles.label, {color: fg}]}>{label}</Text>
-        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-      </View>
-      {value !== undefined ? (
-        <Text style={[styles.value, focused && styles.valueFocused]} numberOfLines={1}>
-          {value}
-        </Text>
-      ) : null}
-      {nav ? <Icon name="chevronRight" size={px(28)} color={fg} /> : null}
-    </Pressable>
+        {value !== undefined ? (
+          <Text style={[styles.value, focused && styles.valueFocused]} numberOfLines={1}>
+            {value}
+          </Text>
+        ) : null}
+        {nav ? <Icon name="chevronRight" size={px(28)} color={fg} /> : null}
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -164,9 +169,10 @@ const styles = scaledStyles({
     backgroundColor: colors.surface2,
   },
   rowFocused: {
+    borderRadius: 28,
+    borderWidth: 4,
     borderColor: colors.primary,
     backgroundColor: 'rgba(124,106,247,0.18)',
-    transform: [{scale: 1.02}],
   },
   disabled: {opacity: 0.5},
   iconBox: {padding: 8, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.07)'},

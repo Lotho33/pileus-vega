@@ -6,6 +6,7 @@
 
 import React, {useMemo, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
+import {Presence} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Gradient} from '../components/Gradient';
 import type {CatalogItem, ContinueWatchingItem, DetailsResponse, MovieDetails, SeriesDetails} from '../gen/media';
@@ -254,7 +255,9 @@ export function MovieLayout({
             </Text>
           ) : null}
           {d?.cast?.length ? (
-            <Text style={[styles.cast, {fontSize: 16 * s, lineHeight: 16 * s * 1.4, marginTop: 6 * s}]} numberOfLines={2}>
+            <Text
+              style={[styles.cast, {fontSize: 16 * s, lineHeight: 16 * s * 1.4, marginTop: 6 * s}]}
+              numberOfLines={2}>
               {d.cast.slice(0, 5).join('  ·  ')}
             </Text>
           ) : null}
@@ -281,7 +284,9 @@ export function MovieLayout({
           />
         </View>
       ) : null}
-      {plotOpen ? <PlotDialog title={item.title} text={plot} facts={facts} onClose={closePlot} /> : null}
+      <Presence>
+        {plotOpen ? <PlotDialog title={item.title} text={plot} facts={facts} onClose={closePlot} /> : null}
+      </Presence>
       {download ? (
         <DownloadDialog
           pluginId={pluginId}

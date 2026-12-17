@@ -60,6 +60,7 @@ export function BootSplash({ready, onDone}: {ready: boolean; onDone: () => void}
   return (
     <View style={styles.root}>
       <Animated.View
+        collapsable={false}
         style={[
           styles.center,
           {
@@ -68,7 +69,9 @@ export function BootSplash({ready, onDone}: {ready: boolean; onDone: () => void}
           },
         ]}>
         <View style={{width: iconW + gap + wordmarkW, height: iconH}}>
-          <Animated.View style={[styles.icon, {opacity: iconFade, transform: [{scale: iconScale}]}]}>
+          <Animated.View
+            collapsable={false}
+            style={[styles.icon, {opacity: iconFade, transform: [{scale: iconScale}]}]}>
             <SvgXml xml={ICON_SVG} width={iconW} height={iconH} color={colors.textHigh} />
           </Animated.View>
           <View style={[styles.abs, {left: iconW + gap, top: (iconH - colH) / 2}]}>
@@ -81,7 +84,7 @@ export function BootSplash({ready, onDone}: {ready: boolean; onDone: () => void}
             </Reveal>
           </View>
         </View>
-        <Animated.View style={{marginTop: px(40), opacity: spinner}}>
+        <Animated.View collapsable={false} style={{marginTop: px(40), opacity: spinner}}>
           <Spinner size="large" />
         </Animated.View>
       </Animated.View>
@@ -107,8 +110,11 @@ function Reveal({
   const off = p.interpolate({inputRange: [0, 1], outputRange: [w, 0]});
   return (
     <Animated.View
+      collapsable={false}
       style={{width: w, height: h, overflow: 'hidden', transform: [{translateX: Animated.multiply(off, -1)}]}}>
-      <Animated.View style={{transform: [{translateX: off}]}}>{children}</Animated.View>
+      <Animated.View collapsable={false} style={{transform: [{translateX: off}]}}>
+        {children}
+      </Animated.View>
     </Animated.View>
   );
 }

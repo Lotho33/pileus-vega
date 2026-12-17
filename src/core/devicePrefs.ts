@@ -41,6 +41,11 @@ export function sanitize(raw: unknown): DevicePrefs {
 let cache: DevicePrefs = DEFAULTS;
 let loaded = false;
 
+/** The prefs if already loaded (they are, past start-up), else null. */
+export function loadedDevicePrefs(): DevicePrefs | null {
+  return loaded ? cache : null;
+}
+
 export async function loadDevicePrefs(): Promise<DevicePrefs> {
   if (!loaded) {
     try {

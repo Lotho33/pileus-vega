@@ -19,7 +19,7 @@ import {colors, scaledStyles} from '../theme';
 import {LandscapeCard, PosterCard} from './Cards';
 import type {HomeLayout} from './layout';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
-import {Spinner} from '../components/Spinner';
+import {FadeIn} from '../components/Motion';
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
@@ -163,7 +163,11 @@ function RecentChip({
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
-      style={[styles.chip, {paddingHorizontal: fontSize * 0.8, paddingVertical: fontSize * 0.4, gap: fontSize * 0.4}, focused && styles.chipOn]}>
+      style={[
+        styles.chip,
+        {paddingHorizontal: fontSize * 0.8, paddingVertical: fontSize * 0.4, gap: fontSize * 0.4},
+        focused && styles.chipOn,
+      ]}>
       <Icon name={icon} size={fontSize * 1.2} color={focused ? colors.textHigh : 'rgba(255,255,255,0.54)'} />
       <Text
         style={{fontSize, color: focused ? colors.textHigh : dim ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.8)'}}
@@ -187,7 +191,9 @@ function RecentRow({
 }) {
   return (
     <View style={styles.recent}>
-      <Text style={[styles.recentTitle, {fontSize: fontSize * 0.8, marginBottom: fontSize * 0.66}]}>RICERCHE RECENTI</Text>
+      <Text style={[styles.recentTitle, {fontSize: fontSize * 0.8, marginBottom: fontSize * 0.66}]}>
+        RICERCHE RECENTI
+      </Text>
       <View style={[styles.recentWrap, {gap: fontSize * 0.53}]}>
         {queries.map(q => (
           <RecentChip key={q} label={q} icon="history" fontSize={fontSize} onPress={() => onPick(q)} />
@@ -342,65 +348,68 @@ export function QuickSearch({
       {!open ? (
         <View style={{width: collapsedW}}>{bar}</View>
       ) : (
-        <TVFocusGuideView
-          style={[styles.panel, {width: expandedW, padding: pad}]}
-          trapFocusLeft
-          trapFocusRight
-          trapFocusUp
-          trapFocusDown>
-          <View style={[styles.barRow, {gap: barH * 0.16}]}>
-            <View style={styles.flex}>{bar}</View>
-            <SquareButton icon="tune" label="Ricerca completa" size={barH} onPress={openFull} />
-            <SquareButton icon="close" label="Chiudi ricerca" size={barH} onPress={onClose} />
-          </View>
-          <View style={{marginTop: L.H * (15 / 1080)}}>
-            <OnScreenKeyboard
-              value={query}
-              onChange={setQuery}
-              layout="search"
-              showEnter={false}
-              maxLength={80}
-              width={innerW}
-              keyHeight={L.H * (46 / 1080)}
-              takeFocus
-              focusToken={kbFocus}
-            />
-          </View>
-          <View style={{marginTop: L.H * (19.4 / 1080)}}>
-            {pending ? (
-              <Spinner style={{marginVertical: L.H * 0.02}} />
-            ) : results && results.length ? (
-              <>
-                <Results cards={results} variant={variant} width={innerW} maxCardH={L.H * 0.3} onOpen={openItem} />
-                {/* ←/→ stay put here (they used to jump back up into the row). */}
-                <TVFocusGuideView trapFocusLeft trapFocusRight>
-                  <SeeAllButton
-                    label={more > 0 ? `Vedi tutti i risultati (+${more})` : 'Vedi tutti i risultati'}
-                    fontSize={L.H * (30 / 1080)}
-                    onPress={openFull}
-                  />
-                </TVFocusGuideView>
-              </>
-            ) : results ? (
-              <Text style={[styles.empty, {fontSize: L.H * 0.02}]}>Nessun risultato per “{query.trim()}”</Text>
-            ) : !query && recent.length ? (
-              <RecentRow
-                queries={recent}
-                fontSize={L.H * (15 / 1080)}
-                onPick={q => {
-                  // Keyboard first: the chip is about to unmount.
-                  setKbFocus(n => n + 1);
-                  setQuery(q);
-                }}
-                onClear={() => {
-                  setKbFocus(n => n + 1);
-                  recentSearches.clear(plugin.pluginId);
-                  setRecent([]);
-                }}
+        // Opens out of the bar: a short fade, dropping in a touch.
+        <FadeIn dy={-L.H * 0.012} scaleFrom={0.97} duration={200} feature="quickSearch">
+          <TVFocusGuideView
+            style={[styles.panel, {width: expandedW, padding: pad}]}
+            trapFocusLeft
+            trapFocusRight
+            trapFocusUp
+            trapFocusDown>
+            <View style={[styles.barRow, {gap: barH * 0.16}]}>
+              <View style={styles.flex}>{bar}</View>
+              <SquareButton icon="tune" label="Ricerca completa" size={barH} onPress={openFull} />
+              <SquareButton icon="close" label="Chiudi ricerca" size={barH} onPress={onClose} />
+            </View>
+            <View style={{marginTop: L.H * (15 / 1080)}}>
+              <OnScreenKeyboard
+                value={query}
+                onChange={setQuery}
+                layout="search"
+                showEnter={false}
+                maxLength={80}
+                width={innerW}
+                keyHeight={L.H * (46 / 1080)}
+                takeFocus
+                focusToken={kbFocus}
               />
-            ) : null}
-          </View>
-        </TVFocusGuideView>
+            </View>
+            <View style={{marginTop: L.H * (19.4 / 1080)}}>
+              {/* No spinner: while a new query runs the previous results stay,
+                  slightly dimmed, and are replaced when the new ones land. */}
+              {pending && !(results && results.length) ? null : results && results.length ? (
+                <View style={pending ? styles.stale : null}>
+                  <Results cards={results} variant={variant} width={innerW} maxCardH={L.H * 0.3} onOpen={openItem} />
+                  {/* ←/→ stay put here (they used to jump back up into the row). */}
+                  <TVFocusGuideView trapFocusLeft trapFocusRight>
+                    <SeeAllButton
+                      label={more > 0 ? `Vedi tutti i risultati (+${more})` : 'Vedi tutti i risultati'}
+                      fontSize={L.H * (30 / 1080)}
+                      onPress={openFull}
+                    />
+                  </TVFocusGuideView>
+                </View>
+              ) : results ? (
+                <Text style={[styles.empty, {fontSize: L.H * 0.02}]}>Nessun risultato per “{query.trim()}”</Text>
+              ) : !query && recent.length ? (
+                <RecentRow
+                  queries={recent}
+                  fontSize={L.H * (15 / 1080)}
+                  onPick={q => {
+                    // Keyboard first: the chip is about to unmount.
+                    setKbFocus(n => n + 1);
+                    setQuery(q);
+                  }}
+                  onClear={() => {
+                    setKbFocus(n => n + 1);
+                    recentSearches.clear(plugin.pluginId);
+                    setRecent([]);
+                  }}
+                />
+              ) : null}
+            </View>
+          </TVFocusGuideView>
+        </FadeIn>
       )}
     </View>
   );
@@ -409,6 +418,7 @@ export function QuickSearch({
 const styles = scaledStyles({
   anchor: {position: 'absolute', left: 0, right: 0, alignItems: 'center'},
   panel: {borderRadius: 16, backgroundColor: 'rgba(16,16,24,0.95)'},
+  stale: {opacity: 0.55},
   barRow: {flexDirection: 'row', alignItems: 'center'},
   flex: {flex: 1},
   barOutline: {

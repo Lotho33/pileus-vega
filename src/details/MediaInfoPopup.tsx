@@ -8,7 +8,8 @@
 // window is 1080 tall, not 540 — draws them at the same size as Vega.
 
 import React, {useEffect, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Animated, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -44,24 +45,30 @@ export function CloseBar({onClose, hint = true}: {onClose: () => void; hint?: bo
   const ref = useRef<View>(null);
   const [focused, setFocused] = useState(false);
   useEffect(() => focusSoon(() => ref.current), []);
-  const color = focused ? LILAC : colors.textLow;
+  const color = focused ? colors.textHigh : colors.textMid;
+  const zoom = useFocusScale(focused, 1.04);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel="Chiudi"
-      hasTVPreferredFocus
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onClose}
-      style={[popupStyles.bar, focused && popupStyles.barOn]}>
-      <Icon name="close" size={px(20)} color={color} />
-      <Text style={[popupStyles.barText, {color}]}>CHIUDI</Text>
+    <View style={popupStyles.barRow}>
+      <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+        <Pressable
+          ref={ref}
+          accessibilityLabel="Chiudi"
+          hasTVPreferredFocus
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onPress={onClose}
+          style={popupStyles.pill}>
+          <FocusTint on={focused} inset={px(3)} style={popupStyles.pillOn} />
+          <Icon name="close" size={px(20)} color={color} />
+          <Text style={[popupStyles.barText, {color}]}>CHIUDI</Text>
+        </Pressable>
+      </Animated.View>
       {hint ? (
         <View style={popupStyles.key}>
           <Text style={popupStyles.keyText}>↑↓ scorri</Text>
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -80,19 +87,23 @@ function BarButton({
   const ref = useRef<View>(null);
   const [focused, setFocused] = useState(false);
   useEffect(() => (first ? focusSoon(() => ref.current) : undefined), [first]);
-  const color = focused ? LILAC : colors.textLow;
+  const color = focused ? colors.textHigh : colors.textMid;
+  const zoom = useFocusScale(focused, 1.04);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      hasTVPreferredFocus={first}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[popupStyles.bar, popupStyles.half, focused && popupStyles.barOn]}>
-      <Icon name={icon} size={px(20)} color={color} />
-      <Text style={[popupStyles.barText, {color}]}>{label.toUpperCase()}</Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={[popupStyles.half, {transform: [{scale: zoom}]}]}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        hasTVPreferredFocus={first}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={popupStyles.pill}>
+        <FocusTint on={focused} inset={px(3)} style={popupStyles.pillOn} />
+        <Icon name={icon} size={px(20)} color={color} />
+        <Text style={[popupStyles.barText, {color}]}>{label.toUpperCase()}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -104,7 +115,6 @@ function OpenBar({open, onClose}: {open: {label: string; icon: IconName; onPress
   return (
     <View style={popupStyles.barRow}>
       <BarButton first icon={open.icon} label={open.label} onPress={open.onPress} />
-      <View style={popupStyles.barDivider} />
       <BarButton icon="close" label="Chiudi" onPress={onClose} />
     </View>
   );
@@ -354,8 +364,31 @@ export const popupStyles = scaledStyles({
     borderTopColor: 'rgba(242,242,240,0.08)',
   },
   barOn: {backgroundColor: 'rgba(124,106,247,0.15)'},
-  barRow: {flexDirection: 'row', borderTopWidth: 2, borderTopColor: 'rgba(242,242,240,0.08)'},
-  half: {flex: 1, borderTopWidth: 0},
+  // The bottom bar's buttons as pills (the app's other buttons and menus),
+  // not flat halves of a strip.
+  barRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 24,
+    paddingHorizontal: 40,
+    paddingVertical: 24,
+    borderTopWidth: 2,
+    borderTopColor: 'rgba(242,242,240,0.08)',
+  },
+  half: {flex: 1},
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 22,
+    paddingHorizontal: 48,
+    borderRadius: 999,
+    borderWidth: 3,
+    borderColor: 'rgba(242,242,240,0.16)',
+    backgroundColor: 'rgba(242,242,240,0.05)',
+  },
+  pillOn: {borderRadius: 999, borderWidth: 3, borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.28)'},
   barDivider: {width: 2, backgroundColor: 'rgba(242,242,240,0.08)'},
   barText: {fontSize: 18, fontWeight: '700', letterSpacing: 3, marginLeft: 20},
   key: {

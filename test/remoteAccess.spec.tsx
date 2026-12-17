@@ -68,6 +68,7 @@ describe('remote access request on the TV', () => {
     expect(mockAnswer).toHaveBeenLastCalledWith('phone-2', false);
     expect(mockAnswer).toHaveBeenCalledTimes(2);
     expect(remoteAccessAsking()).toBe(false);
+    act(() => jest.advanceTimersByTime(500)); // the fade-out
     expect(r.toJSON()).toBeNull();
   });
 
@@ -81,6 +82,7 @@ describe('remote access request on the TV', () => {
       mockBacks[mockBacks.length - 1]();
     });
     expect(mockAnswer).toHaveBeenLastCalledWith('phone-3', false);
+    act(() => jest.advanceTimersByTime(500)); // the fade-out
     expect(r.toJSON()).toBeNull();
   });
 
@@ -93,8 +95,27 @@ describe('remote access request on the TV', () => {
     act(() => jest.advanceTimersByTime(59000));
     expect(r.toJSON()).not.toBeNull();
     act(() => jest.advanceTimersByTime(2000));
+    act(() => jest.advanceTimersByTime(500)); // the fade-out
     expect(r.toJSON()).toBeNull();
     expect(mockAnswer).not.toHaveBeenCalled();
     expect(remoteAccessAsking()).toBe(false);
+  });
+});
+
+describe('remote text', () => {
+  it('goes to the newest search open, back to the older one when it closes', () => {
+    const {attachRemoteText, detachRemoteText} = require('../src/core/remote');
+    const quick: string[] = [];
+    const full: string[] = [];
+    const q = (t: string) => quick.push(t);
+    const f = (t: string) => full.push(t);
+    attachRemoteText(q);
+    attachRemoteText(f);
+    applyRemoteCommand(RemoteCommand.fromPartial({text: 'one piece'}));
+    detachRemoteText(f);
+    applyRemoteCommand(RemoteCommand.fromPartial({text: 'naruto'}));
+    detachRemoteText(q);
+    expect(full).toEqual(['one piece']);
+    expect(quick).toEqual(['naruto']);
   });
 });

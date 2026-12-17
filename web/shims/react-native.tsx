@@ -268,6 +268,12 @@ function renderPressable(props: any, ref: any) {
   if (props.onLongPress) {
     props = withLongPress(props);
   }
+  // RNW's Pressable ignores `focusable` (tabIndex 0 unless disabled): the
+  // side nav, kept mounted off-screen while closed with focusable={false},
+  // took the focus on ← with nothing visible.
+  if (props.focusable === false && props.tabIndex === undefined) {
+    props = {...props, tabIndex: -1};
+  }
   const {style, children} = props;
   // The gap is read from the idle state; Pressable styles here only change
   // colours and borders with focus, never the layout.

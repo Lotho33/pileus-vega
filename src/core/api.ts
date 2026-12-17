@@ -23,6 +23,16 @@ export interface ServerInfo {
   setup_done: boolean;
 }
 
+interface DetailsEntry {
+  at: number;
+  promise: Promise<media.DetailsResponse>;
+  value?: media.DetailsResponse;
+}
+/** Long enough to cover focus → OK → page; short enough not to go stale. */
+const DETAILS_TTL_MS = 60_000;
+const DETAILS_MAX = 24;
+const detailsCache = new Map<string, DetailsEntry>();
+
 class Credentials {
   jwt = '';
   profileId = '';
@@ -286,7 +296,49 @@ export class Mycelium {
     );
   }
 
-  async getDetails(pluginId: string, mediaId: string) {
+  /**
+   * GetDetails, shared for a short while: the home asks for it as soon as a
+   * card settles under the focus (prefetchDetails), so the details page
+   * opens already filled instead of on a skeleton for 0.2-2 s.
+   */
+  getDetails(pluginId: string, mediaId: string): Promise<media.DetailsResponse> {
+    const key = pluginId + '\u0000' + mediaId;
+    const hit = detailsCache.get(key);
+    if (hit && Date.now() - hit.at < DETAILS_TTL_MS) {
+      return hit.promise;
+    }
+    const entry: DetailsEntry = {at: Date.now(), promise: this.fetchDetails(pluginId, mediaId)};
+    entry.promise.then(
+      r => {
+        entry.value = r;
+      },
+      () => {
+        if (detailsCache.get(key) === entry) {
+          detailsCache.delete(key);
+        }
+      },
+    );
+    if (detailsCache.size >= DETAILS_MAX) {
+      detailsCache.delete(detailsCache.keys().next().value as string);
+    }
+    detailsCache.set(key, entry);
+    return entry.promise;
+  }
+
+  /** Starts GetDetails in the background; errors are the page's to show. */
+  prefetchDetails(pluginId: string, mediaId: string) {
+    if (pluginId && mediaId) {
+      this.getDetails(pluginId, mediaId).catch(() => {});
+    }
+  }
+
+  /** The details already here (fresh), for a first render without a skeleton. */
+  cachedDetails(pluginId: string, mediaId: string): media.DetailsResponse | null {
+    const hit = detailsCache.get(pluginId + '\u0000' + mediaId);
+    return hit?.value && Date.now() - hit.at < DETAILS_TTL_MS ? hit.value : null;
+  }
+
+  private async fetchDetails(pluginId: string, mediaId: string) {
     const r = await this.rpc.unary(M + 'GetDetails', media.DetailsRequest, media.DetailsResponse, {pluginId, mediaId});
     if (r.series) {
       noteNumbering(pluginId, mediaId, r.series.episodeNumbering);

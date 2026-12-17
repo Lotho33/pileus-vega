@@ -50,6 +50,9 @@ export interface RelatedEntry {
   poster: string;
   /** SEQUEL / PREQUEL / … (AniList relations), '' for "similar". */
   rel: string;
+  /** Audio languages and subtitles, as on the catalog cards ('' if unknown). */
+  lang: string;
+  subs: string;
 }
 
 const REL_LABEL: Record<string, string> = {
@@ -79,6 +82,8 @@ function parseList(raw: string | undefined): RelatedEntry[] {
         title: String(x.title ?? ''),
         poster: String(x.poster ?? ''),
         rel: String(x.rel ?? ''),
+        lang: String(x.lang ?? ''),
+        subs: String(x.subs ?? ''),
       }));
   } catch {
     return [];
@@ -86,7 +91,10 @@ function parseList(raw: string | undefined): RelatedEntry[] {
 }
 
 /** The two sources of the details footer: extra.related and extra.similar. */
-export function relatedLists(extra: {[k: string]: string} | undefined): {related: RelatedEntry[]; similar: RelatedEntry[]} {
+export function relatedLists(extra: {[k: string]: string} | undefined): {
+  related: RelatedEntry[];
+  similar: RelatedEntry[];
+} {
   return {related: parseList(extra?.related), similar: parseList(extra?.similar)};
 }
 

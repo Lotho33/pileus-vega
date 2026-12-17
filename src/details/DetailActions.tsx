@@ -39,9 +39,7 @@ export function MyListChip({
       label={saved ? 'Nella mia lista' : 'La mia lista'}
       onFocusChange={onFocusChange}
       onPress={() =>
-        myList
-          .toggle(myListItemFromDetails(pluginId, item, details, mediaType))
-          .then(r => onToast(myListMessage(r)))
+        myList.toggle(myListItemFromDetails(pluginId, item, details, mediaType)).then(r => onToast(myListMessage(r)))
       }
     />
   );

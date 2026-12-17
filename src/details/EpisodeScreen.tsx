@@ -8,7 +8,7 @@
 
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Image, StyleSheet, View} from 'react-native';
-import {DetailsSkeleton} from '../components/Skeleton';
+import {DetailsLoading} from './Reveal';
 import {Text} from '../components/Text';
 import {mycelium} from '../core/api';
 import {numberingOf} from '../core/episodeNumbering';
@@ -189,7 +189,7 @@ export function EpisodeScreen({
         <BackButton s={u} onPress={onBack} />
       </View>
       {!item && !failed ? (
-        <DetailsSkeleton W={W} H={H} />
+        <DetailsLoading />
       ) : (
         <View style={[styles.main, {paddingHorizontal: hPad, paddingTop: 40 * s, gap: 40 * s}]}>
           <View style={[styles.still, {width: stillW, height: (stillW * 9) / 16}]}>

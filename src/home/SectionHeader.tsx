@@ -66,6 +66,7 @@ export function SectionHeader({
             ]}
           />
           <Animated.View
+            collapsable={false}
             style={[styles.dot, {width: dot, height: dot, borderRadius: dot / 2, transform: [{translateY: y}]}]}
           />
         </View>

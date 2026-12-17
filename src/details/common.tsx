@@ -1,14 +1,15 @@
 // Pieces shared by the details layouts (pileus-player details_common.dart).
 
-import React, {forwardRef, useState} from 'react';
-import {Dimensions, Image, Pressable, StyleSheet, View} from 'react-native';
+import React, {createContext, forwardRef, useContext, useEffect, useState} from 'react';
+import {Animated, Dimensions, Image, Pressable, StyleSheet, View} from 'react-native';
+import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Gradient, GradientName} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
 import {Rating} from '../components/Rating';
 import {EPISODE_KIND_COLOR} from '../core/episodeKind';
 import {backdropSrc, posterSrc} from '../core/images';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 
 // Ratios of the 1920×1080 canvas, same numbers as details_common.dart.
 export const detailsVPadRatio = 12 / 1080;
@@ -30,7 +31,20 @@ export function contentScale(H: number, hasFooter: boolean, floor = 0.55): numbe
   return (H / 540) * units;
 }
 
+/**
+ * Called once the page's backdrop is on screen (or can't be): the details
+ * page keeps its loading cover until then, so the page shows up whole
+ * instead of the text first and the picture after.
+ */
+export const DetailsReady = createContext<() => void>(() => {});
+
 export function Backdrop({url, W, shade}: {url: string; W: number; shade: GradientName}) {
+  const ready = useContext(DetailsReady);
+  useEffect(() => {
+    if (!url) {
+      ready();
+    }
+  }, [url, ready]);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {url ? (
@@ -40,6 +54,8 @@ export function Backdrop({url, W, shade}: {url: string; W: number; shade: Gradie
           source={{uri: backdropSrc(url, Math.round(W), true)}}
           style={[StyleSheet.absoluteFill, {width: W, height: Dimensions.get('window').height}]}
           resizeMode="cover"
+          onLoad={ready}
+          onError={ready}
         />
       ) : null}
       <Gradient name={shade} direction="toBottom" />
@@ -56,7 +72,8 @@ export const BackButton = forwardRef<View, {s: number; onPress: () => void}>(fun
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
-      style={[styles.back, {paddingHorizontal: 16 * s, paddingVertical: 8 * s}, focused && styles.backFocused]}>
+      style={[styles.back, {paddingHorizontal: 16 * s, paddingVertical: 8 * s}]}>
+      <FocusTint on={focused} inset={px(2)} style={styles.backFocused} />
       <Icon name="back" size={24 * s} color={focused ? colors.textHigh : colors.textMid} />
       <Text style={[styles.backText, {fontSize: 18 * s}, focused && styles.textOn]}>Indietro</Text>
     </Pressable>
@@ -119,9 +136,7 @@ export function MetaRow({
   const fs = 18 * s;
   return (
     <View style={styles.meta}>
-      {rating > 0 ? (
-        <Rating value={rating} fs={fs} textStyle={styles.metaMid} />
-      ) : null}
+      {rating > 0 ? <Rating value={rating} fs={fs} textStyle={styles.metaMid} /> : null}
       {year > 0 ? <Text style={[styles.metaLow, {fontSize: fs}]}>{year}</Text> : null}
       {runtime ? <Text style={[styles.metaLow, {fontSize: fs}]}>{runtime}</Text> : null}
       {extra ? <Text style={[styles.metaLow, {fontSize: fs}]}>{extra}</Text> : null}
@@ -140,24 +155,24 @@ export const PrimaryAction = forwardRef<
   {label: string; icon: IconName; s: number; preferred?: boolean; onPress: () => void}
 >(function PrimaryAction({label, icon, s, preferred, onPress}, ref) {
   const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.05);
   return (
-    <Pressable
-      ref={ref}
-      hasTVPreferredFocus={preferred}
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.action,
-        {paddingHorizontal: 28 * s, paddingVertical: 14 * s, gap: 10 * s},
-        focused && styles.actionFocused,
-      ]}>
-      <Icon name={icon} size={26 * s} color={focused ? colors.bg : colors.textHigh} />
-      <Text style={[styles.actionText, {fontSize: 20 * s}, focused && styles.actionTextFocused]} numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={[styles.actionWrap, {transform: [{scale: zoom}]}]}>
+      <Pressable
+        ref={ref}
+        hasTVPreferredFocus={preferred}
+        accessibilityLabel={label}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.action, {paddingHorizontal: 28 * s, paddingVertical: 14 * s, gap: 10 * s}]}>
+        <FocusTint on={focused} inset={px(2)} style={styles.actionFocused} />
+        <Icon name={icon} size={26 * s} color={focused ? colors.bg : colors.textHigh} />
+        <Text style={[styles.actionText, {fontSize: 20 * s}, focused && styles.actionTextFocused]} numberOfLines={1}>
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -172,7 +187,12 @@ const styles = scaledStyles({
     borderColor: 'transparent',
     backgroundColor: 'rgba(0,0,0,0.35)',
   },
-  backFocused: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.25)'},
+  backFocused: {
+    borderColor: colors.primary,
+    backgroundColor: 'rgba(124,106,247,0.25)',
+    borderWidth: 2,
+    borderRadius: 24,
+  },
   backText: {color: colors.textMid, fontWeight: '600'},
   textOn: {color: colors.textHigh},
   poster: {
@@ -205,7 +225,8 @@ const styles = scaledStyles({
     borderColor: 'transparent',
     backgroundColor: colors.primary,
   },
-  actionFocused: {backgroundColor: colors.textHigh, borderColor: colors.textHigh, transform: [{scale: 1.05}]},
+  actionWrap: {alignSelf: 'flex-start'},
+  actionFocused: {backgroundColor: colors.textHigh, borderColor: colors.textHigh, borderWidth: 2, borderRadius: 12},
   actionText: {color: colors.textHigh, fontWeight: '700'},
   actionTextFocused: {color: colors.bg},
 });

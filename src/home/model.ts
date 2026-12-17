@@ -11,6 +11,9 @@ import type {EpisodeNav} from '../player/episodes';
 
 export interface HeroItem {
   key: string;
+  /** Set by a ←/→ move: the text dissolves in (not on ↑/↓, where the row
+   *  is being built at the same time and the fade stuttered). */
+  metaFade?: boolean;
   title: string;
   logo: string;
   /** The logo's measurements (halo, proportions); absent until measured. */
@@ -147,7 +150,12 @@ function whenShort(e: {[k: string]: string}): string {
  * [noHeroBackground]: the catalog's disable_hero_background — its cards
  * leave the home's full-bleed fanart empty (shell.dart _heroBackgroundDisabled).
  */
-export function catalogCard(pluginId: string, i: CatalogItem, variant: CardVariant, noHeroBackground = false): CardModel {
+export function catalogCard(
+  pluginId: string,
+  i: CatalogItem,
+  variant: CardVariant,
+  noHeroBackground = false,
+): CardModel {
   const e = i.extra ?? {};
   const isLiveNow = e.is_live === 'true' || e.is_live === '1';
   const wide = variant !== 'poster';
@@ -263,8 +271,7 @@ export function cwCard(i: ContinueWatchingItem): CardModel {
     image: i.poster,
     overline,
     progress,
-    progressLabel:
-      i.totalTime > 0 ? `${clock(i.progressTime)} · ${remaining(i.totalTime - i.progressTime)}` : '',
+    progressLabel: i.totalTime > 0 ? `${clock(i.progressTime)} · ${remaining(i.totalTime - i.progressTime)}` : '',
     badge: '',
     // "Nuovo episodio": the series got one since this profile last watched it.
     flag: cardBadgeLabel(i.badge),

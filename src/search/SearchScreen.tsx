@@ -24,7 +24,9 @@ import {errorText} from '../state/auth';
 import {colors, px, scaledStyles} from '../theme';
 import {FilterPanel} from './FilterPanel';
 import {ActiveFilters, optionLabel, setFilter} from './filters';
+import {RowSkeleton} from '../components/Skeleton';
 import {Spinner} from '../components/Spinner';
+import {attachRemoteText, detachRemoteText} from '../core/remote';
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
@@ -85,34 +87,33 @@ const SquareButton = forwardRef<
   );
 });
 
-const ActiveChip = forwardRef<
-  View,
-  {label: string; onFocus: () => void; onBlur: () => void; onRemove: () => void}
->(function ActiveChip({label, onFocus, onBlur, onRemove}, ref) {
-  const [focused, setFocused] = useState(false);
-  return (
-    // ↑/↓ are the screen's (view.dart: ↑ filter button, ↓ keyboard); ←/→
-    // between chips stay native.
-    <TVFocusGuideView trapFocusUp trapFocusDown>
-      <Pressable
-        ref={ref}
-        accessibilityLabel={`Rimuovi ${label}`}
-        onFocus={() => {
-          setFocused(true);
-          onFocus();
-        }}
-        onBlur={() => {
-          setFocused(false);
-          onBlur();
-        }}
-        onPress={onRemove}
-        style={[styles.activeChip, focused && styles.activeChipFocused]}>
-        <Text style={styles.activeChipText}>{label}</Text>
-        <Icon name="close" size={px(20)} color={colors.textMid} />
-      </Pressable>
-    </TVFocusGuideView>
-  );
-});
+const ActiveChip = forwardRef<View, {label: string; onFocus: () => void; onBlur: () => void; onRemove: () => void}>(
+  function ActiveChip({label, onFocus, onBlur, onRemove}, ref) {
+    const [focused, setFocused] = useState(false);
+    return (
+      // ↑/↓ are the screen's (view.dart: ↑ filter button, ↓ keyboard); ←/→
+      // between chips stay native.
+      <TVFocusGuideView trapFocusUp trapFocusDown>
+        <Pressable
+          ref={ref}
+          accessibilityLabel={`Rimuovi ${label}`}
+          onFocus={() => {
+            setFocused(true);
+            onFocus();
+          }}
+          onBlur={() => {
+            setFocused(false);
+            onBlur();
+          }}
+          onPress={onRemove}
+          style={[styles.activeChip, focused && styles.activeChipFocused]}>
+          <Text style={styles.activeChipText}>{label}</Text>
+          <Icon name="close" size={px(20)} color={colors.textMid} />
+        </Pressable>
+      </TVFocusGuideView>
+    );
+  },
+);
 
 function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
   const h = card.hero;
@@ -174,6 +175,13 @@ export function SearchScreen({
   const label = plugin.name || plugin.pluginId;
 
   const [query, setQuery] = useState(initialQuery);
+  // Text typed on a phone's remote lands here while this screen is open
+  // (over the quick search, which gets it back on close).
+  useEffect(() => {
+    const sink = (t: string) => setQuery(t);
+    attachRemoteText(sink);
+    return () => detachRemoteText(sink);
+  }, []);
   const [active, setActive] = useState<ActiveFilters>({});
   const [filters, setFilters] = useState<SearchFilter[]>([]);
   const [filtersStatus, setFiltersStatus] = useState<FiltersStatus>('loading');
@@ -477,7 +485,12 @@ export function SearchScreen({
 
       <View style={styles.results}>
         {loading && !cards.length ? (
-          <Spinner size="large" style={styles.center} />
+          // The row's own shape, like a home row loading: no spinner, and
+          // the cards land where the boxes were (CarouselRow then fades
+          // them in once their covers are there).
+          <View style={{marginTop: H * 0.01}}>
+            <RowSkeleton L={L} variant={results?.variant ?? 'poster'} />
+          </View>
         ) : error ? (
           <View style={styles.center}>
             <Text style={styles.promptTitle}>Ricerca non riuscita.</Text>

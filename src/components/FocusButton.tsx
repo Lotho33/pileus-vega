@@ -1,5 +1,6 @@
 import React, {forwardRef, useState} from 'react';
-import {Pressable, StyleProp, View, ViewStyle} from 'react-native';
+import {Animated, Pressable, StyleProp, View, ViewStyle} from 'react-native';
+import {useFocusScale} from './Motion';
 import {Text} from './Text';
 import {colors, font, scaledStyles, space} from '../theme';
 import {Spinner} from './Spinner';
@@ -20,32 +21,33 @@ export const FocusButton = forwardRef<View, Props>(function FocusButton(
   ref,
 ) {
   const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.06);
   return (
-    <Pressable
-      ref={ref}
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled || busy}
-      hasTVPreferredFocus={hasTVPreferredFocus}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.base,
-        primary && styles.primary,
-        focused && styles.focused,
-        (disabled || busy) && styles.disabled,
-        style,
-      ]}>
-      {busy ? (
-        <Spinner color={colors.textHigh} />
-      ) : (
-        <Text style={[styles.label, focused && styles.labelFocused]}>
-          {label}
-        </Text>
-      )}
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={disabled || busy}
+        hasTVPreferredFocus={hasTVPreferredFocus}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[
+          styles.base,
+          primary && styles.primary,
+          focused && styles.focused,
+          (disabled || busy) && styles.disabled,
+          style,
+        ]}>
+        {busy ? (
+          <Spinner color={colors.textHigh} />
+        ) : (
+          <Text style={[styles.label, focused && styles.labelFocused]}>{label}</Text>
+        )}
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -64,7 +66,6 @@ const styles = scaledStyles({
   primary: {backgroundColor: colors.primary},
   focused: {
     borderColor: colors.textHigh,
-    transform: [{scale: 1.06}],
   },
   disabled: {opacity: 0.5},
   label: {color: colors.textMid, fontSize: font.body, fontWeight: '600'},

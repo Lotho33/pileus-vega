@@ -3,7 +3,8 @@
 // source otherwise (watch_button.dart / episode_popup.dart).
 
 import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
-import {Pressable, View} from 'react-native';
+import {Animated, Pressable, View} from 'react-native';
+import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
@@ -72,29 +73,36 @@ export const PlayButton = forwardRef<
 >(function PlayButton({label, primary, compact, icon = 'play', onPress}, ref) {
   const [focused, setFocused] = useState(false);
   const lit = focused || !!primary;
+  const zoom = useFocusScale(focused, 1.05);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.btn,
-        compact
-          ? [styles.popupBtn, primary && styles.popupPrimary, focused && styles.popupFocused]
-          : [styles.bigBtn, primary && styles.bigPrimary, focused && styles.bigFocused],
-      ]}>
-      <Icon name={icon} size={px(compact ? 20 : 24)} color={compact && !lit ? colors.textMid : colors.textHigh} />
-      <Text
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
         style={[
-          compact ? styles.popupText : styles.bigText,
-          {color: compact && !lit ? colors.textMid : colors.textHigh},
-        ]}
-        numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
+          styles.btn,
+          compact ? [styles.popupBtn, primary && styles.popupPrimary] : [styles.bigBtn, primary && styles.bigPrimary],
+        ]}>
+        {/* The focused fill and white edge fade in over the button's own. */}
+        <FocusTint
+          on={focused}
+          inset={px(compact ? 3 : 2)}
+          style={[compact ? styles.popupFocused : styles.bigFocused, styles.tintShape]}
+        />
+        <Icon name={icon} size={px(compact ? 20 : 24)} color={compact && !lit ? colors.textMid : colors.textHigh} />
+        <Text
+          style={[
+            compact ? styles.popupText : styles.bigText,
+            {color: compact && !lit ? colors.textMid : colors.textHigh},
+          ]}
+          numberOfLines={1}>
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -110,23 +118,27 @@ export const ActionChip = forwardRef<
 >(function ActionChip({icon, label, onPress, onFocusChange}, ref) {
   const [focused, setFocused] = useState(false);
   const color = focused ? colors.textHigh : colors.textMid;
+  const zoom = useFocusScale(focused, 1.05);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      onFocus={() => {
-        setFocused(true);
-        onFocusChange?.(true);
-      }}
-      onBlur={() => {
-        setFocused(false);
-        onFocusChange?.(false);
-      }}
-      onPress={onPress}
-      style={[styles.chip, focused && styles.chipFocused]}>
-      <Icon name={icon} size={px(20)} color={color} />
-      <Text style={[styles.chipText, {color}]}>{label}</Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+          onFocusChange?.(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onFocusChange?.(false);
+        }}
+        onPress={onPress}
+        style={styles.chip}>
+        <FocusTint on={focused} inset={px(2)} style={[styles.chipFocused, styles.tintShape]} />
+        <Icon name={icon} size={px(20)} color={color} />
+        <Text style={[styles.chipText, {color}]}>{label}</Text>
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -288,7 +300,7 @@ const styles = scaledStyles({
   // The main pick (single "Guarda", the preferred language, "Riprendi")
   // tinted even unfocused, as the popups' buttons are.
   bigPrimary: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.55)'},
-  bigFocused: {backgroundColor: colors.primary, borderColor: '#fff'},
+  bigFocused: {backgroundColor: colors.primary, borderColor: '#fff', borderWidth: 2},
   bigText: {fontSize: 20, fontWeight: '700'},
   // PopupPlayButton: padding 24/12; the preferred language tinted primary,
   // the others white 12%; focused: primary with a white border.
@@ -304,13 +316,8 @@ const styles = scaledStyles({
   popupPrimary: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.55)'},
   // The focus edge is 1 thicker: taken off the padding, so the button keeps
   // its size and the ones beside it don't move.
-  popupFocused: {
-    borderWidth: 4,
-    paddingHorizontal: 23,
-    paddingVertical: 11,
-    borderColor: '#fff',
-    backgroundColor: colors.primary,
-  },
+  popupFocused: {borderWidth: 4, borderColor: '#fff', backgroundColor: colors.primary},
+  tintShape: {borderRadius: 16},
   popupText: {fontSize: 15, fontWeight: '600'},
   // Secondary: clearly smaller than the watch/language buttons beside
   // them, so the eye goes to what plays first.
@@ -324,7 +331,7 @@ const styles = scaledStyles({
     borderWidth: 2,
     borderColor: colors.textLow,
   },
-  chipFocused: {backgroundColor: colors.primary, borderColor: colors.primary},
+  chipFocused: {backgroundColor: colors.primary, borderColor: colors.primary, borderWidth: 2},
   chipText: {fontSize: 16, fontWeight: '600'},
   // 11 type, w700, letterSpacing 1.5 units, 12 units above the buttons.
   header: {color: colors.textLow, fontSize: 16, fontWeight: '700', letterSpacing: 3, marginBottom: 24},

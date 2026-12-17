@@ -8,7 +8,9 @@ import {languageBadges} from '../core/language';
 import {episodeKindLabel} from '../core/episodeKind';
 import {MetaWithKind} from '../components/MetaWithKind';
 import React, {forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Animated, Easing, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FocusTint, Presence, useFocusScale} from '../components/Motion';
+import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
@@ -60,39 +62,67 @@ const HOLD_REPEAT_MS = 400;
 // text 12 (bold when selected, same size), padding 12/6, radius 28, outline
 // 1.5. Selected: filled primary; focused: primary 30% with a primary outline.
 const SeasonPill = memo(
-  forwardRef<View, {label: string; selected: boolean; k: number; onPress: () => void}>(function SeasonPill(
-    {label, selected, k, onPress},
-    ref,
-  ) {
+  forwardRef<
+    View,
+    {label: string; selected: boolean; k: number; onPress: () => void; onFocused?: (x: number, w: number) => void}
+  >(function SeasonPill({label, selected, k, onPress, onFocused}, ref) {
     const [focused, setFocused] = useState(false);
+    const box = useRef({x: 0, w: 0});
+    const zoom = useFocusScale(focused, 1.05);
     return (
-      <Pressable
-        ref={ref}
-        accessibilityLabel={label}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onPress={onPress}
-        style={[
-          styles.pill,
-          // A fixed height, the label centred in it: the selected pill's
-          // bigger bold type made it taller and its label sat lower.
-          {paddingHorizontal: 12 * k, height: 12 * k * 1.35 + 12 * k, borderRadius: 28 * k, borderWidth: 1.5 * k},
-          selected ? styles.pillSelected : focused ? styles.pillFocused : null,
-        ]}>
-        <Text
+      // The pill's place in the strip is the wrapper's (the Pressable sits
+      // at 0 inside it); the wrapper carries the eased focus zoom too.
+      <Animated.View
+        collapsable={false}
+        style={{transform: [{scale: zoom}]}}
+        onLayout={e => {
+          box.current = {x: e.nativeEvent.layout.x, w: e.nativeEvent.layout.width};
+        }}>
+        <Pressable
+          ref={ref}
+          accessibilityLabel={label}
+          onFocus={() => {
+            setFocused(true);
+            onFocused?.(box.current.x, box.current.w);
+          }}
+          onBlur={() => setFocused(false)}
+          onPress={onPress}
           style={[
-            styles.pillText,
-            {fontSize: 12 * k, lineHeight: 12 * k * 1.35},
-            (selected || focused) && styles.textOn,
-            selected && styles.pillTextSelected,
-          ]}
-          numberOfLines={1}>
-          {label}
-        </Text>
-      </Pressable>
+            styles.pill,
+            // A fixed height, the label centred in it: the selected pill's
+            // bigger bold type made it taller and its label sat lower.
+            {paddingHorizontal: 12 * k, height: 12 * k * 1.35 + 12 * k, borderRadius: 28 * k, borderWidth: 1.5 * k},
+            selected ? styles.pillSelected : null,
+          ]}>
+          {selected ? null : (
+            <FocusTint
+              on={focused}
+              inset={1.5 * k}
+              style={[styles.pillFocused, {borderRadius: 28 * k, borderWidth: 1.5 * k}]}
+            />
+          )}
+          <Text
+            style={[
+              styles.pillText,
+              {fontSize: 12 * k, lineHeight: 12 * k * 1.35},
+              (selected || focused) && styles.textOn,
+              selected && styles.pillTextSelected,
+            ]}
+            numberOfLines={1}>
+            {label}
+          </Text>
+        </Pressable>
+      </Animated.View>
     );
   }),
 );
+
+interface EpisodeApi {
+  focus: (index: number) => void;
+  blur: () => void;
+  press: (index: number) => void;
+  setRef: (index: number, v: View | null) => void;
+}
 
 const EpisodeRow = memo(
   forwardRef<
@@ -101,18 +131,20 @@ const EpisodeRow = memo(
       ep: EpisodeInfo;
       height: number;
       s: number;
-      hidden: boolean;
       /** The height the text is sized for (≤ height). */
       textH: number;
-      onFocus: () => void;
-      onBlur: () => void;
-      onPress: () => void;
+      index: number;
+      /** Same object on every render (see epApi): a step redraws no row. */
+      api: EpisodeApi;
     }
   >(
-    // `hidden`: outside the 5-row window. Still mounted and focusable (the
-    // window follows focus), just not drawn, so no row peeks past the clip.
-    function EpisodeRow({ep, height, textH, s, hidden, onFocus, onBlur, onPress}, ref) {
+    // Every row stays drawn: the window glides over them and its clip cuts
+    // the ones at its edges, so the row leaving is seen going.
+    function EpisodeRow({ep, height, textH, s, index, api}, ref) {
       const [focused, setFocused] = useState(false);
+      const onFocus = () => api.focus(index);
+      const onBlur = () => api.blur();
+      const onPress = () => api.press(index);
       const n = ep.episodeNumber > 0 ? ep.episodeNumber : null;
       // This episode's own language versions, when the plugin says.
       const badges = languageBadges(ep.extra?.lang);
@@ -133,7 +165,7 @@ const EpisodeRow = memo(
             onBlur();
           }}
           onPress={onPress}
-          style={[styles.ep, {height: height - 6}, rowGap.ep, focused && styles.epFocused, hidden && styles.dimOut]}>
+          style={[styles.ep, {height: height - 6}, rowGap.ep, focused && styles.epFocused]}>
           <Text
             style={[
               styles.epNum,
@@ -171,7 +203,11 @@ const EpisodeRow = memo(
               {badge.label}
             </Text>
           ))}
-          <Icon name="chevronRight" size={Math.min(30, titleFs * 1.3)} color={focused ? colors.textHigh : colors.textLow} />
+          <Icon
+            name="chevronRight"
+            size={Math.min(30, titleFs * 1.3)}
+            color={focused ? colors.textHigh : colors.textLow}
+          />
         </Pressable>
       );
     },
@@ -387,6 +423,47 @@ export function SeriesLayout({
   };
   const inEpisodes = useRef(false);
   const epFocusAt = useRef(0);
+  // What the rows do, read through a ref so every row gets the same object
+  // on every render: a step re-renders the list header, not 5…100 rows
+  // (the held ↓ fell behind and skipped episodes when every row redrew).
+  const epLive = useRef({episodes, gate});
+  epLive.current = {episodes, gate};
+  const [epApi] = useState<EpisodeApi>(() => ({
+    focus: i => {
+      inEpisodes.current = true;
+      epFocusAt.current = Date.now();
+      if (epLive.current.gate()) {
+        return;
+      }
+      lastEp.current = i;
+      setStart(st => episodeWindow(st, i, PAGE, epLive.current.episodes.length));
+    },
+    blur: () => {
+      inEpisodes.current = false;
+    },
+    press: i => {
+      const ep = epLive.current.episodes[i];
+      if (ep) {
+        setPopup(ep);
+      }
+    },
+    setRef: (i, v) => {
+      if (v) {
+        epRefs.current.set(i, v);
+      } else {
+        epRefs.current.delete(i);
+      }
+    },
+  }));
+  const refSetters = useRef(new Map<number, (v: View | null) => void>());
+  const epRefSetters = (i: number) => {
+    let f = refSetters.current.get(i);
+    if (!f) {
+      f = (v: View | null) => epApi.setRef(i, v);
+      refSetters.current.set(i, f);
+    }
+    return f;
+  };
   const lastVertical = useRef({at: 0, repeat: false});
   useTVEventHandler(evt => {
     // ↓ from "La mia lista" / "Trailer" goes to the related row below (as on
@@ -448,6 +525,29 @@ export function SeriesLayout({
   // page.dart: the pills row (season_pill.dart's own sizes, with headroom
   // for the selected pill's bigger type) and the episode header row.
   const pillsH = (12 + 12 * 1.35) * k + 8;
+  // The focused season pill always whole on screen, with a bit of the next
+  // one showing. Vega's scroller follows focus on its own; the Samsung
+  // browser's didn't, and the last pill stayed cut off at the right edge.
+  const pillsScroll = useRef<ScrollView>(null);
+  const pillsView = useRef({x: 0, w: 0});
+  const showPill = useCallback(
+    (x: number, w: number) => {
+      const v = pillsView.current;
+      const peek = 24 * k;
+      let to = v.x;
+      if (x + w + peek > v.x + v.w) {
+        to = x + w + peek - v.w;
+      } else if (x - peek < v.x) {
+        to = x - peek;
+      }
+      to = Math.max(0, to);
+      if (v.w > 0 && to !== v.x) {
+        v.x = to;
+        pillsScroll.current?.scrollTo({x: to, animated: motionOn('pillsScroll')});
+      }
+    },
+    [k],
+  );
   const pillsBlockH = seasons.length > 1 ? pillsH + 10 * k : 0;
   const headerH = (22 + 8) * k;
   const avail = Math.max(0, mainH - (h * detailsVPadRatio + 16 * k) - pillsBlockH - headerH);
@@ -459,8 +559,29 @@ export function SeriesLayout({
   // The rows' text is sized as if the season pills were there: a series
   // without seasons gets taller rows (more room), not bigger titles.
   const availWithPills = seasons.length > 1 ? avail : Math.max(0, avail - (pillsH + 10 * k));
-  const textH = Math.min(tileH, Math.round(Math.max(Math.min(tileMax, 40 * k), Math.min(tileMax, availWithPills / PAGE))));
+  const textH = Math.min(
+    tileH,
+    Math.round(Math.max(Math.min(tileMax, 40 * k), Math.min(tileMax, availWithPills / PAGE))),
+  );
   const winEnd = Math.min(start + PAGE, episodes.length);
+  // The list glides to the window (eased, native driver); a held ↓ keeps
+  // retargeting it, so the motion stays continuous instead of hopping.
+  const glide = useRef(new Animated.Value(0)).current;
+  const glideTo = -start * tileH;
+  useEffect(() => {
+    if (!motionOn('episodeGlide')) {
+      glide.setValue(glideTo);
+      return;
+    }
+    const a = Animated.timing(glide, {
+      toValue: glideTo,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    a.start();
+    return () => a.stop();
+  }, [glide, glideTo]);
   const downloadMeta = (ep: EpisodeInfo): DownloadMeta => ({
     mediaId: ep.id,
     parentId: item.id,
@@ -557,7 +678,18 @@ export function SeriesLayout({
         </View>
         <View style={[styles.right, {marginLeft: W * detailsGapRatio}]}>
           {seasons.length > 1 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{height: pillsH, flexGrow: 0}}>
+            <ScrollView
+              ref={pillsScroll}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={100}
+              onLayout={e => {
+                pillsView.current.w = e.nativeEvent.layout.width;
+              }}
+              onScroll={e => {
+                pillsView.current.x = e.nativeEvent.contentOffset.x;
+              }}
+              style={{height: pillsH, flexGrow: 0, width: '100%'}}>
               <View style={styles.pills}>
                 {seasons.map((_, i) => (
                   <SeasonPill
@@ -566,6 +698,7 @@ export function SeriesLayout({
                     selected={i === seasonIdx}
                     k={k}
                     onPress={() => loadSeason(i)}
+                    onFocused={showPill}
                   />
                 ))}
               </View>
@@ -573,9 +706,7 @@ export function SeriesLayout({
           ) : null}
           <View style={[styles.epHeader, {height: headerH}]}>
             <View style={styles.tick} />
-            <Text style={styles.epHeaderText}>
-              {seasons.length === 1 ? seasonLabel(seasons, 0) : 'Episodi'}
-            </Text>
+            <Text style={styles.epHeaderText}>{seasons.length === 1 ? seasonLabel(seasons, 0) : 'Episodi'}</Text>
             {episodes.length > PAGE ? (
               <Text style={styles.epCount}>
                 {start + 1}–{winEnd} / {episodes.length}
@@ -589,38 +720,20 @@ export function SeriesLayout({
             trapFocusDown={hasRelated}
             trapFocusRight={hasRelated}>
             {episodes.length ? (
-              <View style={{transform: [{translateY: -start * tileH}]}}>
+              <Animated.View collapsable={false} style={{transform: [{translateY: glide}]}}>
                 {episodes.map((ep, i) => (
                   <EpisodeRow
                     key={ep.id || i}
-                    hidden={i < start || i >= winEnd}
-                    ref={(v: View | null) => {
-                      if (v) {
-                        epRefs.current.set(i, v);
-                      } else {
-                        epRefs.current.delete(i);
-                      }
-                    }}
+                    ref={epRefSetters(i)}
+                    index={i}
+                    api={epApi}
                     ep={ep}
                     height={tileH}
                     textH={textH}
                     s={s}
-                    onBlur={() => {
-                      inEpisodes.current = false;
-                    }}
-                    onFocus={() => {
-                      inEpisodes.current = true;
-                      epFocusAt.current = Date.now();
-                      if (gate()) {
-                        return;
-                      }
-                      lastEp.current = i;
-                      setStart(st => episodeWindow(st, i, PAGE, episodes.length));
-                    }}
-                    onPress={() => setPopup(ep)}
                   />
                 ))}
-              </View>
+              </Animated.View>
             ) : !loading ? (
               <Text style={[styles.low, {fontSize: 16 * s}]}>Nessun episodio disponibile.</Text>
             ) : null}
@@ -642,75 +755,79 @@ export function SeriesLayout({
           />
         </View>
       ) : null}
-      {popup ? (
-        <EpisodePopup
-          ctx={{
-            pluginId,
-            seriesId: item.id,
-            seriesTitle: item.title,
-            seriesPoster: poster,
-            seriesCover: item.extra?.cover_url ?? '',
-            seriesRating: item.rating,
-            seriesYear: item.year,
-            seriesGenres: sd?.genres ?? [],
-          }}
-          episode={popup}
-          W={W}
-          H={H}
-          cw={cw}
-          onDownload={
-            canDownload
-              ? sources => {
-                  setDownload({ep: popup, sources});
-                  setPopup(null);
-                }
-              : undefined
-          }
-          onPlay={(streamId, sourceLabel, startAt, sources) => {
-            const ep = popup;
-            setPopup(null);
-            onPlay(
-              emptyRequest({
-                pluginId,
-                streamId,
-                sourceLabel,
-                parentId: item.id,
-                title: ep.title || (ep.episodeNumber > 0 ? `Episodio ${ep.episodeNumber}` : item.title),
-                showTitle: item.title,
-                // posterForEpisode: the still, then the series cover/poster.
-                poster: ep.thumbnailUrl || item.extra?.cover_url || poster,
-                plot: sd?.plot ?? '',
-                genres: sd?.genres ?? [],
-                rating: item.rating,
-                year: item.year,
-                seasonNumber: ep.seasonNumber || season?.number || 0,
-                episodeNumber: ep.episodeNumber,
-                startAt,
-                sources,
-                nav: {
-                  episodes: episodes.map(e => ({
-                    id: e.id,
-                    title: e.title,
-                    thumb: e.thumbnailUrl,
-                    episodeNumber: e.episodeNumber,
-                    seasonNumber: e.seasonNumber || season?.number || 0,
-                    kind: episodeKindLabel(e.extra?.filler),
-                  })),
-                  index: Math.max(0, episodes.indexOf(ep)),
-                  seasonIds: seasons.map(x => x.directoryId),
-                  seasonIndex: seasonIdx,
-                  seriesPoster: item.extra?.cover_url || poster,
-                },
-              }),
-            );
-          }}
-          onClose={() => {
-            setPopup(null);
-            focusSoon(() => epRefs.current.get(lastEp.current));
-          }}
-        />
-      ) : null}
-      {plotOpen ? <PlotDialog title={item.title} text={plot} facts={facts} onClose={closePlot} /> : null}
+      <Presence>
+        {popup ? (
+          <EpisodePopup
+            ctx={{
+              pluginId,
+              seriesId: item.id,
+              seriesTitle: item.title,
+              seriesPoster: poster,
+              seriesCover: item.extra?.cover_url ?? '',
+              seriesRating: item.rating,
+              seriesYear: item.year,
+              seriesGenres: sd?.genres ?? [],
+            }}
+            episode={popup}
+            W={W}
+            H={H}
+            cw={cw}
+            onDownload={
+              canDownload
+                ? sources => {
+                    setDownload({ep: popup, sources});
+                    setPopup(null);
+                  }
+                : undefined
+            }
+            onPlay={(streamId, sourceLabel, startAt, sources) => {
+              const ep = popup;
+              setPopup(null);
+              onPlay(
+                emptyRequest({
+                  pluginId,
+                  streamId,
+                  sourceLabel,
+                  parentId: item.id,
+                  title: ep.title || (ep.episodeNumber > 0 ? `Episodio ${ep.episodeNumber}` : item.title),
+                  showTitle: item.title,
+                  // posterForEpisode: the still, then the series cover/poster.
+                  poster: ep.thumbnailUrl || item.extra?.cover_url || poster,
+                  plot: sd?.plot ?? '',
+                  genres: sd?.genres ?? [],
+                  rating: item.rating,
+                  year: item.year,
+                  seasonNumber: ep.seasonNumber || season?.number || 0,
+                  episodeNumber: ep.episodeNumber,
+                  startAt,
+                  sources,
+                  nav: {
+                    episodes: episodes.map(e => ({
+                      id: e.id,
+                      title: e.title,
+                      thumb: e.thumbnailUrl,
+                      episodeNumber: e.episodeNumber,
+                      seasonNumber: e.seasonNumber || season?.number || 0,
+                      kind: episodeKindLabel(e.extra?.filler),
+                    })),
+                    index: Math.max(0, episodes.indexOf(ep)),
+                    seasonIds: seasons.map(x => x.directoryId),
+                    seasonIndex: seasonIdx,
+                    seriesPoster: item.extra?.cover_url || poster,
+                  },
+                }),
+              );
+            }}
+            onClose={() => {
+              setPopup(null);
+              focusSoon(() => epRefs.current.get(lastEp.current));
+            }}
+          />
+        ) : null}
+      </Presence>
+      <Presence>
+        {plotOpen ? <PlotDialog title={item.title} text={plot} facts={facts} onClose={closePlot} /> : null}
+      </Presence>
       {download ? (
         <DownloadDialog
           pluginId={pluginId}
@@ -765,7 +882,9 @@ const styles = scaledStyles({
   },
   credits: {color: colors.textMid},
   castLine: {color: colors.textLow},
-  pills: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4},
+  // Room for the focus zoom (1.08) above, below and at the ends: the
+  // strip's scroll view clips.
+  pills: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 10},
   pill: {
     borderColor: 'rgba(242,242,240,0.30)',
     backgroundColor: 'rgba(26,26,46,0.85)',
@@ -786,7 +905,6 @@ const styles = scaledStyles({
   epCount: {color: colors.textLow, fontSize: 15, marginLeft: 2},
   window: {overflow: 'hidden'},
   dim: {opacity: 0.45},
-  dimOut: {opacity: 0},
   ep: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -799,7 +917,15 @@ const styles = scaledStyles({
   epNum: {color: colors.textLow, fontWeight: '700'},
   epBody: {flex: 1, marginLeft: 12, justifyContent: 'center'},
   epTitle: {color: 'rgba(242,242,240,0.85)', fontWeight: '600'},
-  noteBar: {position: 'absolute', bottom: 40, alignSelf: 'center', paddingHorizontal: 24, paddingVertical: 14, borderRadius: 12, backgroundColor: colors.surface2},
+  noteBar: {
+    position: 'absolute',
+    bottom: 40,
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 12,
+    backgroundColor: colors.surface2,
+  },
   noteText: {color: colors.textHigh},
   epDur: {color: 'rgba(255,255,255,0.54)', marginTop: 2},
 });

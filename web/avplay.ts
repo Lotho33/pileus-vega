@@ -70,6 +70,7 @@ function info(t: any): any {
   }
 }
 
+const SEEK_TIMEOUT_MS = 8000;
 // Buffering this long on a variant above the measured CDN cap → reopen under
 // it; not more often than CAP_REOPEN_GAP_MS.
 const STALL_REOPEN_MS = 2500;
@@ -217,6 +218,11 @@ export class AvplayEngine {
         }
       },
       oncurrentplaytime: (ms: number) => {
+        // While a seek runs AVPlay still reports the old time: keeping it
+        // made the next ←/→ start from before the jump (seeks lost).
+        if (this.seekingTo !== null) {
+          return;
+        }
         this.pos = ms / 1000;
         const now = Date.now();
         if (now - this.lastTimeEmit >= 250) {
@@ -274,6 +280,8 @@ export class AvplayEngine {
 
   private close() {
     this.clearStallTimer();
+    this.seekingTo = null;
+    this.pendingSeek = null;
     const av = api();
     if (!av) {
       return;
@@ -458,15 +466,44 @@ export class AvplayEngine {
     const to = Math.max(0, d > 0 ? Math.min(t, d - 1) : t);
     this.pos = to;
     this.cues.remove(0, Infinity);
+    // AVPlay refuses a seekTo while one is still running (an HLS seek takes
+    // a while): presses made meanwhile were dropped. One at a time; the
+    // latest target waits and goes when the running one is done.
+    if (this.seekingTo !== null) {
+      this.pendingSeek = to;
+      return;
+    }
+    this.runSeek(to);
+  }
+
+  private seekingTo: number | null = null;
+  private pendingSeek: number | null = null;
+
+  private runSeek(to: number) {
+    this.seekingTo = to;
+    const done = () => {
+      if (this.seekingTo !== to) {
+        return;
+      }
+      this.seekingTo = null;
+      const next = this.pendingSeek;
+      this.pendingSeek = null;
+      if (next !== null && next !== to) {
+        this.runSeek(next);
+        return;
+      }
+      this.emit('timeupdate');
+    };
     try {
-      api().seekTo(
-        Math.round(to * 1000),
-        () => this.emit('timeupdate'),
-        () => {},
-      );
+      api().seekTo(Math.round(to * 1000), done, done);
     } catch {
       // Not seekable (some lives).
+      this.seekingTo = null;
+      this.pendingSeek = null;
+      return;
     }
+    // Never stuck if AVPlay doesn't call back.
+    setTimeout(done, SEEK_TIMEOUT_MS);
   }
 
   private trackList(type: 'AUDIO' | 'VIDEO' | 'TEXT'): any[] {

@@ -12,10 +12,10 @@
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
+import {Presence} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
-import {DetailsSkeleton} from '../components/Skeleton';
 import {mycelium} from '../core/api';
 import * as perf from '../core/perf';
 import {focusSoon} from '../core/focus';
@@ -27,6 +27,7 @@ import {errorText} from '../state/auth';
 import {colors, scaledStyles} from '../theme';
 import {BrowseScreen} from './BrowseScreen';
 import {EpisodeScreen} from './EpisodeScreen';
+import {DetailsLoading, DetailsReveal, RevealOnMount} from './Reveal';
 import {isAnimeItem} from './format';
 import {MediaInfoPopup} from './MediaInfoPopup';
 import {LivePopup} from './LivePopup';
@@ -66,7 +67,10 @@ export function DetailsScreen({
   const L = useHomeLayout();
   const keplerBack = useKeplerBackHandler();
   const direct = target.view === 'browse' || target.view === 'episode';
-  const [res, setRes] = useState<DetailsResponse | null>(null);
+  // Usually here already: the home fetched it while the card had focus.
+  const [res, setRes] = useState<DetailsResponse | null>(() =>
+    direct ? null : mycelium.cachedDetails(target.pluginId, target.mediaId),
+  );
   const [error, setError] = useState('');
   const [peek, setPeek] = useState<CardModel | null>(null);
   const [relatedRefocus, setRelatedRefocus] = useState(0);
@@ -74,6 +78,11 @@ export function DetailsScreen({
 
   const load = useCallback(async () => {
     setError('');
+    const ready = mycelium.cachedDetails(target.pluginId, target.mediaId);
+    if (ready) {
+      setRes(ready);
+      return;
+    }
     setRes(null);
     try {
       setRes(await mycelium.getDetails(target.pluginId, target.mediaId));
@@ -151,7 +160,7 @@ export function DetailsScreen({
       </View>
     );
   } else if (!res?.item) {
-    body = <DetailsSkeleton W={L.W} H={L.H} />;
+    body = <DetailsLoading />;
   } else {
     const item = res.item;
     const seasons = res.series?.seasons ?? [];
@@ -203,37 +212,48 @@ export function DetailsScreen({
   // Trapped: the home or search underneath stays mounted with its focusables.
   return (
     <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-      {body}
-      {peek ? (
-        // The home's "Dettagli" popup, so both look and work the same.
-        <MediaInfoPopup
-          pluginId={peek.open.pluginId}
-          mediaId={peek.open.mediaId}
-          title={peek.title}
-          poster={peek.image}
-          rating={peek.open.item?.rating}
-          year={peek.open.item?.year}
-          plot={peek.open.item?.extra?.plot}
-          tag={peek.rel ?? ''}
-          W={L.W}
-          H={L.H}
-          open={{
-            label: peek.open.mediaType === 'series' ? 'Episodi' : 'Vai ai dettagli',
-            icon: peek.open.mediaType === 'series' ? 'playlist' : 'info',
-            onPress: () => {
-              setPeek(null);
-              onOpen(peek);
-            },
-          }}
-          onClose={closePeek}
-        />
-      ) : null}
+      <DetailsReveal>
+        {body}
+        {/* Nothing to wait for: no backdrop of the page's own. */}
+        {target.view === 'browse' ||
+        error ||
+        (res?.item && (res.item.mediaType === 'live' || (res.item.isDir && !(res.series?.seasons ?? []).length))) ? (
+          <RevealOnMount />
+        ) : null}
+      </DetailsReveal>
+      <Presence>
+        {peek ? (
+          // The home's "Dettagli" popup, so both look and work the same.
+          <MediaInfoPopup
+            pluginId={peek.open.pluginId}
+            mediaId={peek.open.mediaId}
+            title={peek.title}
+            poster={peek.image}
+            rating={peek.open.item?.rating}
+            year={peek.open.item?.year}
+            plot={peek.open.item?.extra?.plot}
+            tag={peek.rel ?? ''}
+            W={L.W}
+            H={L.H}
+            open={{
+              label: peek.open.mediaType === 'series' ? 'Episodi' : 'Vai ai dettagli',
+              icon: peek.open.mediaType === 'series' ? 'playlist' : 'info',
+              onPress: () => {
+                setPeek(null);
+                onOpen(peek);
+              },
+            }}
+            onClose={closePeek}
+          />
+        ) : null}
+      </Presence>
     </TVFocusGuideView>
   );
 }
 
 const styles = scaledStyles({
-  root: {...StyleSheet.absoluteFillObject, backgroundColor: colors.bg},
+  // Transparent: the page (DetailsReveal) fades in over the home.
+  root: {...StyleSheet.absoluteFillObject},
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 64},
   title: {color: colors.textHigh, fontSize: 36, fontWeight: '700', textAlign: 'center'},
   message: {color: colors.textMid, fontSize: 24, marginTop: 16, textAlign: 'center'},

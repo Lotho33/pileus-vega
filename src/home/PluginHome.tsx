@@ -5,9 +5,9 @@
 // cards; live rows stay on their first page (refreshed every minute).
 
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {AppState, Image, StyleSheet, View} from 'react-native';
+import {AppState, Image, Pressable, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
-import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
+import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
 import {RowSkeleton} from '../components/Skeleton';
 import {mycelium} from '../core/api';
@@ -63,7 +63,23 @@ const LIVE_REFRESH_MS = 60_000;
 // the end, a single press updates the text right away. The fanart and the
 // logo fade in on their own once decoded (meta_zone.dart /
 // HomeHeroBackground), so the text never waits for the images.
-const HERO_DEBOUNCE_MS = 120;
+// After a press the hero waits for the row's glide to end (CarouselRow,
+// 260 ms): swapping the backdrop mid-glide made the slide stutter.
+const HERO_DEBOUNCE_MS = 260;
+// No glide (focus moved within the cards on screen): just past the
+// remote's repeat, so a held key still lands one hero at the end.
+const HERO_QUICK_MS = 120;
+const HERO_NOW = true;
+// Long enough to skip the cards a quick run of presses passes over, short
+// enough that a single press shows its picture almost at once.
+const BG_SETTLE_MS = 150;
+// ↑/↓ held: the rows are skimmed. Only the row's title moves; the row,
+// its covers and the hero wait for the stop.
+// No ↑/↓ for this long while skimming (or the key let go): settle.
+const SKIM_SETTLE_MS = 260;
+// Skimming steps at most this often (the remote repeats every ~100 ms:
+// too fast to read the row titles going by).
+const SKIM_STEP_MS = 450;
 // With ←/→ held the hero waits for the release; this long without a new card
 // counts as released too.
 const HOLD_SETTLE_FALLBACK_MS = 400;
@@ -423,12 +439,57 @@ export function PluginHome({
     }
   }, [hasCards]);
 
+  // ←/→: the hero's text and logo change at once, the backdrop only once
+  // focus rests (BG_SETTLE_MS): decoding a full-screen picture for every
+  // card passed over was what cost the most frames in the home.
+  const bgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (bgTimer.current) {
+        clearTimeout(bgTimer.current);
+      }
+    },
+    [],
+  );
   const commitHero = useCallback(
-    (card: CardModel) => {
+    (card: CardModel, deferBackground = false) => {
+      if (bgTimer.current) {
+        clearTimeout(bgTimer.current);
+        bgTimer.current = null;
+      }
       heroCard.current = card.key;
       const entry = card.open.cw;
+      // The details page this card opens, fetched while it has focus.
+      const o = card.open;
+      if (!entry && o.mediaType !== 'live' && (o.view ?? 'details') === 'details') {
+        mycelium.prefetchDetails(o.pluginId, o.mediaId);
+      }
       const cached = entry && cachedCwHero(entry);
-      setHero(cached || card.hero);
+      const next = cached || card.hero;
+      const shown = heroStore.get();
+      const shownBg = shown?.background;
+      if (shown?.key === next.key) {
+        // Already showing it (focus arriving on the card ↑/↓ just put in the
+        // hero): re-rendering the hero for nothing cost ~50 ms a row.
+        if (
+          shown.background !== next.background ||
+          shown.logo !== next.logo ||
+          shown.logoMeta !== next.logoMeta ||
+          shown.plot !== next.plot
+        ) {
+          setHero(next);
+        }
+      } else if (deferBackground && shownBg !== undefined && shownBg !== next.background) {
+        setHero({...next, background: shownBg, metaFade: true});
+        bgTimer.current = setTimeout(() => {
+          bgTimer.current = null;
+          if (heroCard.current === card.key) {
+            setHero(heroStore.get()?.key === next.key ? {...heroStore.get()!, background: next.background} : next);
+          }
+        }, BG_SETTLE_MS);
+      } else {
+        setHero(deferBackground ? {...next, metaFade: true} : next);
+      }
       if (entry && (!cached || logoPending(cached.logo, cached.logoMeta))) {
         fetchCwHero(entry, card.hero).then(h => {
           if (h && heroCard.current === card.key) {
@@ -437,7 +498,7 @@ export function PluginHome({
         });
       }
     },
-    [setHero],
+    [setHero, heroStore],
   );
 
   const firstHero = useRef(false);
@@ -499,7 +560,7 @@ export function PluginHome({
   );
 
   const onFocusCard = useCallback(
-    (index: number, held: boolean) => {
+    (index: number, held: boolean, slid: boolean) => {
       focusedIndex.current = index;
       if (mirror.current) {
         mirror.current.current = focusedIndex.current;
@@ -519,23 +580,91 @@ export function PluginHome({
         heroTimer.current = setTimeout(() => card && showHero(card, 0), HOLD_SETTLE_FALLBACK_MS);
         return;
       }
-      showHero(card, HERO_DEBOUNCE_MS);
+      // Right away, as on ↑/↓ (test: does the glide suffer from it?). The
+      // delays are kept for going back: HERO_DEBOUNCE_MS / HERO_QUICK_MS.
+      if (HERO_NOW && card) {
+        if (heroTimer.current) {
+          clearTimeout(heroTimer.current);
+        }
+        heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false));
+        commitHero(card, true);
+        return;
+      }
+      showHero(card, slid ? HERO_DEBOUNCE_MS : HERO_QUICK_MS);
     },
-    [cards, showHero],
+    [cards, showHero, commitHero, L],
   );
 
   const onSettle = useCallback((index: number) => showHero(cards[index], 0), [cards, showHero]);
 
+  // ── Skimming rows with ↑/↓ held ───────────────────────────────────
+  const [skimming, setSkimming] = useState(false);
+  const lastSwitch = useRef(0);
+  // The ↑/↓ key down now (its repeats are a hold), null once released.
+  const vKey = useRef<string | null>(null);
+  const skimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleRef = useRef(() => {});
+  const endSkim = useCallback(() => {
+    if (skimTimer.current) {
+      clearTimeout(skimTimer.current);
+      skimTimer.current = null;
+    }
+    settleRef.current();
+  }, []);
+  useEffect(
+    () => () => {
+      if (skimTimer.current) {
+        clearTimeout(skimTimer.current);
+      }
+    },
+    [],
+  );
+
   const switchRow = useCallback(
-    (delta: number) => {
+    (delta: number, held = false) => {
       const next = rows[rowIndex + delta];
       if (!next) {
+        return;
+      }
+      const now = Date.now();
+      const since = now - lastSwitch.current;
+      // Only a held key skims (its repeats, no key-up between): quick
+      // separate presses each build their row, as before. Timing alone
+      // turned every second press into a skim — the row blanked and the
+      // home seemed to stall every two rows.
+      if (held && since < SKIM_STEP_MS) {
+        if (skimTimer.current) {
+          clearTimeout(skimTimer.current);
+        }
+        skimTimer.current = setTimeout(endSkim, SKIM_SETTLE_MS);
+        if (!skimming) {
+          setSkimming(true);
+        }
+        return;
+      }
+      const skim = held;
+      lastSwitch.current = now;
+      if (skim) {
+        setSkimming(true);
+        if (heroTimer.current) {
+          clearTimeout(heroTimer.current);
+        }
+        if (skimTimer.current) {
+          clearTimeout(skimTimer.current);
+        }
+        skimTimer.current = setTimeout(endSkim, SKIM_SETTLE_MS);
+        focusedIndex.current = 0;
+        if (mirror.current) {
+          mirror.current.current = 0;
+        }
+        setRowId(next.id);
         return;
       }
       focusedIndex.current = 0;
       if (mirror.current) {
         mirror.current.current = focusedIndex.current;
       }
+      perf.begin('row build');
       setRowId(next.id);
       const s = next.def ? stateRef.current[next.def.id] : undefined;
       const first = next.id === 'cw' ? cwCards[0] : s?.cards[0];
@@ -546,8 +675,20 @@ export function PluginHome({
         commitHero(first);
       }
     },
-    [rows, rowIndex, cwCards, commitHero],
+    [rows, rowIndex, cwCards, commitHero, endSkim, skimming],
   );
+  // The stop: the row it stopped on is built (it takes focus) and its first
+  // card goes up in the hero.
+  settleRef.current = () => {
+    if (!skimming) {
+      return;
+    }
+    setSkimming(false);
+    const first = cards[0];
+    if (first) {
+      commitHero(first);
+    }
+  };
 
   // Opening a panel ignores card focus for a moment: the key that opened it
   // can also move native focus onto some card before the panel's state lands.
@@ -563,6 +704,18 @@ export function PluginHome({
   // only a fresh press there opens the nav (card_carousel_block_view.dart).
   const leftHeld = useRef(false);
   useTVEventHandler(evt => {
+    let vHeld = false;
+    if (evt.eventType === 'up' || evt.eventType === 'down') {
+      if (evt.eventKeyAction === 1) {
+        vKey.current = null;
+        if (skimming) {
+          endSkim();
+        }
+        return;
+      }
+      vHeld = vKey.current === evt.eventType;
+      vKey.current = evt.eventType;
+    }
     if (evt.eventType === 'left') {
       const repeat = leftHeld.current && evt.eventKeyAction !== 1;
       leftHeld.current = evt.eventKeyAction !== 1;
@@ -579,14 +732,14 @@ export function PluginHome({
     }
     switch (evt.eventType) {
       case 'down':
-        switchRow(1);
+        switchRow(1, vHeld);
         break;
       case 'up':
         if (rowIndex === 0) {
           suppress();
           onOpenSearch();
         } else {
-          switchRow(-1);
+          switchRow(-1, vHeld);
         }
         break;
       case 'left':
@@ -626,7 +779,11 @@ export function PluginHome({
           styles.strip,
           {top: L.carouselTop + L.headerH + (row?.variant === 'live' ? 1.2 * L.posterH - 1.18 * L.liveH : 0)},
         ]}>
-        {cards.length ? (
+        {skimming ? (
+          // Skimming: the row's shape only, nothing loads or draws covers;
+          // the holder keeps the focus (the row's cards are gone).
+          <SkimHolder L={L} variant={row?.variant ?? 'poster'} />
+        ) : cards.length ? (
           <CarouselRow
             // A new first card remounts the row (focus on it): what closing
             // the player wants on Continue Watching, where the title just
@@ -705,3 +862,15 @@ const styles = scaledStyles({
   emptyText: {color: colors.textMid, fontSize: 24, marginTop: 10},
   emptyButton: {marginTop: 28},
 });
+
+/** The strip while rows are skimmed: skeleton boxes and a focus holder. */
+function SkimHolder({L, variant}: {L: HomeLayout; variant: CardVariant}) {
+  const hold = useRef<View>(null);
+  useEffect(() => focusSoon(() => hold.current), []);
+  return (
+    <TVFocusGuideView trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+      <Pressable ref={hold} accessibilityLabel="Scorrimento" style={StyleSheet.absoluteFill} />
+      <RowSkeleton L={L} variant={variant === 'landscape' || variant === 'live' ? variant : 'poster'} />
+    </TVFocusGuideView>
+  );
+}

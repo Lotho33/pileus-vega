@@ -2,7 +2,8 @@
 // half of _StandardHomeShell (shell.dart) and HomeHeroBackground.
 
 import React, {memo, useEffect, useRef, useState, useSyncExternalStore} from 'react';
-import {Animated, Image, StyleSheet, View} from 'react-native';
+import {Animated, Easing, Image, StyleSheet, View} from 'react-native';
+import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {Icon} from '../components/Icon';
 import {Gradient} from '../components/Gradient';
@@ -173,7 +174,7 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
       });
       return;
     }
-    Animated.timing(layer.opacity, {toValue: 1, duration: 260, useNativeDriver: true}).start(({finished}) => {
+    Animated.timing(layer.opacity, {toValue: 1, duration: 200, useNativeDriver: true}).start(({finished}) => {
       if (finished) {
         setLayers(ls => {
           const i = ls.indexOf(layer);
@@ -186,16 +187,22 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
   return (
     <View style={StyleSheet.absoluteFill}>
       {layers.map(layer => (
-        <Animated.Image
+        // The cross-fade on a view around the image (see Cards' CardImage:
+        // an animated opacity on the image itself isn't supported on Vega).
+        <Animated.View
+          collapsable={false}
           key={layer.url}
-          source={{uri: backdropSrc(layer.url, W, true)}}
-          // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
-          // than the screen at its own size, a framed picture top right.
-          style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}
-          resizeMode="cover"
-          onLoad={() => onLoad(layer)}
-          onError={() => setLayers(ls => ls.filter(l => l !== layer))}
-        />
+          style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}>
+          <Image
+            source={{uri: backdropSrc(layer.url, W, true)}}
+            // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
+            // than the screen at its own size, a framed picture top right.
+            style={{width: W, height: H}}
+            resizeMode="cover"
+            onLoad={() => onLoad(layer)}
+            onError={() => setLayers(ls => ls.filter(l => l !== layer))}
+          />
+        </Animated.View>
       ))}
     </View>
   );
@@ -243,14 +250,54 @@ function MetaChips({item, L}: {item: HeroItem; L: HomeLayout}) {
   return <View style={styles.metaRow}>{parts}</View>;
 }
 
+// A new title's text dissolves in lightly (from half strength, opacity only:
+// sliding it up made the whole block shake while scrolling fast).
+const META_IN_MS = 160;
+
+function useMetaIn(key: string, fade: boolean): {opacity: Animated.AnimatedInterpolation<number>} {
+  const v = useRef(new Animated.Value(1)).current;
+  const last = useRef(key);
+  if (last.current !== key) {
+    last.current = key;
+    // Set in the same render that draws the new text, so it never shows a
+    // frame at full strength before the fade starts.
+    v.stopAnimation();
+    v.setValue(fade && motionOn('heroMeta') ? 0 : 1);
+  }
+  useEffect(() => {
+    if (!fade || !motionOn('heroMeta')) {
+      v.setValue(1);
+      return;
+    }
+    const a = Animated.timing(v, {
+      toValue: 1,
+      duration: META_IN_MS,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    a.start();
+    return () => a.stop();
+  }, [key, v, fade]);
+  return {opacity: v.interpolate({inputRange: [0, 1], outputRange: [0.5, 1]})};
+}
+
 export const Hero = memo(function Hero({item, L}: {item: HeroItem | null; L: HomeLayout}) {
   const left = L.hPad;
+  const metaIn = useMetaIn(item?.key ?? '', !!item?.metaFade);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <HeroBackground url={item?.background ?? ''} W={L.W} H={L.H} />
       <HeroScrims W={L.W} />
       {item ? (
-        <>
+        // Only as big as the text (not the screen): what fades is composed
+        // off-screen, and the smaller the cheaper.
+        <Animated.View
+          collapsable={false}
+          style={[
+            styles.abs,
+            {left: 0, top: 0, width: left + L.metaW, height: L.tPlot + L.plotFs * 1.5 * L.plotLines + 8},
+            metaIn,
+          ]}>
           <View style={[styles.abs, {left, top: L.metaTop, width: L.metaW, height: L.zTitleH}]}>
             {item.logo ? <HeroLogo key={item.logo} item={item} L={L} /> : <HeroTitle item={item} L={L} />}
           </View>
@@ -283,7 +330,7 @@ export const Hero = memo(function Hero({item, L}: {item: HeroItem | null; L: Hom
               {item.plot}
             </Text>
           ) : null}
-        </>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -337,6 +384,7 @@ export function createHeroStore(): HeroStore {
         return;
       }
       item = next;
+      perf.begin('hero render');
       listeners.forEach(l => l());
     },
     subscribe: listener => {
@@ -348,5 +396,7 @@ export function createHeroStore(): HeroStore {
 
 export const HeroFromStore = memo(function HeroFromStore({store, L}: {store: HeroStore; L: HomeLayout}) {
   const item = useSyncExternalStore(store.subscribe, store.get);
+  // The hero's own re-render for a new item (set → committed).
+  useEffect(() => perf.end('hero render'), [item]);
   return <Hero item={item} L={L} />;
 });

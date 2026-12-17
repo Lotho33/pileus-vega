@@ -5,6 +5,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
+import {Presence, useCurtain} from '../components/Motion';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import type {PluginInfo} from '../gen/media';
@@ -112,7 +113,11 @@ export function SettingsScreen({
   const [focusToken, setFocusToken] = useState(0);
 
   const top = stack[stack.length - 1];
+  // Between its own pages: a plain switch. A dip through the curtain read as
+  // the page opening twice.
   const push = (p: SettingsPage) => setStack(s => [...s, p]);
+  const fade = useCurtain('settingsFade', colors.bg);
+  const fadeClose = fade.close;
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -124,62 +129,68 @@ export function SettingsScreen({
         setStack(s => s.slice(0, -1));
         setFocusToken(t => t + 1);
       } else {
-        onCloseRef.current();
+        fadeClose(() => onCloseRef.current());
       }
       return true;
     });
     return () => sub.remove();
-  }, [keplerBack]);
+  }, [keplerBack, fadeClose]);
 
   return (
-    <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-      {top.kind === 'main' ? (
-        <MainPage focusToken={focusToken} open={push} onDialog={setDialog} />
-      ) : top.kind === 'profile' ? (
-        <ProfilePage />
-      ) : top.kind === 'prefs' ? (
-        <PreferencesPage />
-      ) : top.kind === 'server' ? (
-        <ServerPage />
-      ) : top.kind === 'downloads' ? (
-        <DownloadsPage onPlay={onPlay} focusToken={refocus} />
-      ) : top.kind === 'plugins' ? (
-        <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
-      ) : (
-        <PluginPage plugin={top.plugin} />
-      )}
-      {dialog === 'server' ? (
-        <ConfirmDialog
-          title="Cambiare server?"
-          message="Tornerai alla scelta del server. Dovrai abbinare di nuovo questo dispositivo al nuovo server."
-          confirmLabel="Cambia server"
-          onCancel={() => {
-            setDialog(null);
-            setFocusToken(t => t + 1);
-          }}
-          onConfirm={() => {
-            setDialog(null);
-            changeServer();
-          }}
-        />
-      ) : dialog === 'exit' ? (
-        <ConfirmDialog
-          title="Uscire dall'app?"
-          message="Pileus verrà chiuso."
-          confirmLabel="Esci"
-          destructive
-          onCancel={() => {
-            setDialog(null);
-            setFocusToken(t => t + 1);
-          }}
-          onConfirm={() => keplerBack.exitApp()}
-        />
-      ) : null}
-    </TVFocusGuideView>
+    <View style={styles.root}>
+      <TVFocusGuideView style={styles.fill} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+        {top.kind === 'main' ? (
+          <MainPage focusToken={focusToken} open={push} onDialog={setDialog} />
+        ) : top.kind === 'profile' ? (
+          <ProfilePage />
+        ) : top.kind === 'prefs' ? (
+          <PreferencesPage />
+        ) : top.kind === 'server' ? (
+          <ServerPage />
+        ) : top.kind === 'downloads' ? (
+          <DownloadsPage onPlay={onPlay} focusToken={refocus} />
+        ) : top.kind === 'plugins' ? (
+          <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
+        ) : (
+          <PluginPage plugin={top.plugin} />
+        )}
+        <Presence>
+          {dialog === 'server' ? (
+            <ConfirmDialog
+              title="Cambiare server?"
+              message="Tornerai alla scelta del server. Dovrai abbinare di nuovo questo dispositivo al nuovo server."
+              confirmLabel="Cambia server"
+              onCancel={() => {
+                setDialog(null);
+                setFocusToken(t => t + 1);
+              }}
+              onConfirm={() => {
+                setDialog(null);
+                changeServer();
+              }}
+            />
+          ) : dialog === 'exit' ? (
+            <ConfirmDialog
+              title="Uscire dall'app?"
+              message="Pileus verrà chiuso."
+              confirmLabel="Esci"
+              destructive
+              onCancel={() => {
+                setDialog(null);
+                setFocusToken(t => t + 1);
+              }}
+              onConfirm={() => keplerBack.exitApp()}
+            />
+          ) : null}
+        </Presence>
+      </TVFocusGuideView>
+      {fade.curtain}
+    </View>
   );
 }
 
 const styles = scaledStyles({
   root: {...StyleSheet.absoluteFillObject, backgroundColor: colors.bg},
+  fill: {flex: 1},
   gap: {height: 16},
 });

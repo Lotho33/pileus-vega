@@ -7,6 +7,8 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
+import {FadeIn, FocusTint, useFocusScale} from './Motion';
+import {Animated} from 'react-native';
 import {Text} from './Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {focusSoon} from '../core/focus';
@@ -32,20 +34,28 @@ function MenuRow({action, first, armed}: {action: MenuAction; first: boolean; ar
   // CwMenuButton: the row's own colour, also for its focus tint and border.
   const color = action.destructive ? DESTRUCTIVE : colors.textMid;
   const tint = action.destructive ? '239,68,68' : '255,255,255';
+  const zoom = useFocusScale(focused, 1.03);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={action.label}
-      hasTVPreferredFocus={first}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={() => armed() && action.onPress()}
-      style={[styles.row, focused && {backgroundColor: `rgba(${tint},0.14)`, borderColor: `rgba(${tint},0.55)`}]}>
-      <Icon name={action.icon} size={px(44)} color={color} />
-      <Text style={[styles.label, {color}]} numberOfLines={1}>
-        {action.label}
-      </Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={action.label}
+        hasTVPreferredFocus={first}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onPress={() => armed() && action.onPress()}
+        style={styles.row}>
+        <FocusTint
+          on={focused}
+          inset={px(3)}
+          style={[styles.rowOn, {backgroundColor: `rgba(${tint},0.14)`, borderColor: `rgba(${tint},0.55)`}]}
+        />
+        <Icon name={action.icon} size={px(44)} color={color} />
+        <Text style={[styles.label, {color}]} numberOfLines={1}>
+          {action.label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -112,23 +122,25 @@ export function ContextMenu({
   });
   const armed = () => armedRef.current;
   return (
-    <View style={styles.scrim}>
-      <TVFocusGuideView
-        style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
-        <Text style={styles.title} numberOfLines={2}>
-          {title}
-        </Text>
-        <View style={styles.list}>
-          {actions.map((a, i) => (
-            <MenuRow key={a.label} action={a} first={i === 0} armed={armed} />
-          ))}
-        </View>
-      </TVFocusGuideView>
-    </View>
+    <FadeIn style={styles.scrim} duration={180} feature="dialogs">
+      <FadeIn scaleFrom={0.95} duration={180} feature="dialogs">
+        <TVFocusGuideView
+          style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
+          trapFocusLeft
+          trapFocusRight
+          trapFocusUp
+          trapFocusDown>
+          <Text style={styles.title} numberOfLines={2}>
+            {title}
+          </Text>
+          <View style={styles.list}>
+            {actions.map((a, i) => (
+              <MenuRow key={a.label} action={a} first={i === 0} armed={armed} />
+            ))}
+          </View>
+        </TVFocusGuideView>
+      </FadeIn>
+    </FadeIn>
   );
 }
 
@@ -151,9 +163,11 @@ const styles = scaledStyles({
     gap: 28,
     paddingHorizontal: 32,
     paddingVertical: 28,
-    borderRadius: 20,
+    borderRadius: 999,
     borderWidth: 3,
     borderColor: 'transparent',
   },
+  // Pill-shaped like the side menu's rows.
+  rowOn: {borderRadius: 999, borderWidth: 3},
   label: {flex: 1, fontSize: 32},
 });

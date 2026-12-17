@@ -11,6 +11,7 @@ import {
   DevicePrefs,
   LIVE_BUFFER,
   loadDevicePrefs,
+  loadedDevicePrefs,
   MAX_HEIGHT_OPTIONS,
   saveDevicePrefs,
   VOD_BUFFER,
@@ -45,7 +46,9 @@ function step(v: number, r: {min: number; max: number; step: number}, dir: -1 | 
 
 export function PreferencesPage() {
   const first = useRef<View>(null);
-  const [prefs, setPrefs] = useState<DevicePrefs | null>(null);
+  // Already loaded at start-up: the whole page at once, not its device
+  // rows a moment after the rest.
+  const [prefs, setPrefs] = useState<DevicePrefs | null>(loadedDevicePrefs);
   const {profile, updateProfile, session} = useAuth();
   const [sub, setSub] = useState<SubtitleStyle>(() =>
     parseSubtitleStyle(profile?.preferencesJson ?? '', session.deviceId),

@@ -6,7 +6,8 @@
 // first to the last.
 
 import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
-import {Pressable, View, findNodeHandle} from 'react-native';
+import {Animated, Pressable, View, findNodeHandle} from 'react-native';
+import {FocusTint, useFocusScale} from './Motion';
 import {Icon} from './Icon';
 import {Text} from './Text';
 import {focusSoon} from '../core/focus';
@@ -144,43 +145,42 @@ const Key = memo(function Key({
   // the full search page), and a fixed scale made the focused key overlap
   // its neighbours — under the right/lower ones, which draw later.
   const scale = width > 0 ? Math.min(FOCUS_SCALE, 1 + (0.6 * gap) / width, 1 + (0.6 * gap) / height) : 1;
+  // Wide keys show focus with the border only, as in Flutter. The wrapper
+  // takes the key's place in the row (flex) and carries the eased zoom.
+  const zoom = useFocusScale(focused && flex === 1, scale);
   return (
-    <Pressable
-      ref={ref}
-      focusable={focusable}
-      hasTVPreferredFocus={preferred}
-      {...({nextFocusLeft, nextFocusRight} as object)}
-      accessibilityLabel={label}
-      onFocus={() => {
-        setFocused(true);
-        api.focus(row);
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={() => api.press(label)}
-      onLayout={e => {
-        // Whole pixels: sub-pixel jitter as the page below fills in redrew
-        // every key for a width that only caps the focus scale.
-        const w = Math.round(e.nativeEvent.layout.width);
-        setWidth(old => (old === w ? old : w));
-      }}
-      style={[
-        styles.key,
-        {flex, height},
-        active && styles.keyActive,
-        focused && styles.keyFocused,
-        // Wide keys show focus with the border only, as in Flutter.
-        focused && flex === 1 && {transform: [{scale}]},
-      ]}>
-      {/* on_screen_keyboard.dart: letters 20 and special keys 21 (w600) on a 46 key. */}
-      {label === BACKSPACE ? (
-        // As an icon: no font on the 2018 Samsung TVs has the ⌫ glyph.
-        <Icon name="backspace" size={height * 0.5} color="#fff" />
-      ) : (
-        <Text style={[styles.label, {fontSize: height * (isSpecial ? 0.456 : 0.435)}, isSpecial && styles.special]}>
-          {label}
-        </Text>
-      )}
-    </Pressable>
+    <Animated.View collapsable={false} style={{flex, height, transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        focusable={focusable}
+        hasTVPreferredFocus={preferred}
+        {...({nextFocusLeft, nextFocusRight} as object)}
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+          api.focus(row);
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={() => api.press(label)}
+        onLayout={e => {
+          // Whole pixels: sub-pixel jitter as the page below fills in redrew
+          // every key for a width that only caps the focus scale.
+          const w = Math.round(e.nativeEvent.layout.width);
+          setWidth(old => (old === w ? old : w));
+        }}
+        style={[styles.key, styles.fill, active && styles.keyActive]}>
+        <FocusTint on={focused} inset={px(3.2)} style={styles.keyFocused} />
+        {/* on_screen_keyboard.dart: letters 20 and special keys 21 (w600) on a 46 key. */}
+        {label === BACKSPACE ? (
+          // As an icon: no font on the 2018 Samsung TVs has the ⌫ glyph.
+          <Icon name="backspace" size={height * 0.5} color="#fff" />
+        ) : (
+          <Text style={[styles.label, {fontSize: height * (isSpecial ? 0.456 : 0.435)}, isSpecial && styles.special]}>
+            {label}
+          </Text>
+        )}
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -333,7 +333,8 @@ const styles = scaledStyles({
     backgroundColor: colors.surface2,
   },
   keyActive: {backgroundColor: 'rgba(124,106,247,0.35)'},
-  keyFocused: {borderColor: colors.primary},
+  keyFocused: {borderColor: colors.primary, borderWidth: 3.2, borderRadius: 16},
+  fill: {flex: 1},
   label: {color: '#fff'},
   special: {fontWeight: '600'},
 });

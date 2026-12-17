@@ -12,6 +12,7 @@ import {captionBlock, CarouselRow} from '../home/CarouselRow';
 import type {HomeLayout} from '../home/layout';
 import type {CardModel} from '../home/model';
 import {colors, px, scaledStyles} from '../theme';
+import {languageBadges} from '../core/language';
 import {RelatedEntry, relLabel} from './format';
 
 export function relatedCards(pluginId: string, entries: RelatedEntry[]): CardModel[] {
@@ -26,6 +27,7 @@ export function relatedCards(pluginId: string, entries: RelatedEntry[]): CardMod
     // Not `badge`: that one is the live card's big LIVE pill.
     badge: '',
     rel: relLabel(e.rel),
+    langs: languageBadges(e.lang, e.subs),
     hero: {key: e.id, title: e.title, logo: '', year: 0, rating: 0, genres: [], plot: '', background: ''},
   }));
 }
@@ -87,10 +89,7 @@ export function RelatedRow({
   // card's focus event, and then switched straight to SIMILI.
   const enteredAt = useRef(0);
   const lastIndex = useRef(0);
-  const focusRequest = useMemo(
-    () => (refocus ? {index: lastIndex.current, token: refocus} : null),
-    [refocus],
-  );
+  const focusRequest = useMemo(() => (refocus ? {index: lastIndex.current, token: refocus} : null), [refocus]);
   const gate = useFocusGate(covered);
   // A closed popup hands focus back to the card while the gate still holds
   // focus events off, so the row never heard it had focus again: ↑ was

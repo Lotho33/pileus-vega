@@ -3,7 +3,9 @@
 // Focus is trapped inside while it's open: ← at its edge does nothing.
 
 import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
-import {Pressable, View} from 'react-native';
+import {Animated, Pressable, View} from 'react-native';
+import {FOCUS_MS, useFocusScale, useInOut} from '../components/Motion';
+import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
@@ -134,6 +136,7 @@ interface NavItemProps {
   preferred: boolean;
   L: HomeLayout;
   onPress: () => void;
+  closing?: boolean;
 }
 
 // _PluginNavItem / _NavAction in plugin_nav.dart: a violet tint and outline,
@@ -141,8 +144,12 @@ interface NavItemProps {
 // focused or not, a focused row the lighter one. Sizes in 1080p pixels
 // (`u`), as the Flutter code's sh * (n / 1080); radius 14 and border 2 are
 // plain units on its 540-tall canvas, doubled here.
+// In like a drawer; out quicker, so ←/→ back to the row is never waited on.
+export const NAV_IN_MS = 220;
+export const NAV_OUT_MS = 120;
+
 const NavItem = forwardRef<View, NavItemProps>(function NavItem(
-  {label, pluginId, icon, selected, preferred, L, onPress},
+  {label, pluginId, icon, selected, preferred, L, onPress, closing},
   ref,
 ) {
   const [focused, setFocused] = useState(false);
@@ -152,40 +159,58 @@ const NavItem = forwardRef<View, NavItemProps>(function NavItem(
   const dim = isAction ? 'rgba(242,242,240,0.55)' : 'rgba(242,242,240,0.45)';
   const iconColor = active ? colors.textHigh : dim;
   const textColor = active ? colors.textHigh : isAction ? dim : 'rgba(242,242,240,0.6)';
+  // Moving through the list: the focus tint fades between rows and the
+  // row grows a little, instead of the highlight jumping.
+  const zoom = useFocusScale(focused, 1.04, 'navItems');
+  const tint = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const to = focused && !selected ? 1 : 0;
+    if (!motionOn('navItems')) {
+      tint.setValue(to);
+      return;
+    }
+    const a = Animated.timing(tint, {toValue: to, duration: FOCUS_MS + 40, useNativeDriver: true});
+    a.start();
+    return () => a.stop();
+  }, [focused, selected, tint]);
   return (
-    <Pressable
-      ref={ref}
-      hasTVPreferredFocus={preferred}
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.item,
-        {
-          marginHorizontal: 16 * u,
-          marginVertical: 4 * u,
-          paddingHorizontal: 24 * u,
-          paddingVertical: 20 * u,
-          gap: (isAction ? 20 : 16) * u,
-        },
-        selected ? styles.itemSelected : focused ? styles.itemFocused : null,
-      ]}>
-      {pluginId ? <PluginIcon pluginId={pluginId} size={42.5 * u} color={iconColor} /> : null}
-      {icon ? <Icon name={icon} size={42.5 * u} color={iconColor} /> : null}
-      <Text
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        hasTVPreferredFocus={preferred}
+        focusable={!closing}
+        accessibilityLabel={label}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
         style={[
-          styles.itemText,
+          styles.item,
           {
-            color: textColor,
-            fontSize: L.H * (isAction ? 0.0238 : 0.0265),
-            fontWeight: isAction ? 'normal' : selected ? '700' : '500',
+            marginHorizontal: 16 * u,
+            marginVertical: 4 * u,
+            paddingHorizontal: 24 * u,
+            paddingVertical: 20 * u,
+            gap: (isAction ? 20 : 16) * u,
           },
-        ]}
-        numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
+          selected ? styles.itemSelected : null,
+        ]}>
+        <Animated.View collapsable={false} pointerEvents="none" style={[styles.tint, {opacity: tint}]} />
+        {pluginId ? <PluginIcon pluginId={pluginId} size={42.5 * u} color={iconColor} /> : null}
+        {icon ? <Icon name={icon} size={42.5 * u} color={iconColor} /> : null}
+        <Text
+          style={[
+            styles.itemText,
+            {
+              color: textColor,
+              fontSize: L.H * (isAction ? 0.0238 : 0.0265),
+              fontWeight: isAction ? 'normal' : selected ? '700' : '500',
+            },
+          ]}
+          numberOfLines={1}>
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -196,7 +221,17 @@ export function PluginNav({
   focusAction,
   onSelect,
   actions,
+  closing = false,
+  covered = false,
+  instant = false,
 }: {
+  /** Under the settings page: drawn (so it's there as the page fades
+   * away) but not focusable, and it doesn't take the focus. */
+  covered?: boolean;
+  /** Already open (back from a page it opened): no slide in. */
+  instant?: boolean;
+  /** On its way out (HomeScreen keeps it a moment): slides away, unfocusable. */
+  closing?: boolean;
   plugins: PluginInfo[];
   selected: number;
   L: HomeLayout;
@@ -208,51 +243,78 @@ export function PluginNav({
   const logoH = L.H * 0.075;
   const pluginRef = useRef<View>(null);
   const actionRef = useRef<View>(null);
-  const toAction = useRef(!!focusAction && actions.some(a => a.label === focusAction)).current;
-  useEffect(() => focusSoon(() => (toAction ? actionRef.current : pluginRef.current)), [toAction]);
+  // Mounted once and kept (off-screen and unfocusable while closed): opening
+  // is then only a slide. Built at the moment of opening — the logo SVGs,
+  // the plugin icons — the panel dropped frames all through its slide.
+  const toAction = !!focusAction && actions.some(a => a.label === focusAction);
+  const inert = closing || covered;
+  // On mount, and again when the settings page on top goes away (the
+  // panel stays mounted under it, so it's simply there when it slides off).
+  useEffect(() => {
+    if (!inert) {
+      return focusSoon(() => (toAction ? actionRef.current : pluginRef.current));
+    }
+    // On opening (and uncovering) only, not when the target changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inert]);
+  // Slides in from the left edge (plugin_nav.dart's AnimatedSlide) and
+  // back out when closing.
+  const t = useInOut(closing, 'navSlide', instant ? 0 : NAV_IN_MS, NAV_OUT_MS);
+  // Translate only, from fully off-screen: no opacity (a faded panel is
+  // composed off-screen on Vega, and it flickered).
+  const slide = t.interpolate({inputRange: [0, 1], outputRange: [-L.navW, 0]});
   return (
-    <TVFocusGuideView style={[styles.root, {width: L.navW}]} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-      <Gradient name="navPanel" direction="toRight" />
-      <View style={[styles.brand, {marginTop: L.H * (48 / 1080), marginBottom: L.H * (16 / 1080)}]}>
-        <SvgXml xml={ICON_SVG} height={logoH} width={logoH * ICON_ASPECT} color={colors.textHigh} />
-        <SvgXml
-          xml={WORDMARK_SVG}
-          height={logoH}
-          width={logoH * WORDMARK_ASPECT}
-          color={colors.textHigh}
-          style={{marginLeft: L.H * (10 / 1080)}}
-        />
-      </View>
-      <View style={styles.list}>
-        {plugins.map((p, i) => (
-          <NavItem
-            key={p.pluginId}
-            label={p.name || p.pluginId}
-            pluginId={p.pluginId}
-            ref={i === selected ? pluginRef : undefined}
-            selected={i === selected}
-            preferred={i === selected && !toAction}
-            L={L}
-            onPress={() => onSelect(i)}
+    <Animated.View collapsable={false} style={[styles.root, {width: L.navW, transform: [{translateX: slide}]}]}>
+      <TVFocusGuideView
+        style={styles.fill}
+        trapFocusLeft={!inert}
+        trapFocusRight={!inert}
+        trapFocusUp={!inert}
+        trapFocusDown={!inert}>
+        <Gradient name="navPanel" direction="toRight" />
+        <View style={[styles.brand, {marginTop: L.H * (48 / 1080), marginBottom: L.H * (16 / 1080)}]}>
+          <SvgXml xml={ICON_SVG} height={logoH} width={logoH * ICON_ASPECT} color={colors.textHigh} />
+          <SvgXml
+            xml={WORDMARK_SVG}
+            height={logoH}
+            width={logoH * WORDMARK_ASPECT}
+            color={colors.textHigh}
+            style={{marginLeft: L.H * (10 / 1080)}}
           />
-        ))}
-      </View>
-      <View style={styles.divider} />
-      <View style={{paddingBottom: L.H * (24 / 1080)}}>
-        {actions.map(a => (
-          <NavItem
-            ref={a.label === focusAction ? actionRef : undefined}
-            key={a.label}
-            label={a.label}
-            icon={a.icon}
-            selected={false}
-            preferred={a.label === focusAction && toAction}
-            L={L}
-            onPress={a.onPress}
-          />
-        ))}
-      </View>
-    </TVFocusGuideView>
+        </View>
+        <View style={styles.list}>
+          {plugins.map((p, i) => (
+            <NavItem
+              key={p.pluginId}
+              label={p.name || p.pluginId}
+              pluginId={p.pluginId}
+              ref={i === selected ? pluginRef : undefined}
+              selected={i === selected}
+              preferred={i === selected && !toAction && !inert}
+              closing={inert}
+              L={L}
+              onPress={() => onSelect(i)}
+            />
+          ))}
+        </View>
+        <View style={styles.divider} />
+        <View style={{paddingBottom: L.H * (24 / 1080)}}>
+          {actions.map(a => (
+            <NavItem
+              ref={a.label === focusAction ? actionRef : undefined}
+              key={a.label}
+              label={a.label}
+              icon={a.icon}
+              selected={false}
+              preferred={a.label === focusAction && toAction && !inert}
+              closing={inert}
+              L={L}
+              onPress={a.onPress}
+            />
+          ))}
+        </View>
+      </TVFocusGuideView>
+    </Animated.View>
   );
 }
 
@@ -260,9 +322,22 @@ const styles = scaledStyles({
   root: {position: 'absolute', left: 0, top: 0, bottom: 0},
   brand: {flexDirection: 'row', justifyContent: 'center', alignItems: 'center'},
   list: {flex: 1},
+  fill: {flex: 1},
   item: {flexDirection: 'row', alignItems: 'center', borderRadius: 28, borderWidth: 4, borderColor: 'transparent'},
   itemSelected: {backgroundColor: 'rgba(124,106,247,0.2)', borderColor: 'rgba(124,106,247,0.7)'},
-  itemFocused: {backgroundColor: 'rgba(124,106,247,0.12)', borderColor: 'rgba(124,106,247,0.4)'},
+  // The focused row's look, on a layer of its own that fades in and out
+  // (inset by the row's border, drawn over the transparent one).
+  tint: {
+    position: 'absolute',
+    left: -4,
+    right: -4,
+    top: -4,
+    bottom: -4,
+    borderRadius: 28,
+    borderWidth: 4,
+    backgroundColor: 'rgba(124,106,247,0.12)',
+    borderColor: 'rgba(124,106,247,0.4)',
+  },
   itemText: {flexShrink: 1},
   divider: {height: 1, backgroundColor: colors.border},
 });

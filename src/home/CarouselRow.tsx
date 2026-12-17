@@ -1,7 +1,9 @@
-// One home row. Like pileus-player's fixed carousel, the focused card stays
-// pinned in the first slot and the row slides under it, until the last
-// card reaches the right margin: from there focus moves across the last
-// visible slots (scrollIdx clamp in fixed_carousel.dart). Sizes are whole
+// One home row. Focus moves across the cards on screen and the row only
+// slides when it nears an edge (one card kept in view past the focused one),
+// as on Android TV / Prime: most presses move just the focus, not the whole
+// row. (pileus-player's fixed carousel pins the focused card in the first
+// slot instead; on the Fire TV sliding the row on every press was the
+// least smooth thing in the home.) Sizes are whole
 // pixels: with fractional ones the native layout rounds each cell while the
 // scroll offset doesn't, and the cards crept off their slots step by step.
 //
@@ -10,16 +12,17 @@
 // to the neighbour itself. The native engine picks "the nearest view in that
 // direction" from on-screen geometry — while the row was still sliding, or
 // with the next cell not mounted yet, a held arrow skipped cards or landed
-// at the end of the row. Held, the row steps at a fixed pace (HOLD_STEP_MS)
-// without animating the slide, so steps never queue up behind it.
+// at the end of the row. Held, the row steps at a fixed pace (HOLD_STEP_MS),
+// each step gliding and waiting for the previous glide, so they never pile up.
 //
 // Focus the native engine hands the row by itself is redirected (aimFocus):
 // coming down from a button it picks the card nearest on screen, and when
 // the previous row unmounts it reassigns focus to whatever card sits under
 // the old one — both landed mid-row, and the row then slid there.
 
-import React, {forwardRef, memo, useCallback, useEffect, useRef, useState} from 'react';
-import {FlatList, Image, Pressable, View} from 'react-native';
+import React, {forwardRef, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {Animated, Easing, Image, Pressable, View} from 'react-native';
+import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
@@ -58,7 +61,8 @@ interface Props {
   /** Titles under the posters at this font size (details footer). */
   captionFs?: number;
   /** `held`: reached by holding ←/→ (more steps are probably coming). */
-  onFocusCard: (index: number, held: boolean) => void;
+  /** `slid`: the row is gliding to show it (heavy work best waits). */
+  onFocusCard: (index: number, held: boolean, slid: boolean) => void;
   /** ←/→ released after holding: focus rests on `index`. */
   onSettle?: (index: number) => void;
   /**
@@ -169,39 +173,183 @@ const LoadMoreCard = forwardRef<
 });
 
 /** Pace of the steps while ←/→ is held (the remote repeats faster). */
-const HOLD_STEP_MS = 110;
+const HOLD_STEP_MS = 150;
+/** One held step's glide: the repeat gap plus a little, within these. */
+const HOLD_GLIDE_MIN_MS = 170;
+const HOLD_GLIDE_MAX_MS = 280;
+/** One step's glide (fixed_carousel.dart: 260 ms, easeOutCubic). */
+const GLIDE_MS = 260;
+/** Rows mounting this close together are being skipped through. */
+const RAPID_ROWS_MS = 450;
+let lastRowMount = 0;
+/** Cards kept in view beyond the focused one before the row slides. */
+const EDGE_MARGIN = 1;
+/** Cards drawn past each end of the view. */
+const WINDOW_BUFFER = 3;
+/** A new row's off-screen cards mount this long after it (see `grown`). */
+const GROW_AFTER_MS = 400;
+/** A new row waits at most this long for its covers. */
+const REVEAL_CAP_MS = 1000;
+/** Covers in by then (cached): the row shows at once, no fade. */
+const INSTANT_REVEAL_MS = 120;
+const REVEAL_FADE_MS = 220;
 /** A side-nav highlight outlives the nav by this much at most. */
 const HIGHLIGHT_HANDOVER_MS = 600;
 
 export function CarouselRow(p: Props) {
-  const list = useRef<FlatList<CardModel>>(null);
   const refs = useRef(new Map<number, View>());
   const w = Math.round(p.variant === 'live' ? p.L.liveW : p.variant === 'landscape' ? p.L.landscapeW : p.L.posterW);
   const h = Math.round(p.variant === 'live' ? p.L.liveH : p.L.posterH);
   const stride = (p.ranked ? rankedSlotWidth(w) : w) + Math.round(p.L.gap);
+  const rowH = Math.round(h * 1.2 + (p.captionFs ? captionBlock(p.captionFs) : 0));
+  const hPad = Math.round(p.L.hPad);
   // Slots: the cards plus the load-more card; whole cards that fit.
   const slots = p.cards.length + (p.loadMore ? 1 : 0);
   const fit = Math.max(1, Math.floor((p.L.W - p.L.hPad * 2 + p.L.gap) / stride));
   // No state here: a re-render of every cell on each step made the first
   // card's hasTVPreferredFocus pull focus back to it.
-  const slideTo = (i: number, animated: boolean) => {
-    const f = Math.max(0, Math.min(i, slots - fit));
-    list.current?.scrollToOffset({offset: stride * f, animated});
-  };
+  // No scroll view (fixed_carousel.dart's way): the cards in view and a
+  // few either side are laid out at their place on one strip, and one
+  // animated offset moves the strip — eased on a press, set at once while
+  // a key is held. A native scroll plus an animated offset on top of it
+  // landed on different frames and the row flickered by a card; a scroll
+  // view also clipped the card leaving the screen and the focus zoom.
+  const offset = useRef(0);
+  const pos = useRef(new Animated.Value(0)).current;
+  // A single press while the row is still gliding doesn't start a second
+  // glide over the first (two overlapping slides looked broken): it waits
+  // for the glide to end. Only the latest one is kept. A held key isn't
+  // affected (its steps jump).
+  const gliding = useRef(false);
+  const queued = useRef<(() => void) | null>(null);
+  const [win, setWin] = useState(0);
+  const winRef = useRef(0);
+  winRef.current = win;
 
-  const getItemLayout = useCallback(
-    (_: unknown, index: number) => ({
-      length: stride,
-      offset: stride * index,
-      index,
-    }),
-    [stride],
-  );
+  // A new row comes in whole: it stays (nearly) transparent until the
+  // covers in view are in, then fades in — not dark tiles filling in one
+  // by one. Already cached (the usual case going back to a row), it shows
+  // at once. Never longer than REVEAL_CAP_MS. 0.01, not 0: the row takes
+  // the focus while it waits, and Vega skips views at opacity 0.
+  // Not while rows go by under a held ↑/↓ (one mounting right after the
+  // other): each would sit blank waiting for covers nobody stops to see.
+  const quick = useRef<boolean | null>(null);
+  if (quick.current === null) {
+    // On mount only (re-renders on each step mustn't count).
+    quick.current = Date.now() - lastRowMount < RAPID_ROWS_MS;
+    lastRowMount = Date.now();
+  }
+  const reveals = motionOn('rowReveal') && !quick.current;
+  // ↑/↓ until the new row is on screen (rendered and committed).
+  useEffect(() => perf.end('row build'), []);
+  // A new row mounts only the cards in view; the ones off to the right
+  // (WINDOW_BUFFER) follow a moment later, or on the first ←/→. Building
+  // the row was ~100 ms of the ↑/↓ press, a third of it for unseen cards.
+  const [grown, setGrown] = useState(false);
+  useEffect(() => {
+    if (grown) {
+      return;
+    }
+    const t = setTimeout(() => setGrown(true), GROW_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [grown]);
+  const shown = useRef(new Animated.Value(reveals ? 0.01 : 1)).current;
+  const waiting = useRef<Set<number> | null>(null);
+  if (waiting.current === null) {
+    waiting.current = new Set(Array.from({length: Math.min(fit + 1, p.cards.length)}, (_, i) => i));
+  }
+  const born = useRef(Date.now());
+  const revealed = useRef(!reveals);
+  const revealRow = useRef(() => {
+    if (revealed.current) {
+      return;
+    }
+    revealed.current = true;
+    if (Date.now() - born.current < INSTANT_REVEAL_MS) {
+      shown.setValue(1);
+      return;
+    }
+    Animated.timing(shown, {
+      toValue: 1,
+      duration: REVEAL_FADE_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }).current;
+  useEffect(() => {
+    if (!waiting.current?.size) {
+      revealRow();
+      return;
+    }
+    const t = setTimeout(revealRow, REVEAL_CAP_MS);
+    return () => clearTimeout(t);
+  }, [revealRow]);
+  const slideTo = (i: number, animated: boolean, ms = GLIDE_MS): boolean => {
+    // The first card in view moves only when `i` gets within EDGE_MARGIN
+    // cards of either edge.
+    const first = Math.round(offset.current / stride);
+    const margin = Math.min(EDGE_MARGIN, Math.floor((fit - 1) / 2));
+    let f = first;
+    if (i < first + margin) {
+      f = i - margin;
+    } else if (i > first + fit - 1 - margin) {
+      f = i - fit + 1 + margin;
+    }
+    f = Math.max(0, Math.min(f, slots - fit));
+    const to = stride * f;
+    if (to === offset.current) {
+      return gliding.current;
+    }
+    offset.current = to;
+    pos.stopAnimation();
+    if (!animated || !motionOn('carouselGlide')) {
+      gliding.current = false;
+      setWin(f);
+      pos.setValue(-to);
+      return false;
+    }
+    // The cells already drawn cover a step either way (WINDOW_BUFFER):
+    // the new ones mount once the glide is over, not during it (each brings
+    // a cover to decode, and that cost frames right at the edge).
+    if (Math.abs(f - winRef.current) > WINDOW_BUFFER - 1) {
+      setWin(f);
+    }
+    gliding.current = true;
+    Animated.timing(pos, {
+      toValue: -to,
+      duration: ms,
+      // Held steps are linear and last exactly one step: each picks up
+      // where the last one is, so the row moves at one even speed instead
+      // of a series of starts and stops.
+      easing: ms === GLIDE_MS ? Easing.out(Easing.cubic) : Easing.linear,
+      useNativeDriver: true,
+    }).start(({finished}) => {
+      // Cut short by the next glide: that one carries on from here.
+      if (!finished) {
+        return;
+      }
+      gliding.current = false;
+      // Held, the cells catch up on release (or when the buffer runs out),
+      // not after every step.
+      if ((holding.current?.steps ?? 0) < 2) {
+        setWin(Math.round(offset.current / stride));
+      }
+      // A press made during the glide runs now, from where the row is.
+      const q = queued.current;
+      queued.current = null;
+      if (q) {
+        q();
+      }
+    });
+    return true;
+  };
 
   // ── Where focus has to land ──────────────────────────────────────────
   // The card a step or a placement aimed at; with none, focus coming in
   // from outside goes to the card the row is showing (current, below).
   const current = useRef(0);
+  // Which card looks focused (Cards' `lit`): moved on the key press itself.
+  const [lit] = useState(litStore);
   const aim = useRef<{index: number; until: number} | null>(null);
   const lastRedirect = useRef(0);
   const aimAt = (index: number) => {
@@ -296,11 +444,12 @@ export function CarouselRow(p: Props) {
 
   // ── ←/→ ──────────────────────────────────────────────────────────────
   const inRow = useRef(false);
-  const holding = useRef<{dir: string; last: number; steps: number} | null>(null);
+  const holding = useRef<{dir: string; last: number; steps: number; seen?: number} | null>(null);
   const pending = useRef<{index: number; t0: number} | null>(null);
   const nodeAt = (i: number) => (i === p.cards.length ? moreRef.current : refs.current.get(i));
-  const stepTo = (target: number, animated: boolean) => {
-    slideTo(target, animated);
+  const stepTo = (target: number, animated: boolean, ms = GLIDE_MS) => {
+    lit.set(target);
+    slideTo(target, animated, ms);
     aimAt(target);
     pending.current = {index: target, t0: Date.now()};
     if (!requestFocus(nodeAt(target))) {
@@ -314,6 +463,9 @@ export function CarouselRow(p: Props) {
     if (evt.eventKeyAction === 1) {
       const h = holding.current;
       holding.current = null;
+      if (h && h.steps > 1 && !gliding.current) {
+        setWin(Math.round(offset.current / stride));
+      }
       if (h && h.steps > 1 && inRow.current) {
         p.onSettle?.(current.current);
       }
@@ -323,13 +475,35 @@ export function CarouselRow(p: Props) {
     if (!inRow.current || p.isInactive()) {
       return;
     }
+    if (!grown) {
+      setGrown(true);
+    }
     const now = Date.now();
     const h = holding.current;
     const repeat = !!h && h.dir === evt.eventType;
+    // The remote repeats about every 200 ms (measured on the Fire TV): each
+    // held glide lasts a little longer than the gap, so the next one takes
+    // over before it stops — one even motion instead of glide-pause-glide.
+    const gap = repeat ? now - (h.seen ?? h.last) : 0;
+    if (repeat) {
+      h.seen = now;
+    }
+    // Held: one step per HOLD_STEP_MS, each glide as long as the step.
     if (repeat && now - h.last < HOLD_STEP_MS) {
       return;
     }
-    holding.current = {dir: evt.eventType, last: now, steps: repeat ? h.steps + 1 : 1};
+    holding.current = {dir: evt.eventType, last: now, steps: repeat ? h.steps + 1 : 1, seen: now};
+    if (!repeat && gliding.current) {
+      const dir = evt.eventType;
+      queued.current = () => {
+        const t = current.current + (dir === 'right' ? 1 : -1);
+        if (t >= 0 && t < slots && inRow.current && !p.isInactive()) {
+          stepTo(t, true);
+        }
+      };
+      return;
+    }
+    queued.current = null;
     const target = current.current + (evt.eventType === 'right' ? 1 : -1);
     // ← on the first card is the host's (side nav, filters): the first
     // card's guide lets the native engine through on that side.
@@ -339,10 +513,11 @@ export function CarouselRow(p: Props) {
       }
       return;
     }
-    stepTo(target, !repeat);
+    stepTo(target, true, repeat ? Math.max(HOLD_GLIDE_MIN_MS, Math.min(HOLD_GLIDE_MAX_MS, gap + 30)) : GLIDE_MS);
   });
   const isHeld = () => (holding.current?.steps ?? 0) > 1;
   const focused = (index: number) => {
+    lit.set(index);
     current.current = index;
     inRow.current = true;
     const pend = pending.current;
@@ -400,6 +575,13 @@ export function CarouselRow(p: Props) {
   // hundreds of views per press on a 2018 TV).
   const live = useRef<CellHandlers>(null as unknown as CellHandlers);
   live.current = {
+    lit,
+    image: index => {
+      const w8 = waiting.current;
+      if (w8?.delete(index) && w8.size === 0) {
+        revealRow();
+      }
+    },
     setRef: (index, v) => {
       if (v) {
         refs.current.set(index, v);
@@ -421,12 +603,18 @@ export function CarouselRow(p: Props) {
       settled.current = true;
       onTrailing.current = false;
       const held = isHeld();
-      slideTo(index, !held);
-      onFocusCard(index, held);
+      const slid = slideTo(index, !held);
+      onFocusCard(index, held, slid);
       maybeLoadMore(index);
     },
     blur: () => {
       inRow.current = false;
+      // A step's own blur (the old card's) isn't leaving the row: the look
+      // already moved to the target.
+      const pend = pending.current;
+      if (!pend || Date.now() - pend.t0 > AIM_MS) {
+        lit.set(-1);
+      }
       p.onBlurCard?.();
     },
     press: index => onPressCard(index),
@@ -438,84 +626,112 @@ export function CarouselRow(p: Props) {
     blur: () => live.current.blur(),
     press: i => live.current.press(i),
     longPress: i => live.current.longPress(i),
+    image: i => live.current.image(i),
+    lit,
   }));
 
-  return (
-    <View style={[styles.wrap, {height: h * 1.2 + (p.captionFs ? captionBlock(p.captionFs) : 0)}]}>
-      <FlatList
-        ref={list}
-        horizontal
-        data={p.cards}
-        keyExtractor={c => c.key}
-        getItemLayout={getItemLayout}
-        extraData={highlight}
-        renderItem={({item, index}) => (
-          <CardCell
-            Card={Card}
-            item={item}
-            index={index}
-            w={w}
-            h={h}
-            stride={stride}
-            preferred={takeFocus && index === 0 && !settled.current}
-            highlight={highlight && index === 0}
-            captionFs={p.captionFs}
-            ranked={!!p.ranked}
-            trapVertical={!!p.trapVertical}
-            longPress={!!p.onLongPressCard}
-            api={cellApi}
-          />
-        )}
-        ListFooterComponent={
-          p.loadMore ? (
-            <TVFocusGuideView style={[styles.cell, {width: stride}]} trapFocusLeft trapFocusRight>
-              {/* Laid out like a card, caption room and all: on its own it
-                  sat centred against the poster and its title together. */}
-              <View style={{width: w, height: h + (p.captionFs ? captionBlock(p.captionFs) : 0)}}>
-                <LoadMoreCard
-                  ref={moreRef}
-                  width={w}
-                  height={h}
-                  failed={p.loadMore.failed}
-                  onFocus={() => {
-                    if (strayFocus(p.cards.length)) {
-                      return;
-                    }
-                    focused(p.cards.length);
-                    if (p.isInactive()) {
-                      return;
-                    }
-                    onTrailing.current = true;
-                    slideTo(p.cards.length, !isHeld());
-                    maybeLoadMore(p.cards.length);
-                  }}
-                  onBlur={() => {
-                    inRow.current = false;
-                  }}
-                  onPress={p.loadMore.onLoad}
-                />
-              </View>
-            </TVFocusGuideView>
-          ) : null
-        }
-        showsHorizontalScrollIndicator={false}
-        scrollEnabled={false}
-        contentContainerStyle={{paddingHorizontal: Math.round(p.L.hPad)}}
-        // The visible cards and two more at once; then only about half a
-        // screen ahead (focus moves one card per press), in small batches
-        // spread out: with three screens' worth in batches of 4 every 50 ms
-        // a new row mounted ~20 cards while it came in, and each batch was a
-        // 120-190 ms stall on the Fire TV.
-        initialNumToRender={VISIBLE + 2}
-        maxToRenderPerBatch={2}
-        updateCellsBatchingPeriod={150}
-        windowSize={2}
+  const cellFor = (index: number) =>
+    index < p.cards.length ? (
+      <CardCell
+        key={p.cards[index].key}
+        Card={Card}
+        item={p.cards[index]}
+        index={index}
+        left={hPad + index * stride}
+        w={w}
+        h={h}
+        stride={stride}
+        rowH={rowH}
+        preferred={takeFocus && index === 0 && !settled.current}
+        highlight={highlight && index === 0}
+        captionFs={p.captionFs}
+        ranked={!!p.ranked}
+        trapVertical={!!p.trapVertical}
+        longPress={!!p.onLongPressCard}
+        api={cellApi}
       />
+    ) : p.loadMore ? (
+      <TVFocusGuideView
+        key="more"
+        style={[styles.cell, {left: hPad + index * stride, width: stride, height: rowH}]}
+        trapFocusLeft
+        trapFocusRight>
+        {/* Laid out like a card, caption room and all: on its own it
+            sat centred against the poster and its title together. */}
+        <View style={{width: w, height: h + (p.captionFs ? captionBlock(p.captionFs) : 0)}}>
+          <LoadMoreCard
+            ref={moreRef}
+            width={w}
+            height={h}
+            failed={p.loadMore.failed}
+            onFocus={() => {
+              if (strayFocus(p.cards.length)) {
+                return;
+              }
+              focused(p.cards.length);
+              if (p.isInactive()) {
+                return;
+              }
+              onTrailing.current = true;
+              slideTo(p.cards.length, !isHeld());
+              maybeLoadMore(p.cards.length);
+            }}
+            onBlur={() => {
+              inRow.current = false;
+            }}
+            onPress={p.loadMore.onLoad}
+          />
+        </View>
+      </TVFocusGuideView>
+    ) : null;
+  // The window drawn: from a few cards before the first in view to a few
+  // past the last (the ones gliding in and out, and the next steps).
+  const from = Math.max(0, win - WINDOW_BUFFER);
+  const to = Math.min(slots, win + fit + 1 + (grown ? WINDOW_BUFFER : 0));
+  const cells: React.ReactNode[] = [];
+  for (let i = from; i < to; i++) {
+    cells.push(cellFor(i));
+  }
+
+  return (
+    <View style={[styles.wrap, {height: rowH}]}>
+      <Animated.View
+        collapsable={false}
+        style={[
+          styles.strip,
+          {height: rowH, width: hPad * 2 + slots * stride, opacity: shown, transform: [{translateX: pos}]},
+        ]}>
+        {cells}
+      </Animated.View>
     </View>
   );
 }
 
+function litStore() {
+  let cur = -1;
+  const subs = new Set<() => void>();
+  return {
+    get: () => cur,
+    set: (i: number) => {
+      if (i !== cur) {
+        cur = i;
+        subs.forEach(f => f());
+      }
+    },
+    subscribe: (f: () => void) => {
+      subs.add(f);
+      return () => {
+        subs.delete(f);
+      };
+    },
+  };
+}
+type LitStore = ReturnType<typeof litStore>;
+
 interface CellHandlers {
+  lit: LitStore;
+  /** A card's picture is in (or failed / has none). */
+  image: (index: number) => void;
   setRef: (index: number, v: View | null) => void;
   focus: (index: number) => void;
   blur: () => void;
@@ -531,6 +747,8 @@ const CardCell = memo(function CardCell({
   w,
   h,
   stride,
+  rowH,
+  left,
   preferred,
   highlight,
   captionFs,
@@ -545,6 +763,9 @@ const CardCell = memo(function CardCell({
   w: number;
   h: number;
   stride: number;
+  rowH: number;
+  /** Its place on the strip. */
+  left: number;
   preferred: boolean;
   highlight: boolean;
   captionFs?: number;
@@ -557,9 +778,14 @@ const CardCell = memo(function CardCell({
   const onFocus = useCallback(() => api.focus(index), [api, index]);
   const onPress = useCallback(() => api.press(index), [api, index]);
   const onLongPress = useCallback(() => api.longPress(index), [api, index]);
+  const onImage = useCallback(() => api.image(index), [api, index]);
+  // Only this card's own yes/no: a step re-renders the two cards it touches.
+  const isLit = useSyncExternalStore(api.lit.subscribe, () => api.lit.get() === index);
   const card = (
     <Card
       ref={setRef}
+      lit={isLit}
+      onImage={onImage}
       card={item}
       width={w}
       height={h}
@@ -574,7 +800,7 @@ const CardCell = memo(function CardCell({
   );
   return (
     <TVFocusGuideView
-      style={[styles.cell, {width: stride}]}
+      style={[styles.cell, {left, width: stride, height: rowH}]}
       trapFocusLeft={index > 0}
       trapFocusRight
       trapFocusUp={trapVertical}
@@ -601,7 +827,8 @@ export function captionBlock(fs: number): number {
 
 const styles = scaledStyles({
   wrap: {justifyContent: 'center'},
-  cell: {justifyContent: 'center'},
+  cell: {position: 'absolute', top: 0, justifyContent: 'center'},
+  strip: {position: 'absolute', left: 0, top: 0},
   rank: {position: 'absolute', left: 0, top: 0},
   rankedCard: {position: 'absolute', right: 0, top: 0},
   more: {

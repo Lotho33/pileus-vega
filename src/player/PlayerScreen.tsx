@@ -23,7 +23,7 @@
 // position).
 
 import React, {forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
+import {Image, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {Text} from '../components/Text';
 import {MetaWithKind} from '../components/MetaWithKind';
 import {
@@ -51,6 +51,7 @@ import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
 import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
 import {backdropSrc} from '../core/images';
+import {Presence} from '../components/Motion';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
 import {useAuth} from '../state/auth';
 import {colors, px, scaledStyles} from '../theme';
@@ -812,6 +813,10 @@ export function PlayerScreen({
     const t = setInterval(() => {
       const e = engine.current;
       if (!e || e.paused || transitioning.current || !alive.current) {
+        // Time spent paused isn't a stall: counted, a resume after 15 s of
+        // pause looked frozen and got the pause/play nudge (the sound
+        // dropped for a moment on AVPlay).
+        lastProgressAt.current = Date.now();
         return;
       }
       const limits = reqRef.current.isLive ? STALL_LIVE_MS : STALL_VOD_MS;
@@ -1167,14 +1172,27 @@ export function PlayerScreen({
     if (phase.kind !== 'playing' || panel || info || evt.eventType === 'back') {
       return;
     }
-    const isSeek = evt.eventType === 'left' || evt.eventType === 'right';
-    if (overlay) {
+    // ⏪/⏩ seek like ←/→, with the controls up too. Tizen only: there
+    // nothing else handles them (they only brought the controls up); on
+    // Vega the media controls' seekBy does.
+    const media = evt.eventType.toLowerCase();
+    const seekKey = Platform.OS === 'web' && (media === 'fastforward' || media === 'rewind');
+    const isSeek = seekKey || evt.eventType === 'left' || evt.eventType === 'right';
+    // ⏯ toggles with the controls up too: it only kept them up, so a
+    // second ⏯ after a pause didn't resume.
+    if (media === 'playpause' || media === 'play' || media === 'pause') {
+      if (evt.eventKeyAction !== 1) {
+        togglePlay();
+      }
+      return;
+    }
+    if (overlay && !seekKey) {
       bumpOverlay();
       return;
     }
     // A skip button or the countdown has focus: ←/→ move between its
     // buttons, the other keys still bring up the overlay below.
-    if (isSeek && promptKey) {
+    if (isSeek && !seekKey && promptKey) {
       return;
     }
     if (isSeek && !req.isLive) {
@@ -1182,7 +1200,7 @@ export function PlayerScreen({
       if (!e) {
         return;
       }
-      const dir = evt.eventType === 'right' ? 1 : -1;
+      const dir = evt.eventType === 'right' || media === 'fastforward' ? 1 : -1;
       if (evt.eventKeyAction === 1) {
         commitHeld();
         return;
@@ -1207,11 +1225,8 @@ export function PlayerScreen({
     if (evt.eventKeyAction === 1) {
       return;
     }
-    // OK reaches the focus catcher's onPress; only the media keys come here.
-    const t = evt.eventType.toLowerCase();
-    if (t === 'playpause' || t === 'play' || t === 'pause') {
-      togglePlay();
-    } else if (t !== 'select' && t !== 'enter') {
+    // OK reaches the focus catcher's onPress.
+    if (media !== 'select' && media !== 'enter') {
       bumpOverlay();
     }
   });
@@ -1553,193 +1568,207 @@ export function PlayerScreen({
       ) : null}
       {catcherOn ? <FocusCatcher onPress={phase.kind === 'playing' ? togglePlay : bumpOverlay} /> : null}
 
-      {phase.kind === 'resolving' || phase.kind === 'opening' ? (
-        // player_loading_backdrop.dart: the title's picture, darkened, with
-        // its name and where it starts — instead of a bare black screen.
-        <View style={styles.backdrop} pointerEvents="none">
-          {req.poster ? (
-            <Image
-              source={{uri: backdropSrc(req.poster, W)}}
-              style={[StyleSheet.absoluteFill, styles.backdropImage]}
-              resizeMode="cover"
-            />
-          ) : null}
-          <Gradient name="playerBottom" direction="toBottom" />
-          <View style={styles.backdropText}>
-            {heading ? (
-              <Text style={styles.backdropTitle} numberOfLines={2}>
-                {heading}
-              </Text>
+      <Presence feature="player">
+        {phase.kind === 'resolving' || phase.kind === 'opening' ? (
+          // player_loading_backdrop.dart: the title's picture, darkened, with
+          // its name and where it starts — instead of a bare black screen.
+          <View style={styles.backdrop} pointerEvents="none">
+            {req.poster ? (
+              <Image
+                source={{uri: backdropSrc(req.poster, W)}}
+                style={[StyleSheet.absoluteFill, styles.backdropImage]}
+                resizeMode="cover"
+              />
             ) : null}
-            {[sub, !req.isLive && req.startAt > 0 ? `Riprende da ${fmtClock(req.startAt)}` : '', languageNote]
-              .filter(Boolean)
-              .map(l => (
-                <Text key={l} style={styles.backdropLine}>
-                  {l}
-                </Text>
-              ))}
-          </View>
-        </View>
-      ) : null}
-      {phase.kind === 'resolving' || phase.kind === 'opening' || (buffering && phase.kind === 'playing') ? (
-        <View style={styles.center} pointerEvents="none">
-          <Spinner size="large" color={colors.textHigh} />
-          {phase.kind === 'resolving' && phase.message ? <Text style={styles.status}>{phase.message}</Text> : null}
-        </View>
-      ) : null}
-
-      {phase.kind === 'playing' && overlay && !info ? (
-        <TVFocusGuideView style={StyleSheet.absoluteFill} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
-          <View style={styles.top}>
-            <Gradient name="playerTop" direction="toBottom" />
-            <Text style={styles.title} numberOfLines={1}>
-              {heading}
-            </Text>
-            {sub ? (
-              <Text style={styles.subtitle} numberOfLines={1}>
-                {sub}
-              </Text>
-            ) : null}
-          </View>
-          <View style={styles.bottom}>
-            {/* Only the top had a scrim: on a bright live (no letterbox
-                bars) the unfocused buttons vanished into the picture. */}
             <Gradient name="playerBottom" direction="toBottom" />
-            {req.isLive ? (
-              <View style={styles.liveRow}>
-                <View style={styles.liveBadge}>
-                  <Text style={styles.liveText}>IN DIRETTA</Text>
-                </View>
-              </View>
-            ) : (
-              <View style={styles.barRow}>
-                <Text style={styles.time}>{fmtClock(shownPos)}</Text>
-                <View style={styles.track}>
-                  <View style={[styles.fill, {width: `${progress * 100}%`}]} />
-                  {/* Skip intervals over the fill, coloured by type (player_seek_bar.dart). */}
-                  {duration > 0
-                    ? skips.map(k => (
-                        <View
-                          key={`${k.type}${k.start}`}
-                          style={[
-                            styles.skipMark,
-                            {backgroundColor: SKIP_COLORS[k.type]},
-                            {
-                              left: `${(k.start / duration) * 100}%`,
-                              width: `${((Math.min(k.end, duration) - k.start) / duration) * 100}%`,
-                            },
-                          ]}
-                        />
-                      ))
-                    : null}
-                  <View style={[styles.knob, {left: `${progress * 100}%`}]} />
-                </View>
-                <Text style={styles.time}>{duration > 0 ? `-${fmtClock(duration - shownPos)}` : '--:--'}</Text>
-              </View>
-            )}
-            <View style={styles.controls}>
-              {hasPrev ? (
-                <ControlButton icon="skipPrevious" onPress={() => goToEpisode(-1)} onFocus={bumpOverlay} />
+            <View style={styles.backdropText}>
+              {heading ? (
+                <Text style={styles.backdropTitle} numberOfLines={2}>
+                  {heading}
+                </Text>
               ) : null}
-              {!req.isLive ? (
-                <ControlButton label="−10" onPress={() => seekBy(-SEEK_STEP)} onFocus={bumpOverlay} />
-              ) : null}
-              {!req.isLive || paused ? (
-                <ControlButton
-                  ref={playBtn}
-                  icon={paused ? 'play' : 'pause'}
-                  onPress={togglePlay}
-                  onFocus={bumpOverlay}
-                />
-              ) : null}
-              {!req.isLive ? (
-                <ControlButton label="+10" onPress={() => seekBy(SEEK_STEP)} onFocus={bumpOverlay} />
-              ) : null}
-              {hasNext ? <ControlButton icon="skipNext" onPress={() => goToEpisode(1)} onFocus={bumpOverlay} /> : null}
-              {switching ? <Spinner color={colors.textHigh} /> : null}
-              <View style={styles.spacer} />
-              {req.isLive ? (
-                <ControlButton
-                  icon={muted ? 'volumeOff' : 'volumeUp'}
-                  label={muted ? 'Audio' : 'Muto'}
-                  onPress={toggleMute}
-                  onFocus={bumpOverlay}
-                />
-              ) : null}
-              {req.isLive ? (
-                <ControlButton
-                  // No pause button on a live: the overlay's focus lands here.
-                  ref={paused ? undefined : playBtn}
-                  icon="refresh"
-                  label="Riavvia"
-                  onPress={restartPlayer}
-                  onFocus={bumpOverlay}
-                />
-              ) : null}
-              <ControlButton icon="info" onPress={openInfo} onFocus={bumpOverlay} />
-              <ControlButton icon="settings" onPress={() => setPanel('master')} onFocus={bumpOverlay} />
+              {[sub, !req.isLive && req.startAt > 0 ? `Riprende da ${fmtClock(req.startAt)}` : '', languageNote]
+                .filter(Boolean)
+                .map(l => (
+                  <Text key={l} style={styles.backdropLine}>
+                    {l}
+                  </Text>
+                ))}
             </View>
           </View>
-        </TVFocusGuideView>
-      ) : null}
+        ) : null}
+      </Presence>
+      <Presence feature="player">
+        {phase.kind === 'resolving' || phase.kind === 'opening' || (buffering && phase.kind === 'playing') ? (
+          <View style={styles.center} pointerEvents="none">
+            <Spinner size="large" color={colors.textHigh} />
+            {phase.kind === 'resolving' && phase.message ? <Text style={styles.status}>{phase.message}</Text> : null}
+          </View>
+        ) : null}
+      </Presence>
 
-      {muted && !overlay && phase.kind === 'playing' ? (
-        <View style={styles.mutedBadge} pointerEvents="none">
-          <Icon name="volumeOff" size={px(30)} color={colors.textHigh} />
-        </View>
-      ) : null}
+      <Presence feature="player">
+        {phase.kind === 'playing' && overlay && !info ? (
+          <TVFocusGuideView style={StyleSheet.absoluteFill} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+            <View style={styles.top}>
+              <Gradient name="playerTop" direction="toBottom" />
+              <Text style={styles.title} numberOfLines={1}>
+                {heading}
+              </Text>
+              {sub ? (
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  {sub}
+                </Text>
+              ) : null}
+            </View>
+            <View style={styles.bottom}>
+              {/* Only the top had a scrim: on a bright live (no letterbox
+                bars) the unfocused buttons vanished into the picture. */}
+              <Gradient name="playerBottom" direction="toBottom" />
+              {req.isLive ? (
+                <View style={styles.liveRow}>
+                  <View style={styles.liveBadge}>
+                    <Text style={styles.liveText}>IN DIRETTA</Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.barRow}>
+                  <Text style={styles.time}>{fmtClock(shownPos)}</Text>
+                  <View style={styles.track}>
+                    <View style={[styles.fill, {width: `${progress * 100}%`}]} />
+                    {/* Skip intervals over the fill, coloured by type (player_seek_bar.dart). */}
+                    {duration > 0
+                      ? skips.map(k => (
+                          <View
+                            key={`${k.type}${k.start}`}
+                            style={[
+                              styles.skipMark,
+                              {backgroundColor: SKIP_COLORS[k.type]},
+                              {
+                                left: `${(k.start / duration) * 100}%`,
+                                width: `${((Math.min(k.end, duration) - k.start) / duration) * 100}%`,
+                              },
+                            ]}
+                          />
+                        ))
+                      : null}
+                    <View style={[styles.knob, {left: `${progress * 100}%`}]} />
+                  </View>
+                  <Text style={styles.time}>{duration > 0 ? `-${fmtClock(duration - shownPos)}` : '--:--'}</Text>
+                </View>
+              )}
+              <View style={styles.controls}>
+                {hasPrev ? (
+                  <ControlButton icon="skipPrevious" onPress={() => goToEpisode(-1)} onFocus={bumpOverlay} />
+                ) : null}
+                {!req.isLive ? (
+                  <ControlButton label="−10" onPress={() => seekBy(-SEEK_STEP)} onFocus={bumpOverlay} />
+                ) : null}
+                {!req.isLive || paused ? (
+                  <ControlButton
+                    ref={playBtn}
+                    icon={paused ? 'play' : 'pause'}
+                    onPress={togglePlay}
+                    onFocus={bumpOverlay}
+                  />
+                ) : null}
+                {!req.isLive ? (
+                  <ControlButton label="+10" onPress={() => seekBy(SEEK_STEP)} onFocus={bumpOverlay} />
+                ) : null}
+                {hasNext ? (
+                  <ControlButton icon="skipNext" onPress={() => goToEpisode(1)} onFocus={bumpOverlay} />
+                ) : null}
+                {switching ? <Spinner color={colors.textHigh} /> : null}
+                <View style={styles.spacer} />
+                {req.isLive ? (
+                  <ControlButton
+                    icon={muted ? 'volumeOff' : 'volumeUp'}
+                    label={muted ? 'Audio' : 'Muto'}
+                    onPress={toggleMute}
+                    onFocus={bumpOverlay}
+                  />
+                ) : null}
+                {req.isLive ? (
+                  <ControlButton
+                    // No pause button on a live: the overlay's focus lands here.
+                    ref={paused ? undefined : playBtn}
+                    icon="refresh"
+                    label="Riavvia"
+                    onPress={restartPlayer}
+                    onFocus={bumpOverlay}
+                  />
+                ) : null}
+                <ControlButton icon="info" onPress={openInfo} onFocus={bumpOverlay} />
+                <ControlButton icon="settings" onPress={() => setPanel('master')} onFocus={bumpOverlay} />
+              </View>
+            </View>
+          </TVFocusGuideView>
+        ) : null}
+      </Presence>
 
-      {showSkip && skip ? (
-        <View style={[styles.promptRow, {bottom: promptBottom}]}>
-          <PromptButton
-            ref={skipBtn}
-            icon={outroToNext ? 'skipNext' : 'fastForward'}
-            label={outroToNext ? 'Prossimo episodio' : SKIP_LABELS[skip.type]}
-            onPress={() => {
-              clearHeld();
-              setSkipDismissed(skip);
-              if (outroToNext) {
-                goToEpisode(1);
-              } else {
-                engine.current?.seek(skip.end);
-              }
-            }}
-          />
-          <PromptButton icon="close" onPress={() => setSkipDismissed(skip)} />
-        </View>
-      ) : null}
+      <Presence feature="player">
+        {muted && !overlay && phase.kind === 'playing' ? (
+          <View style={styles.mutedBadge} pointerEvents="none">
+            <Icon name="volumeOff" size={px(30)} color={colors.textHigh} />
+          </View>
+        ) : null}
+      </Presence>
 
-      {showBanner ? (
-        <View style={[styles.banner, {bottom: promptBottom + px(showSkip ? 110 : 0)}]}>
-          <Text style={styles.bannerLabel}>Prossimo episodio in {bannerSecs}s</Text>
-          {nextEp ? (
-            <Text style={styles.bannerTitle} numberOfLines={1}>
-              <MetaWithKind parts={[episodeTitle(nextEp, req.showTitle)]} kind={nextEp.kind} sep=" · " />
-            </Text>
-          ) : null}
-          <View style={styles.bannerActions}>
+      <Presence feature="player">
+        {showSkip && skip ? (
+          <View style={[styles.promptRow, {bottom: promptBottom}]}>
             <PromptButton
-              ref={bannerBtn}
-              icon="skipNext"
-              label="Vai subito"
-              primary
+              ref={skipBtn}
+              icon={outroToNext ? 'skipNext' : 'fastForward'}
+              label={outroToNext ? 'Prossimo episodio' : SKIP_LABELS[skip.type]}
               onPress={() => {
-                setBannerDismissed(true);
-                goToEpisode(1);
-              }}
-            />
-            <PromptButton
-              icon="close"
-              onPress={() => {
-                setBannerDismissed(true);
-                if (skip?.type === 'ed') {
-                  setSkipDismissed(skip);
+                clearHeld();
+                setSkipDismissed(skip);
+                if (outroToNext) {
+                  goToEpisode(1);
+                } else {
+                  engine.current?.seek(skip.end);
                 }
               }}
             />
+            <PromptButton icon="close" onPress={() => setSkipDismissed(skip)} />
           </View>
-        </View>
-      ) : null}
+        ) : null}
+      </Presence>
+
+      <Presence feature="player">
+        {showBanner ? (
+          <View style={[styles.banner, {bottom: promptBottom + px(showSkip ? 110 : 0)}]}>
+            <Text style={styles.bannerLabel}>Prossimo episodio in {bannerSecs}s</Text>
+            {nextEp ? (
+              <Text style={styles.bannerTitle} numberOfLines={1}>
+                <MetaWithKind parts={[episodeTitle(nextEp, req.showTitle)]} kind={nextEp.kind} sep=" · " />
+              </Text>
+            ) : null}
+            <View style={styles.bannerActions}>
+              <PromptButton
+                ref={bannerBtn}
+                icon="skipNext"
+                label="Vai subito"
+                primary
+                onPress={() => {
+                  setBannerDismissed(true);
+                  goToEpisode(1);
+                }}
+              />
+              <PromptButton
+                icon="close"
+                onPress={() => {
+                  setBannerDismissed(true);
+                  if (skip?.type === 'ed') {
+                    setSkipDismissed(skip);
+                  }
+                }}
+              />
+            </View>
+          </View>
+        ) : null}
+      </Presence>
 
       {phase.kind === 'playing' && !overlay && preview !== null ? (
         <View style={styles.previewChip} pointerEvents="none">
@@ -1749,108 +1778,116 @@ export function PlayerScreen({
         </View>
       ) : null}
 
-      {info ? (
-        <InfoPanel
-          base={info.base}
-          details={info.details}
-          onClose={() => {
-            setInfo(null);
-            bumpOverlay();
-          }}
-        />
-      ) : null}
-      {panel ? (
-        <TVFocusGuideView style={styles.panel} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
-          <Text style={styles.panelTitle}>{panelTitle}</Text>
-          <ScrollView key={panel}>
-            {panelItems.map(it =>
-              it.heading ? (
-                <Text key={it.key} style={styles.panelHeading}>
-                  {it.label}
-                </Text>
-              ) : (
-                <PanelRow
-                  key={it.key}
-                  label={it.label}
-                  value={(it as PanelItem & {value?: string}).value}
-                  active={it.active}
-                  first={it.key === firstKey}
-                  onPress={() => it.onPress?.()}
-                />
-              ),
-            )}
-          </ScrollView>
-        </TVFocusGuideView>
-      ) : null}
+      <Presence feature="player">
+        {info ? (
+          <InfoPanel
+            base={info.base}
+            details={info.details}
+            onClose={() => {
+              setInfo(null);
+              bumpOverlay();
+            }}
+          />
+        ) : null}
+      </Presence>
+      <Presence feature="player">
+        {panel ? (
+          <TVFocusGuideView style={styles.panel} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+            <Text style={styles.panelTitle}>{panelTitle}</Text>
+            <ScrollView key={panel}>
+              {panelItems.map(it =>
+                it.heading ? (
+                  <Text key={it.key} style={styles.panelHeading}>
+                    {it.label}
+                  </Text>
+                ) : (
+                  <PanelRow
+                    key={it.key}
+                    label={it.label}
+                    value={(it as PanelItem & {value?: string}).value}
+                    active={it.active}
+                    first={it.key === firstKey}
+                    onPress={() => it.onPress?.()}
+                  />
+                ),
+              )}
+            </ScrollView>
+          </TVFocusGuideView>
+        ) : null}
+      </Presence>
 
-      {asking ? (
-        <View style={styles.dialogScrim}>
-          <View style={styles.dialog}>
-            <Text style={styles.dialogTitle}>{stillWatchingMessage(req.showTitle)}</Text>
-            <View style={styles.dialogActions}>
-              <FocusButton
-                label="Continua"
-                primary
-                hasTVPreferredFocus
-                onPress={() => {
-                  setAsking(false);
-                  goToEpisode(1);
-                }}
-              />
-              <FocusButton label="Esci" onPress={onExit} />
-            </View>
-          </View>
-        </View>
-      ) : null}
-
-      {phase.kind === 'error' || phase.kind === 'elsewhere' ? (
-        <View style={styles.dialogScrim}>
-          <View style={styles.dialog}>
-            <Text style={styles.dialogTitle}>
-              {phase.kind === 'elsewhere' ? 'Profilo in uso su un altro dispositivo' : 'Impossibile riprodurre'}
-            </Text>
-            <Text style={styles.dialogText}>{phase.message}</Text>
-            <View style={styles.dialogActions}>
-              {phase.kind === 'elsewhere' ? (
+      <Presence feature="player">
+        {asking ? (
+          <View style={styles.dialogScrim}>
+            <View style={styles.dialog}>
+              <Text style={styles.dialogTitle}>{stillWatchingMessage(req.showTitle)}</Text>
+              <View style={styles.dialogActions}>
                 <FocusButton
-                  label="Guarda qui"
-                  primary
-                  hasTVPreferredFocus
-                  onPress={() =>
-                    start(
-                      {
-                        ...reqRef.current,
-                        startAt: engine.current?.position || reqRef.current.startAt,
-                      },
-                      true,
-                    )
-                  }
-                />
-              ) : (
-                <FocusButton
-                  label="Riprova"
+                  label="Continua"
                   primary
                   hasTVPreferredFocus
                   onPress={() => {
-                    setAttempt(a => a + 1);
-                    start(
-                      {
-                        ...reqRef.current,
-                        startAt: engine.current?.position || reqRef.current.startAt,
-                      },
-                      false,
-                    );
+                    setAsking(false);
+                    goToEpisode(1);
                   }}
                 />
-              )}
-              <FocusButton label="Indietro" onPress={onExit} />
+                <FocusButton label="Esci" onPress={onExit} />
+              </View>
             </View>
-            {attempt > 2 ? (
-              <Text style={styles.dialogHint}>Se continua, prova un'altra sorgente dalla scheda.</Text>
-            ) : null}
           </View>
-        </View>
-      ) : null}
+        ) : null}
+      </Presence>
+
+      <Presence feature="player">
+        {phase.kind === 'error' || phase.kind === 'elsewhere' ? (
+          <View style={styles.dialogScrim}>
+            <View style={styles.dialog}>
+              <Text style={styles.dialogTitle}>
+                {phase.kind === 'elsewhere' ? 'Profilo in uso su un altro dispositivo' : 'Impossibile riprodurre'}
+              </Text>
+              <Text style={styles.dialogText}>{phase.message}</Text>
+              <View style={styles.dialogActions}>
+                {phase.kind === 'elsewhere' ? (
+                  <FocusButton
+                    label="Guarda qui"
+                    primary
+                    hasTVPreferredFocus
+                    onPress={() =>
+                      start(
+                        {
+                          ...reqRef.current,
+                          startAt: engine.current?.position || reqRef.current.startAt,
+                        },
+                        true,
+                      )
+                    }
+                  />
+                ) : (
+                  <FocusButton
+                    label="Riprova"
+                    primary
+                    hasTVPreferredFocus
+                    onPress={() => {
+                      setAttempt(a => a + 1);
+                      start(
+                        {
+                          ...reqRef.current,
+                          startAt: engine.current?.position || reqRef.current.startAt,
+                        },
+                        false,
+                      );
+                    }}
+                  />
+                )}
+                <FocusButton label="Indietro" onPress={onExit} />
+              </View>
+              {attempt > 2 ? (
+                <Text style={styles.dialogHint}>Se continua, prova un'altra sorgente dalla scheda.</Text>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+      </Presence>
     </TVFocusGuideView>
   );
 }

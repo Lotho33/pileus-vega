@@ -34,7 +34,7 @@ export function Spinner({
   // only the ring inside turns, about its own centre.
   return (
     <View accessibilityLabel="Caricamento" style={[styles.box, style]}>
-      <Animated.View style={{width: d, height: d, opacity: fade, transform: [{rotate}]}}>
+      <Animated.View collapsable={false} style={{width: d, height: d, opacity: fade, transform: [{rotate}]}}>
         <View
           // The gap after the colour: on the web `borderColor` is expanded into
           // all four sides, so a borderTopColor before it was overwritten — a

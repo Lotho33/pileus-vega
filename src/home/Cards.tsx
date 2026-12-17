@@ -5,8 +5,9 @@
 // (radius 8, border 3, badge offset 8…) are twice that in the 1080p pixels
 // these sheets are written in; AppScale.space() values are already 1080p.
 
-import React, {forwardRef, memo, useState} from 'react';
-import {Image, Pressable, StyleSheet, View} from 'react-native';
+import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
+import {Animated, Image, Pressable, StyleSheet, View} from 'react-native';
+import {useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Gradient} from '../components/Gradient';
 import {Icon} from '../components/Icon';
@@ -15,6 +16,7 @@ import {colors, px, scaledStyles} from '../theme';
 import {sportAccentColor} from '../details/live';
 import {FOCUS_SCALE_CARD as FOCUS_SCALE} from './layout';
 import {useLowPower} from '../core/lowPower';
+import {motionOn} from '../core/motion';
 import type {CardModel} from './model';
 
 interface CardProps {
@@ -24,13 +26,62 @@ interface CardProps {
   preferred: boolean;
   /** Focus look without focus (the side nav is open over the row). */
   highlight?: boolean;
+  /**
+   * The row's word on which card looks focused, when it has one: set on
+   * the key press, so the card left behind drops its border as the row
+   * starts sliding instead of a few frames later, when the focus change
+   * comes back from native (it slid away still lit).
+   */
+  lit?: boolean;
   /** Title under the poster, two lines at this size (details footer). */
   captionFs?: number;
   onFocus: () => void;
   onBlur?: () => void;
+  /** The picture is in (or failed, or there's none): the row's reveal. */
+  onImage?: () => void;
   onPress: () => void;
   /** Select held (context menu). */
   onLongPress?: () => void;
+}
+
+/** Under this a picture counts as already there: shown at once, no fade. */
+const INSTANT_MS = 90;
+const IMAGE_FADE_MS = 200;
+
+/**
+ * A card's picture: fades in when it arrives late instead of popping onto
+ * the dark tile, and reports when it's done (CarouselRow waits for the
+ * visible ones before showing the row).
+ */
+function CardImage({uri, width, height, onDone}: {uri: string; width: number; height: number; onDone?: () => void}) {
+  const t0 = useRef(Date.now()).current;
+  const opacity = useRef(new Animated.Value(motionOn('imageFade') ? 0 : 1)).current;
+  const done = useRef(onDone);
+  done.current = onDone;
+  const loaded = () => {
+    done.current?.();
+    if (!motionOn('imageFade') || Date.now() - t0 < INSTANT_MS) {
+      opacity.setValue(1);
+      return;
+    }
+    Animated.timing(opacity, {toValue: 1, duration: IMAGE_FADE_MS, useNativeDriver: true}).start();
+  };
+  return (
+    // The fade on a view around the image, not on the image: Vega's image
+    // doesn't take an animated opacity (the device log said "Unknown Prop:
+    // opacity" on every frame of every fade).
+    <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, {width, height, opacity}]}>
+      <Image source={{uri}} style={{width, height}} resizeMode="cover" onLoad={loaded} onError={loaded} />
+    </Animated.View>
+  );
+}
+
+/** Calls `onDone` once on mount: a card with no picture has nothing to wait for. */
+function NoImage({onDone}: {onDone?: () => void}) {
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => done.current?.(), []);
+  return null;
 }
 
 function Placeholder({title}: {title: string}) {
@@ -69,63 +120,75 @@ export const PosterCard = memo(
   forwardRef<View, CardProps>(function PosterCard(p, ref) {
     const [focused, setFocused] = useState(false);
     const light = useLowPower();
+    const lit = (p.lit ?? focused) || !!p.highlight;
+    const zoom = useFocusScale(lit && !light, FOCUS_SCALE);
     const poster = (
-      <Pressable
-        ref={ref}
-        hasTVPreferredFocus={p.preferred}
-        accessibilityLabel={p.card.title}
-        onFocus={() => {
-          setFocused(true);
-          p.onFocus();
-        }}
-        onBlur={() => {
-          setFocused(false);
-          p.onBlur?.();
-        }}
-        onPress={p.onPress}
-        onLongPress={p.onLongPress}
-        style={[
-          styles.frame,
-          {width: p.width, height: p.height},
-          // Hardware modesto: the border only, no scale.
-          (focused || p.highlight) && (light ? styles.focusedFlat : styles.focused),
-        ]}>
-        <View style={styles.clip}>
-          {p.card.image ? (
-            <Image
-              source={{uri: posterSrc(p.card.image, Math.round(p.width), true)}}
-              style={[StyleSheet.absoluteFill, {width: p.width, height: p.height}]}
-              resizeMode="cover"
-            />
-          ) : (
-            <Placeholder title={p.card.title} />
-          )}
-          {p.card.badge ? <LiveBadges card={p.card} /> : null}
-          {p.card.langs?.length ? (
-            <View style={styles.langs}>
-              {p.card.langs.map(b => (
-                <Text key={b.label} style={[styles.langPill, {backgroundColor: b.color}]}>
-                  {b.label}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-          {p.card.rel ? (
-            <Text style={[styles.relPill, {maxWidth: p.width - px(24)}]} numberOfLines={1} ellipsizeMode="tail">
-              {p.card.rel}
-            </Text>
-          ) : p.card.subtype ? (
-            <Text style={[styles.pill, styles.subtype]}>{p.card.subtype}</Text>
-          ) : null}
-          {p.card.flag ? (
-            <View style={styles.flagWrap}>
-              <Text style={styles.flag} numberOfLines={1}>
-                {p.card.flag}
+      <Animated.View collapsable={false} style={light ? null : {transform: [{scale: zoom}]}}>
+        <Pressable
+          ref={ref}
+          hasTVPreferredFocus={p.preferred}
+          accessibilityLabel={p.card.title}
+          onFocus={() => {
+            setFocused(true);
+            p.onFocus();
+          }}
+          onBlur={() => {
+            setFocused(false);
+            p.onBlur?.();
+          }}
+          onPress={p.onPress}
+          onLongPress={p.onLongPress}
+          style={[
+            styles.frame,
+            {width: p.width, height: p.height},
+            // The border at once; the scale eases in (the wrapper above).
+            // Hardware modesto: the border only, no scale.
+            lit && styles.focusedFlat,
+          ]}>
+          <View style={styles.clip}>
+            {p.card.image ? (
+              // The picture fills the frame's inside, not the whole card: sized
+              // to the card it ran 12 px past the clip, losing a strip at the
+              // right and bottom.
+              <CardImage
+                uri={posterSrc(p.card.image, Math.round(p.width), true)}
+                width={p.width - 2 * px(6)}
+                height={p.height - 2 * px(6)}
+                onDone={p.onImage}
+              />
+            ) : (
+              <>
+                <Placeholder title={p.card.title} />
+                <NoImage onDone={p.onImage} />
+              </>
+            )}
+            {p.card.badge ? <LiveBadges card={p.card} /> : null}
+            {p.card.langs?.length ? (
+              <View style={styles.langs}>
+                {p.card.langs.map(b => (
+                  <Text key={b.label} style={[styles.langPill, {backgroundColor: b.color}]}>
+                    {b.label}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+            {p.card.rel ? (
+              <Text style={[styles.relPill, {maxWidth: p.width - px(24)}]} numberOfLines={1} ellipsizeMode="tail">
+                {p.card.rel}
               </Text>
-            </View>
-          ) : null}
-        </View>
-      </Pressable>
+            ) : p.card.subtype ? (
+              <Text style={[styles.pill, styles.subtype]}>{p.card.subtype}</Text>
+            ) : null}
+            {p.card.flag ? (
+              <View style={styles.flagWrap}>
+                <Text style={styles.flag} numberOfLines={1}>
+                  {p.card.flag}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+      </Animated.View>
     );
     if (!p.captionFs) {
       return poster;
@@ -143,7 +206,7 @@ export const PosterCard = memo(
             style={[
               styles.caption2,
               {fontSize: p.captionFs, lineHeight: p.captionFs * 1.3},
-              focused && styles.caption2On,
+              (p.lit ?? focused) && styles.caption2On,
             ]}
             numberOfLines={2}
             ellipsizeMode="tail">
@@ -160,76 +223,95 @@ export const LandscapeCard = memo(
     const [focused, setFocused] = useState(false);
     const light = useLowPower();
     const c = p.card;
-    const on = focused || !!p.highlight;
+    const on = (p.lit ?? focused) || !!p.highlight;
+    const zoom = useFocusScale(on && !light, FOCUS_SCALE);
     return (
-      <Pressable
-        ref={ref}
-        hasTVPreferredFocus={p.preferred}
-        accessibilityLabel={c.title}
-        onFocus={() => {
-          setFocused(true);
-          p.onFocus();
-        }}
-        onBlur={() => {
-          setFocused(false);
-          p.onBlur?.();
-        }}
-        onPress={p.onPress}
-        onLongPress={p.onLongPress}
-        style={[
-          styles.landscapeFrame,
-          {width: p.width, height: p.height},
-          // Scaled about the bottom edge (Alignment.bottomCenter): the scale
-          // works from the middle, so lift the card by half its growth.
-          on && !light && {transform: [{translateY: (-p.height * (FOCUS_SCALE - 1)) / 2}, {scale: FOCUS_SCALE}]},
-        ]}>
-        <View style={styles.landscapeClip}>
-          {c.image ? (
-            <Image
-              source={{uri: posterSrc(c.image, Math.round(p.width), true)}}
-              style={[StyleSheet.absoluteFill, {width: p.width, height: p.height}]}
-              resizeMode="cover"
-            />
-          ) : (
-            <Placeholder title={c.title} />
-          )}
-          {/* "Nuovo episodio" at the top: the bottom holds title and progress. */}
-          {c.flag ? (
-            <View style={styles.flagTopWrap}>
-              <Text style={[styles.flag, styles.flagTop]} numberOfLines={1}>
-                {c.flag}
-              </Text>
-            </View>
-          ) : null}
-          <View style={styles.caption}>
-            <Gradient name="captionFade" direction="toBottom" />
-            <View style={[styles.captionBody, c.progress > 0 && styles.captionWithBar]}>
-              {c.overline ? (
-                <Text style={styles.overline} numberOfLines={1}>
-                  {c.overline}
+      // Scaled about the bottom edge (Alignment.bottomCenter): the scale
+      // works from the middle, so the card is lifted by half its growth.
+      <Animated.View
+        collapsable={false}
+        style={
+          light
+            ? null
+            : {
+                transform: [
+                  {
+                    translateY: zoom.interpolate({
+                      inputRange: [1, FOCUS_SCALE],
+                      outputRange: [0, (-p.height * (FOCUS_SCALE - 1)) / 2],
+                    }),
+                  },
+                  {scale: zoom},
+                ],
+              }
+        }>
+        <Pressable
+          ref={ref}
+          hasTVPreferredFocus={p.preferred}
+          accessibilityLabel={c.title}
+          onFocus={() => {
+            setFocused(true);
+            p.onFocus();
+          }}
+          onBlur={() => {
+            setFocused(false);
+            p.onBlur?.();
+          }}
+          onPress={p.onPress}
+          onLongPress={p.onLongPress}
+          style={[styles.landscapeFrame, {width: p.width, height: p.height}]}>
+          <View style={styles.landscapeClip}>
+            {c.image ? (
+              <CardImage
+                uri={posterSrc(c.image, Math.round(p.width), true)}
+                width={p.width}
+                height={p.height}
+                onDone={p.onImage}
+              />
+            ) : (
+              <>
+                <Placeholder title={c.title} />
+                <NoImage onDone={p.onImage} />
+              </>
+            )}
+            {/* "Nuovo episodio" at the top: the bottom holds title and progress. */}
+            {c.flag ? (
+              <View style={styles.flagTopWrap}>
+                <Text style={[styles.flag, styles.flagTop]} numberOfLines={1}>
+                  {c.flag}
                 </Text>
-              ) : null}
-              <Text style={styles.cardTitle} numberOfLines={2}>
-                {c.title}
-              </Text>
-              {c.progressLabel ? (
-                <Text style={styles.progressLabel} numberOfLines={1}>
-                  {c.progressLabel}
-                </Text>
-              ) : null}
-            </View>
-            {c.progress > 0 ? (
-              <View style={styles.track}>
-                <View style={[styles.bar, {width: `${c.progress * 100}%`}]} />
               </View>
             ) : null}
+            <View style={styles.caption}>
+              <Gradient name="captionFade" direction="toBottom" />
+              <View style={[styles.captionBody, c.progress > 0 && styles.captionWithBar]}>
+                {c.overline ? (
+                  <Text style={styles.overline} numberOfLines={1}>
+                    {c.overline}
+                  </Text>
+                ) : null}
+                <Text style={styles.cardTitle} numberOfLines={2}>
+                  {c.title}
+                </Text>
+                {c.progressLabel ? (
+                  <Text style={styles.progressLabel} numberOfLines={1}>
+                    {c.progressLabel}
+                  </Text>
+                ) : null}
+              </View>
+              {c.progress > 0 ? (
+                <View style={styles.track}>
+                  <View style={[styles.bar, {width: `${c.progress * 100}%`}]} />
+                </View>
+              ) : null}
+            </View>
+            <LiveBadges card={c} />
           </View>
-          <LiveBadges card={c} />
-        </View>
-        {/* continue_watching.dart: the ring is drawn over the picture, which
+          {/* continue_watching.dart: the ring is drawn over the picture, which
           keeps filling the whole card. */}
-        {on ? <View style={styles.ring} pointerEvents="none" /> : null}
-      </Pressable>
+          {on ? <View style={styles.ring} pointerEvents="none" /> : null}
+        </Pressable>
+      </Animated.View>
     );
   }),
 );
@@ -245,45 +327,52 @@ export const LiveCard = memo(
     const [focused, setFocused] = useState(false);
     const light = useLowPower();
     const c = p.card;
-    const on = focused || !!p.highlight;
+    const on = (p.lit ?? focused) || !!p.highlight;
+    const zoom = useFocusScale(on && !light, 1.05);
     const accent = sportAccentColor(c.sport ?? '');
     return (
-      <Pressable
-        ref={ref}
-        hasTVPreferredFocus={p.preferred}
-        accessibilityLabel={c.title}
-        onFocus={() => {
-          setFocused(true);
-          p.onFocus();
-        }}
-        onBlur={() => {
-          setFocused(false);
-          p.onBlur?.();
-        }}
-        onPress={p.onPress}
-        onLongPress={p.onLongPress}
-        style={[{width: p.width, height: p.height}, on && !light && styles.liveOn]}>
-        <View style={styles.liveClip}>
-          {c.image ? (
-            <Image
-              source={{uri: posterSrc(c.image, Math.round(p.width), true)}}
-              style={{width: p.width, height: p.height}}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={[StyleSheet.absoluteFill, styles.livePlaceholder, {backgroundColor: hexA(accent, 0.22)}]}>
-              <Icon name="tv" size={px(112)} color="rgba(255,255,255,0.85)" />
-            </View>
-          )}
-          <Gradient name="liveCardFade" direction="toBottom" style={StyleSheet.absoluteFill} />
-          <View style={[styles.liveStrip, {backgroundColor: accent}]} />
-          <Text style={styles.liveTitle} numberOfLines={2}>
-            {c.title}
-          </Text>
-          <LiveBadges card={c} />
-        </View>
-        <View pointerEvents="none" style={[styles.liveRing, {borderColor: on ? hexA(accent, 0.9) : 'transparent'}]} />
-      </Pressable>
+      <Animated.View collapsable={false} style={light ? null : {transform: [{scale: zoom}]}}>
+        <Pressable
+          ref={ref}
+          hasTVPreferredFocus={p.preferred}
+          accessibilityLabel={c.title}
+          onFocus={() => {
+            setFocused(true);
+            p.onFocus();
+          }}
+          onBlur={() => {
+            setFocused(false);
+            p.onBlur?.();
+          }}
+          onPress={p.onPress}
+          onLongPress={p.onLongPress}
+          style={{width: p.width, height: p.height}}>
+          <View style={styles.liveClip}>
+            {c.image ? (
+              <CardImage
+                uri={posterSrc(c.image, Math.round(p.width), true)}
+                width={p.width}
+                height={p.height}
+                onDone={p.onImage}
+              />
+            ) : (
+              <>
+                <View style={[StyleSheet.absoluteFill, styles.livePlaceholder, {backgroundColor: hexA(accent, 0.22)}]}>
+                  <Icon name="tv" size={px(112)} color="rgba(255,255,255,0.85)" />
+                </View>
+                <NoImage onDone={p.onImage} />
+              </>
+            )}
+            <Gradient name="liveCardFade" direction="toBottom" style={StyleSheet.absoluteFill} />
+            <View style={[styles.liveStrip, {backgroundColor: accent}]} />
+            <Text style={styles.liveTitle} numberOfLines={2}>
+              {c.title}
+            </Text>
+            <LiveBadges card={c} />
+          </View>
+          <View pointerEvents="none" style={[styles.liveRing, {borderColor: on ? hexA(accent, 0.9) : 'transparent'}]} />
+        </Pressable>
+      </Animated.View>
     );
   }),
 );
@@ -296,7 +385,6 @@ function hexA(hex: string, a: number): string {
 const styles = scaledStyles({
   // poster_card.dart: radius 8, border 3, picture clipped at 6 (×2).
   frame: {borderRadius: 16, borderWidth: 6, borderColor: 'transparent'},
-  focused: {borderColor: colors.primary, transform: [{scale: FOCUS_SCALE}]},
   focusedFlat: {borderColor: colors.primary},
   clip: {flex: 1, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surface2},
   // continue_watching.dart: radius 10 (×2), the focus scale grows from the
@@ -354,7 +442,6 @@ const styles = scaledStyles({
   // _LiveCardView: radius 12, focus border 2.5 in the accent, scale 1.05,
   // accent strip 3 tall, title 16 from the edges at 22/1080 of the height
   // (clamped 11–30 units) w700.
-  liveOn: {transform: [{scale: 1.05}]},
   liveClip: {flex: 1, borderRadius: 24, overflow: 'hidden', backgroundColor: colors.surface2},
   livePlaceholder: {alignItems: 'center', justifyContent: 'center'},
   liveStrip: {position: 'absolute', left: 0, right: 0, bottom: 0, height: 6},

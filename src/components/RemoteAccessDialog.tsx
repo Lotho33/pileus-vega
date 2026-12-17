@@ -9,6 +9,7 @@ import {StyleSheet, View} from 'react-native';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {Text} from './Text';
 import {FocusButton} from './FocusButton';
+import {Presence} from './Motion';
 import {focusSoon} from '../core/focus';
 import {
   answerRemoteAccess,
@@ -24,7 +25,7 @@ export function RemoteAccessHost() {
   useEffect(() => onRemoteAccessAsks(setAsks), []);
   const ask = asks[0];
   // A new key per phone: its own timer and first focus.
-  return ask ? <RemoteAccessDialog key={ask.fromDeviceId} ask={ask} /> : null;
+  return <Presence feature="dialogs">{ask ? <RemoteAccessDialog key={ask.fromDeviceId} ask={ask} /> : null}</Presence>;
 }
 
 export function RemoteAccessDialog({

@@ -42,13 +42,7 @@ function genresOf(i: CatalogItem): string[] {
 const EpisodeTile = forwardRef<
   View,
   {item: CatalogItem; height: number; preferred: boolean; onFocus: () => void; onPress: () => void}
->(function EpisodeTile({
-  item,
-  height,
-  preferred,
-  onFocus,
-  onPress,
-}, ref) {
+>(function EpisodeTile({item, height, preferred, onFocus, onPress}, ref) {
   const [focused, setFocused] = useState(false);
   return (
     <Pressable
@@ -63,7 +57,11 @@ const EpisodeTile = forwardRef<
       onPress={onPress}
       style={[
         styles.tile,
-        {height: height - Math.round(height * 0.07), marginBottom: Math.round(height * 0.07), paddingHorizontal: height * 0.26},
+        {
+          height: height - Math.round(height * 0.07),
+          marginBottom: Math.round(height * 0.07),
+          paddingHorizontal: height * 0.26,
+        },
         focused && styles.tileOn,
       ]}>
       <Text style={[styles.tileNum, {width: height * 0.8, fontSize: height * 0.36}, focused && styles.textOn]}>
