@@ -177,8 +177,15 @@ const HOLD_STEP_MS = 150;
 /** One held step's glide: what's left to travel at the hold's speed, within these. */
 const HOLD_GLIDE_MIN_MS = 120;
 const HOLD_GLIDE_MAX_MS = 420;
-/** Held this many steps (~2 s), the row moves two cards a step. */
-const HOLD_FAST_AFTER = 10;
+/** A held glide outlasts its step by this much, so the next one always
+ *  takes over while it's still moving: the JS thread stalls up to ~170 ms
+ *  on the Fire TV while new cells mount, and a 40 ms margin let the row
+ *  stop between cards. The row then trails the focus by about half a card
+ *  (EDGE_MARGIN keeps the focused one in view). */
+const HOLD_OVERLAP_MS = 110;
+/** The pace of a held step, from the time between two steps. */
+const HOLD_PACE_MIN_MS = HOLD_STEP_MS;
+const HOLD_PACE_MAX_MS = 260;
 /** The last held glide easing to a stop on release, at most this long. */
 const HOLD_STOP_MAX_MS = 320;
 /** One step's glide (fixed_carousel.dart: 260 ms, easeOutCubic). */
@@ -328,7 +335,10 @@ export function CarouselRow(p: Props) {
     // The cells already drawn cover a step either way (WINDOW_BUFFER):
     // the new ones mount once the glide is over, not during it (each brings
     // a cover to decode, and that cost frames right at the edge).
-    if (Math.abs(f - winRef.current) > WINDOW_BUFFER - 1) {
+    // Held: one new cell per step instead of three every third step — the
+    // same work in small pieces the glide's overlap covers (three at once
+    // stalled the JS thread ~230 ms on the Fire TV and the row stopped).
+    if (Math.abs(f - winRef.current) > (held ? 0 : WINDOW_BUFFER - 1)) {
       setWin(f);
     }
     gliding.current = true;
@@ -338,7 +348,10 @@ export function CarouselRow(p: Props) {
     // covered yet) takes at that speed — one even speed, not a surge at
     // each repeat.
     const duration = linear
-      ? Math.max(HOLD_GLIDE_MIN_MS, Math.min(HOLD_GLIDE_MAX_MS, (Math.abs(-to - from) / stride) * ms))
+      ? Math.max(
+          HOLD_GLIDE_MIN_MS,
+          Math.min(HOLD_GLIDE_MAX_MS, Math.max((Math.abs(-to - from) / stride) * ms, ms + HOLD_OVERLAP_MS)),
+        )
       : ms;
     glide.current = {from, to: -to, t0: Date.now(), ms: duration, linear};
     Animated.timing(pos, {
@@ -538,10 +551,10 @@ export function CarouselRow(p: Props) {
     const now = Date.now();
     const h = holding.current;
     const repeat = !!h && h.dir === evt.eventType;
-    // The remote repeats about every 200 ms (measured on the Fire TV): each
-    // held glide lasts a little longer than the gap, so the next one takes
-    // over before it stops — one even motion instead of glide-pause-glide.
-    const gap = repeat ? now - (h.seen ?? h.last) : 0;
+    // The pace of the hold: the time since the last step (not since the
+    // last raw repeat, which comes faster than the steps and made each
+    // glide end before the next step: a stop between cards).
+    const pace = repeat ? Math.max(HOLD_PACE_MIN_MS, Math.min(HOLD_PACE_MAX_MS, now - h.last)) : 0;
     if (repeat) {
       h.seen = now;
     }
@@ -561,15 +574,7 @@ export function CarouselRow(p: Props) {
       return;
     }
     queued.current = null;
-    // Held long: two cards a step (the last one still reachable).
-    const stride1 = repeat && h.steps + 1 > HOLD_FAST_AFTER ? 2 : 1;
-    let target = current.current + (evt.eventType === 'right' ? stride1 : -stride1);
-    if (stride1 > 1) {
-      target = Math.max(0, Math.min(slots - 1, target));
-      if (target === current.current) {
-        return;
-      }
-    }
+    const target = current.current + (evt.eventType === 'right' ? 1 : -1);
     // ← on the first card is the host's (side nav, filters): the first
     // card's guide lets the native engine through on that side.
     if (target < 0 || target >= slots) {
@@ -578,9 +583,8 @@ export function CarouselRow(p: Props) {
       }
       return;
     }
-    // Held: the time per card is the remote's repeat gap (~200 ms on the
-    // Fire TV), halved per card when stepping two at a time.
-    stepTo(target, true, repeat ? Math.max(100, Math.min(300, gap)) / stride1 : GLIDE_MS, repeat);
+    // Held: one card per step, at the steps' pace.
+    stepTo(target, true, repeat ? pace : GLIDE_MS, repeat);
   });
   const isHeld = () => (holding.current?.steps ?? 0) > 1;
   const focused = (index: number) => {
