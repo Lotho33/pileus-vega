@@ -30,6 +30,13 @@ export interface MyListSnapshot {
 
 const unimplemented = (e: unknown) => e instanceof GrpcError && e.code === GrpcStatus.UNIMPLEMENTED;
 
+/** A change the UI already made and the server hasn't confirmed yet. */
+interface LocalChange {
+  item: MyListItem;
+  add: boolean;
+  profile: string;
+}
+
 export class MyListStore {
   private items: MyListItem[] = [];
   private owner: string | null = null;
@@ -37,6 +44,11 @@ export class MyListStore {
   private failed = false;
   private loading: Promise<void> | null = null;
   private loadingFor: string | null = null;
+  /**
+   * The changes still missing from the last answer: an answer that was read
+   * before a toggle can't undo it, so it is put back on top of the list.
+   */
+  private local = new Map<string, LocalChange>();
   private listeners = new Set<() => void>();
   private snap: MyListSnapshot = {items: [], supported: true, failed: false};
 
@@ -87,6 +99,29 @@ export class MyListStore {
     return f;
   }
 
+  private static key(pluginId: string, mediaId: string): string {
+    return `${pluginId}\u0000${mediaId}`;
+  }
+
+  /** The answer with the changes it can't know about put back on top. */
+  private overlay(list: MyListItem[], profile: string): MyListItem[] {
+    const known = new Set(list.map(i => MyListStore.key(i.pluginId, i.mediaId)));
+    const adds: MyListItem[] = [];
+    let out = list;
+    for (const [key, change] of this.local) {
+      if (change.profile !== profile) {
+        this.local.delete(key); // another profile's change
+      } else if (change.add === known.has(key)) {
+        this.local.delete(key); // the answer already has it, so it's done
+      } else if (change.add) {
+        adds.push(change.item);
+      } else {
+        out = out.filter(i => MyListStore.key(i.pluginId, i.mediaId) !== key);
+      }
+    }
+    return [...adds.reverse(), ...out];
+  }
+
   private async load(profile: string | null): Promise<void> {
     if (!profile) {
       return;
@@ -96,7 +131,7 @@ export class MyListStore {
       if (profile !== (this.profile() || null)) {
         return; // switched meanwhile
       }
-      this.items = list;
+      this.items = this.overlay(list, profile);
       this.owner = profile;
       this.supported = true;
     } catch (e) {
@@ -134,6 +169,8 @@ export class MyListStore {
     }
     const before = this.items;
     const add = !this.items.some(i => i.pluginId === item.pluginId && i.mediaId === item.mediaId);
+    const key = MyListStore.key(item.pluginId, item.mediaId);
+    this.local.set(key, {item, add, profile});
     this.items = add
       ? [item, ...this.items]
       : this.items.filter(i => !(i.pluginId === item.pluginId && i.mediaId === item.mediaId));
@@ -145,6 +182,7 @@ export class MyListStore {
       if (unimplemented(e)) {
         this.supported = false;
       }
+      this.local.delete(key);
       if (this.owner === profile) {
         this.items = before;
       }
