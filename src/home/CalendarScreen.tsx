@@ -226,6 +226,21 @@ export function CalendarScreen({
   const hPad = W * H_PAD;
   const vPad = H * V_PAD;
   const old = error instanceof GrpcError && error.code === GrpcStatus.UNIMPLEMENTED;
+  // The message and "Riprova" of a failed load: alone on the screen when
+  // nothing came back, above the list that is already there when a reload
+  // failed (hiding both behind the old list left the filter change silent).
+  const errorBody = (
+    <>
+      <Text style={styles.message}>
+        {old ? 'Questo server non ha ancora il calendario delle uscite.' : errorText(error)}
+      </Text>
+      {old ? null : (
+        <View style={styles.actions}>
+          <FocusButton label="Riprova" onPress={() => load(followedOnly)} />
+        </View>
+      )}
+    </>
+  );
   const now = new Date();
 
   return (
@@ -257,52 +272,50 @@ export function CalendarScreen({
           <Spinner />
         </View>
       ) : error && !data ? (
-        <View style={styles.center}>
-          <Text style={styles.message}>
-            {old ? 'Questo server non ha ancora il calendario delle uscite.' : errorText(error)}
-          </Text>
-          {old ? null : (
-            <View style={styles.actions}>
-              <FocusButton label="Riprova" onPress={() => load(followedOnly)} />
-            </View>
-          )}
-        </View>
-      ) : !hasRows ? (
-        <View style={styles.center}>
-          <Text style={styles.message}>
-            {followedOnly ? 'Nessuna uscita in arrivo per le serie che segui.' : 'Nessuna uscita nei prossimi giorni.'}
-          </Text>
-        </View>
+        <View style={styles.center}>{errorBody}</View>
       ) : (
-        <FlatList
-          data={rows}
-          keyExtractor={r => r.key}
-          initialNumToRender={12}
-          windowSize={5}
-          contentContainerStyle={{paddingHorizontal: hPad, paddingBottom: 40 * s}}
-          renderItem={({item}) =>
-            item.kind === 'day' ? (
-              <Text style={[styles.day, {fontSize: 28 * s, marginTop: 20 * s, marginBottom: 10 * s}]}>
-                {calendarDayLabel(item.day, now)}
+        <>
+          {error ? <View style={styles.errorBar}>{errorBody}</View> : null}
+          {!hasRows ? (
+            <View style={styles.center}>
+              <Text style={styles.message}>
+                {followedOnly
+                  ? 'Nessuna uscita in arrivo per le serie che segui.'
+                  : 'Nessuna uscita nei prossimi giorni.'}
               </Text>
-            ) : (
-              <Row
-                ref={item.first ? firstRow : undefined}
-                s={s}
-                entry={item.entry}
-                pluginName={!plugin && choices.length > 1 ? name(item.entry.pluginId) : ''}
-                onPress={() => open(item.entry)}
-              />
-            )
-          }
-          ListFooterComponent={
-            failed.length ? (
-              <Text style={[styles.failed, {fontSize: 20 * s, marginTop: 24 * s}]}>
-                Non hanno risposto: {failed.map(name).join(', ')}.
-              </Text>
-            ) : null
-          }
-        />
+            </View>
+          ) : (
+            <FlatList
+              data={rows}
+              keyExtractor={r => r.key}
+              initialNumToRender={12}
+              windowSize={5}
+              contentContainerStyle={{paddingHorizontal: hPad, paddingBottom: 40 * s}}
+              renderItem={({item}) =>
+                item.kind === 'day' ? (
+                  <Text style={[styles.day, {fontSize: 28 * s, marginTop: 20 * s, marginBottom: 10 * s}]}>
+                    {calendarDayLabel(item.day, now)}
+                  </Text>
+                ) : (
+                  <Row
+                    ref={item.first ? firstRow : undefined}
+                    s={s}
+                    entry={item.entry}
+                    pluginName={!plugin && choices.length > 1 ? name(item.entry.pluginId) : ''}
+                    onPress={() => open(item.entry)}
+                  />
+                )
+              }
+              ListFooterComponent={
+                failed.length ? (
+                  <Text style={[styles.failed, {fontSize: 20 * s, marginTop: 24 * s}]}>
+                    Non hanno risposto: {failed.map(name).join(', ')}.
+                  </Text>
+                ) : null
+              }
+            />
+          )}
+        </>
       )}
       {curtain.curtain}
     </TVFocusGuideView>
@@ -404,6 +417,8 @@ const styles = scaledStyles({
   heading: {flex: 1, color: '#fff', fontWeight: '700'},
   chips: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap'},
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 64},
+  // Above the list of a reload that failed: the old rows stay on screen.
+  errorBar: {alignItems: 'center', paddingHorizontal: 64, paddingTop: 16},
   message: {color: colors.textMid, fontSize: 24, textAlign: 'center', maxWidth: 1100},
   actions: {flexDirection: 'row', gap: 24, marginTop: 40},
   day: {color: colors.textHigh, fontWeight: '700'},
