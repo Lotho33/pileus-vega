@@ -420,6 +420,12 @@ export function PlayerScreen({
         if (!engine.current) {
           const e = new PlayerEngine();
           await e.init();
+          if (!alive.current) {
+            // A Back during init(): the cleanup ran while engine.current was
+            // still null, so this engine is the only one it can destroy.
+            e.destroy();
+            return;
+          }
           engine.current = e;
           // Through a ref: the handler outlives this render's callbacks.
           e.attachMediaControls(appState.getComponentInstance(), {
@@ -539,6 +545,10 @@ export function PlayerScreen({
           headers: resolved.httpHeaders,
           isLive: r.isLive || resolved.isLive,
         });
+        // The cleanup may have destroyed the engine while open() was in flight.
+        if (!alive.current) {
+          return;
+        }
         engine.current.play();
         if (!r.isLive && !progressCleared.current) {
           markStarted(r, engine.current.duration)
