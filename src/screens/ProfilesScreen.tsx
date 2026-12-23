@@ -228,12 +228,18 @@ export function ProfilesScreen() {
     }
     setBusy(true);
     setError('');
+    // setProfile() points the client at this profile and drops the session
+    // that went with the old one: a wrong PIN must put both back, or every
+    // following RPC would go out as the profile that was never unlocked.
+    const prev = {profileId: mycelium.creds.profileId, profileSession: mycelium.creds.profileSession};
     try {
       // The session token must be bound to this profile before the call.
       mycelium.setProfile(pinFor.profileId);
       await mycelium.unlockProfile(pinFor.profileId, pin, remember);
       selectProfile(pinFor);
     } catch (e) {
+      mycelium.setProfile(prev.profileId);
+      mycelium.creds.profileSession = prev.profileSession;
       setError(errorText(e));
     } finally {
       setBusy(false);
