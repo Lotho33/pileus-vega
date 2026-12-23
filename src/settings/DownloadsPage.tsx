@@ -121,20 +121,33 @@ export function DownloadsPage({onPlay, focusToken}: {onPlay: (req: PlayRequest) 
   // Gone when its last episode was deleted: back to the list.
   const openSeries = series ? groups.find(g => g.key === series) ?? null : null;
 
+  // The dialog's listener keeps the last word: it is added after this one, and
+  // re-adding this listener on a re-render would put it back on top, so Back
+  // would close the series under the open dialog. The dep is the stable key,
+  // not the group object (groupDownloads builds a new one on every render),
+  // and the ref lets a listener that is not re-created see the dialog.
+  const openRef = useRef<DownloadInfo | null>(null);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  const openSeriesKey = openSeries?.key ?? null;
   // Newer than the settings stack's listener: Back closes the series first.
   useEffect(() => {
-    if (!openSeries) {
+    if (!openSeriesKey) {
       return;
     }
-    const key = openSeries.key;
+    const key = openSeriesKey;
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (openRef.current) {
+        return false;
+      }
       setSeries(null);
       setClosed(key);
       setRefocus(t => t + 1);
       return true;
     });
     return () => sub.remove();
-  }, [keplerBack, openSeries]);
+  }, [keplerBack, openSeriesKey]);
   const watch = (d: DownloadInfo) => {
     setOpen(null);
     onPlay(

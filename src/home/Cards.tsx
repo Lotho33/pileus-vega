@@ -174,11 +174,18 @@ export const PosterCard = memo(
           hasTVPreferredFocus={p.preferred}
           accessibilityLabel={p.card.title}
           onFocus={() => {
-            setFocused(true);
+            // The row already says how the card looks (`lit`, moved on the key
+            // press): tracking the native focus as well re-rendered the card a
+            // frame after every step, for a look that was already the right one.
+            if (p.lit === undefined) {
+              setFocused(true);
+            }
             p.onFocus();
           }}
           onBlur={() => {
-            setFocused(false);
+            if (p.lit === undefined) {
+              setFocused(false);
+            }
             p.onBlur?.();
           }}
           onPress={p.onPress}
@@ -296,11 +303,18 @@ export const LandscapeCard = memo(
           hasTVPreferredFocus={p.preferred}
           accessibilityLabel={c.title}
           onFocus={() => {
-            setFocused(true);
+            // The row already says how the card looks (`lit`, moved on the key
+            // press): tracking the native focus as well re-rendered the card a
+            // frame after every step, for a look that was already the right one.
+            if (p.lit === undefined) {
+              setFocused(true);
+            }
             p.onFocus();
           }}
           onBlur={() => {
-            setFocused(false);
+            if (p.lit === undefined) {
+              setFocused(false);
+            }
             p.onBlur?.();
           }}
           onPress={p.onPress}
@@ -384,11 +398,18 @@ export const LiveCard = memo(
           hasTVPreferredFocus={p.preferred}
           accessibilityLabel={c.title}
           onFocus={() => {
-            setFocused(true);
+            // The row already says how the card looks (`lit`, moved on the key
+            // press): tracking the native focus as well re-rendered the card a
+            // frame after every step, for a look that was already the right one.
+            if (p.lit === undefined) {
+              setFocused(true);
+            }
             p.onFocus();
           }}
           onBlur={() => {
-            setFocused(false);
+            if (p.lit === undefined) {
+              setFocused(false);
+            }
             p.onBlur?.();
           }}
           onPress={p.onPress}

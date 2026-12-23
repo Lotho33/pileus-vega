@@ -177,15 +177,19 @@ export function MediaInfoPopup({
     };
   }, [pluginId, mediaId]);
 
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade, and with the traps still on it cannot leave the popup —
+  // it is stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onCloseRef.current();
@@ -242,10 +246,10 @@ export function MediaInfoPopup({
           // and borderless it outweighed every other popup of the app.
           {width: W * 0.62, maxHeight: H - 2 * H * (40 / 1080)},
         ]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         {loading ? (
           <View style={popupStyles.loading}>
             <Spinner />

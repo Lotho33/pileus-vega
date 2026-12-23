@@ -16,6 +16,7 @@ import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
 import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
 import {useMyList} from '../core/myList';
 import {focusSoon, useFocusGate} from '../core/focus';
 import {batchGroups, DownloadMeta} from '../downloads/batch';
@@ -61,6 +62,9 @@ const BUFFER = PAGE;
 const ENTRY_KEY_MS = 150;
 /** ↓/↑ this soon after the previous one is the remote repeating a held key. */
 const HOLD_REPEAT_MS = 400;
+/** What kepler's useTVEventHandler is given: the page's handler, held in a ref. */
+type TVHandler = Parameters<typeof useTVEventHandler>[0];
+type TVEvent = Parameters<TVHandler>[0];
 // season_pill.dart: sizes in units of pileus-player's 540-tall canvas (`k`):
 // text 12 (bold when selected, same size), padding 12/6, radius 28, outline
 // 1.5. Selected: filled primary; focused: primary 30% with a primary outline.
@@ -344,17 +348,33 @@ export function SeriesLayout({
   // move the window or the remembered episode.
   const gate = useFocusGate(covered || !!popup || !!download);
 
+  // Seasons already read: walking Browse's pages again on every switch (and
+  // dimming the list for it) repeated RPCs answered seconds before.
+  const seasonCache = useRef(new Map<string, EpisodeInfo[]>());
+
   const loadSeason = useCallback(
     async (idx: number) => {
       const season = seasons[idx];
       if (!season) {
         return;
       }
+      const known = seasonCache.current.get(season.directoryId);
+      if (known) {
+        // This press supersedes any season still in flight: without the bump
+        // its answer lands on top of the list served here.
+        ++token.current;
+        setLoading(false);
+        setSeasonIdx(idx);
+        setEpisodes(known);
+        setStart(0);
+        focusSoon(() => epRefs.current.get(0));
+        return;
+      }
       const id = ++token.current;
       setSeasonIdx(idx);
       setLoading(true);
       try {
-        const r = await mycelium.browse(pluginId, season.directoryId);
+        const r = await browseAll(pluginId, season.directoryId);
         if (id !== token.current) {
           return;
         }
@@ -375,6 +395,7 @@ export function SeriesLayout({
               extra: e.extra ?? {},
               episodeNumbering: EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
             }));
+        seasonCache.current.set(season.directoryId, eps);
         setEpisodes(eps);
         setStart(0);
         focusSoon(() => epRefs.current.get(0));
@@ -470,8 +491,29 @@ export function SeriesLayout({
     }
     return f;
   };
+  // One press handler per season, made once: a fresh closure on every render
+  // defeated the memo() on the pill and redrew the whole strip per step.
+  const loadLive = useRef(loadSeason);
+  loadLive.current = loadSeason;
+  const pillPressers = useRef(new Map<number, () => void>());
+  const pillPress = (i: number) => {
+    let f = pillPressers.current.get(i);
+    if (!f) {
+      f = () => loadLive.current(i);
+      pillPressers.current.set(i, f);
+    }
+    return f;
+  };
+  // ↑ out of the related row, back to the episode: the same closure on every
+  // render, so the memo() on the row holds while the window moves.
+  const exitUp = useCallback(() => focusSoon(() => epRefs.current.get(lastEp.current)), []);
   const lastVertical = useRef({at: 0, repeat: false});
-  useTVEventHandler(evt => {
+  // The handler read through a ref, as epApi is: kepler re-subscribes its
+  // native listener whenever the handler identity changes, and a step of the
+  // window was re-registering it three times over.
+  const tvLive = useRef<TVHandler>(() => {});
+  const [tvApi] = useState<TVHandler>(() => (evt: TVEvent) => tvLive.current(evt));
+  tvLive.current = evt => {
     // ↓ from "La mia lista" / "Trailer" goes to the related row below (as on
     // Android TV), not back into the episodes beside them.
     if (hasRelated && inChips.current && evt.eventType === 'down' && evt.eventKeyAction !== 1 && !gate()) {
@@ -498,7 +540,8 @@ export function SeriesLayout({
     ) {
       setEnterRelated(t => t + 1);
     }
-  });
+  };
+  useTVEventHandler(tvApi);
   const sd = series;
   const season = seasons[seasonIdx];
   const poster = season?.posterUrl || item.posterUrl;
@@ -705,7 +748,7 @@ export function SeriesLayout({
                     label={seasonLabel(seasons, i)}
                     selected={i === seasonIdx}
                     k={k}
-                    onPress={() => loadSeason(i)}
+                    onPress={pillPress(i)}
                     onFocused={showPill}
                   />
                 ))}
@@ -760,7 +803,7 @@ export function SeriesLayout({
             hPad={hPad}
             onOpen={onOpenRelated}
             refocus={relatedRefocus + enterRelated}
-            onExitUp={episodes.length ? () => focusSoon(() => epRefs.current.get(lastEp.current)) : undefined}
+            onExitUp={episodes.length ? exitUp : undefined}
           />
         </View>
       ) : null}

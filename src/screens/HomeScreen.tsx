@@ -210,13 +210,25 @@ export function HomeScreen() {
   // Back and the X can both fire for one close.
   const searchOpenRef = useRef(false);
   searchOpenRef.current = searchOpen;
+  // What is over the row when a deferred refocus lands: a result pressed in
+  // the search panel opens its page in the same press, after the close, so
+  // it is only known once this tick is over.
+  const coveredRef = useRef(false);
+  coveredRef.current = stack.length > 0 || !!fullSearch || pageOpen;
   const closeSearch = useCallback(() => {
     if (!searchOpenRef.current) {
       return;
     }
     searchOpenRef.current = false;
-    refocusRow(true, () => setSearchOpen(false));
-  }, [refocusRow]);
+    setSearchOpen(false);
+    // Like closePlayer: with something above, the page takes the focus and
+    // the row must not ask for it on a covered card.
+    setTimeout(() => {
+      if (!coveredRef.current) {
+        setRefocus(r => ({token: r.token + 1, restore: true}));
+      }
+    }, REFOCUS_AFTER_HIDE_MS);
+  }, []);
 
   const openFullSearch = useCallback((query: string) => {
     searchOpenRef.current = false;
@@ -482,6 +494,15 @@ export function HomeScreen() {
 
   const selected = Math.max(0, plugins?.findIndex(p => p.pluginId === selectedId) ?? 0);
   const plugin = plugins?.length ? plugins[selected] : undefined;
+  // Memoised: the shell re-renders on every nav, details and player change,
+  // and a fresh array here (applyCatalogPrefs builds one whenever the profile
+  // has a saved order for the plugin, cw.filter always does) restarts
+  // PluginHome's live-row timer and recomputes its rows on every one of them.
+  const pluginCatalogs = useMemo(
+    () => (plugin ? applyCatalogPrefs(plugin.pluginId, plugin.catalogs, prefs) : []),
+    [plugin, prefs],
+  );
+  const pluginCw = useMemo(() => cw.filter(i => i.pluginId === plugin?.pluginId), [cw, plugin]);
   const pluginNames = useMemo(
     () => Object.fromEntries((plugins ?? []).map(p => [p.pluginId, p.name || p.pluginId])),
     [plugins],
@@ -609,8 +630,8 @@ export function HomeScreen() {
         <PluginHome
           key={plugin.pluginId}
           plugin={plugin}
-          catalogs={applyCatalogPrefs(plugin.pluginId, plugin.catalogs, prefs)}
-          cw={cw.filter(i => i.pluginId === plugin.pluginId)}
+          catalogs={pluginCatalogs}
+          cw={pluginCw}
           L={L}
           navOpen={navOpen}
           inactive={

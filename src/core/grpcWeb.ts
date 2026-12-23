@@ -140,8 +140,12 @@ function statusFrom(
   };
 }
 
-function parseResponseHeaders(raw: string): Record<string, string> {
+function parseResponseHeaders(raw: string | null): Record<string, string> {
   const out: Record<string, string> = {};
+  // kepler's XHR answers null when the native side sent no header map.
+  if (!raw) {
+    return out;
+  }
   for (const line of raw.trim().split(/[\r\n]+/)) {
     const i = line.indexOf(':');
     if (i > 0) {

@@ -7,7 +7,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
-import {FocusTint, PopIn} from '../components/Motion';
+import {FocusTint, PopIn, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import {Gradient} from '../components/Gradient';
@@ -110,14 +110,20 @@ export function EpisodePopup({
     c => c.pluginId === ctx.pluginId && c.progressTime > 0 && sources.sources.some(src => src.id === c.mediaId),
   );
 
+  // Fading out after it closed (Presence): the traps go with it (like
+  // PluginNav's !inert). The caller's refocus lands inside the fade, and with
+  // the traps still on it cannot leave the popup — it is stranded on the node
+  // the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+
   return (
     <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, {width: maxW, maxHeight: maxH, borderRadius: 16 * u}]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <ScrollView>
           <View style={{height: maxH * 0.42}}>
             {thumb ? (

@@ -3,7 +3,7 @@
 // With both, ↓ on a card switches to SIMILI and ↑ back to CORRELATI; the
 // little arrows by the title say which way is available.
 
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
@@ -32,7 +32,10 @@ export function relatedCards(pluginId: string, entries: RelatedEntry[]): CardMod
   }));
 }
 
-export function RelatedRow({
+// The details pages re-render for their own state (the episode window on the
+// series page moves on every step of a held ↓); the row's own props do not
+// change with it, so it keeps its cards instead of redrawing them.
+export const RelatedRow = memo(function RelatedRow({
   pluginId,
   lists,
   L,
@@ -173,7 +176,7 @@ export function RelatedRow({
       />
     </TVFocusGuideView>
   );
-}
+});
 
 /** A ↑/↓ this soon after focus came into the row is the one that brought it. */
 const ENTRY_KEY_MS = 150;

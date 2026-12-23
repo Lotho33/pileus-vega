@@ -2,7 +2,8 @@
 // episode list when the children look like episodes, else as a poster grid.
 // Folders open another browse page, anime episodes their episode page, live
 // items the live popup, anything else plays right away (the item id is the
-// stream id, as in pileus-player). First page only, like the Flutter app.
+// stream id, as in pileus-player). Every page of it, so a folder the plugin
+// paginates is complete and its last child is reachable.
 // The focused position is remembered per folder, so coming back from a
 // page on top lands where you were.
 
@@ -12,7 +13,7 @@ import {FocusTint} from '../components/Motion';
 import {Text} from '../components/Text';
 import {FocusButton} from '../components/FocusButton';
 import {Icon} from '../components/Icon';
-import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
 import {episodeKindLabel} from '../core/episodeKind';
 import {focusSoon} from '../core/focus';
 import {CatalogItem} from '../gen/media';
@@ -124,7 +125,7 @@ export function BrowseScreen({
     setError('');
     setItems(null);
     try {
-      const r = await mycelium.browse(pluginId, parentId);
+      const r = await browseAll(pluginId, parentId);
       // Episodes first, items as fallback: mycelium routes media tagged as an
       // episode into `episodes` and leaves `items` empty — the flat folder of
       // an anime with no declared seasons.
@@ -266,7 +267,11 @@ export function BrowseScreen({
         keyExtractor={i => i.id}
         getItemLayout={(_, index) => ({length: stride, offset: stride * index, index})}
         scrollEnabled={false}
-        initialNumToRender={Math.max(12, startAt + 8)}
+        // A screenful of rows starting where the remembered one is: mounting
+        // startAt + 8 from the top put 200 focusable tiles on the first frame
+        // of a folder reopened deep in (getItemLayout is already there).
+        initialNumToRender={12}
+        initialScrollIndex={startAt > 0 ? Math.min(startAt, items.length - 1) : undefined}
         contentContainerStyle={[styles.epContent, {paddingHorizontal: hPad}]}
         maxToRenderPerBatch={8}
         updateCellsBatchingPeriod={50}

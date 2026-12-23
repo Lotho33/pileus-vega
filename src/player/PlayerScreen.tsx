@@ -287,7 +287,10 @@ export function PlayerScreen({
   const [videoSize, setVideoSize] = useState({w: 0, h: 0});
   const {width: W, height: H} = useWindowDimensions();
   const {profile, session} = useAuth();
-  const subStyle = parseSubtitleStyle(profile?.preferencesJson ?? '', session.deviceId);
+  const prefsJson = profile?.preferencesJson ?? '';
+  // Memoised: this render runs on every timeupdate (~4 a second) and both
+  // parses would run JSON.parse on the profile's blob each time.
+  const subStyle = useMemo(() => parseSubtitleStyle(prefsJson, session.deviceId), [prefsJson, session.deviceId]);
   const [subText, setSubText] = useState('');
   const [preview, setPreview] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -760,7 +763,10 @@ export function PlayerScreen({
       progressCleared.current = true;
       const r = req;
       const nav = r.nav!;
-      streamIdForNext(r.pluginId, next, r.sourceLabel)
+      // The episode prefetched past 80% already carries its stream id: asking
+      // GetStreams again here would look the same episode up a second time.
+      Promise.resolve()
+        .then(() => prefetcher.peek(next.id)?.streamId ?? streamIdForNext(r.pluginId, next, r.sourceLabel))
         .then(mediaId =>
           updateProgress({
             pluginId: r.pluginId,
@@ -780,8 +786,12 @@ export function PlayerScreen({
             episodeNumber: next.episodeNumber,
           }),
         )
-        .catch(() => {})
-        .finally(() => deleteProgress(r.pluginId, r.streamId));
+        // The old row goes only once the new one exists: a refusal that is not
+        // "server unreachable" (a 5xx, a token expired mid-session) rethrows,
+        // and dropping the row then would take the series out of «Continua»
+        // for good — progressCleared stops every later save.
+        .then(() => deleteProgress(r.pluginId, r.streamId))
+        .catch(() => {});
     } else if (!next && frac >= CW_DROP) {
       progressCleared.current = true;
       if (isEpisodeOfSeries(req.parentId, req.streamId)) {
@@ -806,7 +816,7 @@ export function PlayerScreen({
         deleteProgress(req.pluginId, req.streamId);
       }
     }
-  }, [position, duration, phase.kind, req]);
+  }, [position, duration, phase.kind, req, prefetcher]);
 
   // Resolve the next episode of the season in the background past 80%.
   useEffect(() => {
@@ -1072,7 +1082,14 @@ export function PlayerScreen({
       }
       if (c.audioId !== undefined && e) {
         e.selectAudio(c.audioId);
-        setAudio(e.audioTracks());
+        const tracks = e.audioTracks();
+        // A pick from the phone is the user's too: remembered like the TV
+        // panel's, or the next episode goes back to the old language.
+        const picked = tracks.find(t => t.id === c.audioId);
+        if (picked) {
+          audioPref.remember(picked.label);
+        }
+        setAudio(tracks);
         return;
       }
       if (c.subtitleId !== undefined && e) {
@@ -1178,7 +1195,12 @@ export function PlayerScreen({
     }
     clearHeld();
   };
-  useTVEventHandler(evt => {
+  // The keys of this render, kept in a ref: Kepler re-registers the hardware
+  // listener whenever the callback's identity changes, and this screen re-renders
+  // on every timeupdate (~4 a second) — an inline arrow here would remove and
+  // re-add the native listener four times a second.
+  const keyHandler = useRef<(evt: {eventType: string; eventKeyAction?: number}) => void>(() => {});
+  keyHandler.current = evt => {
     // A phone's access request is on screen (components/RemoteAccessDialog):
     // its buttons take the keys, ←/→ must not seek under it.
     if (remoteAccessAsking()) {
@@ -1274,7 +1296,9 @@ export function PlayerScreen({
     if (media !== 'select' && media !== 'enter') {
       bumpOverlay();
     }
-  });
+  };
+  // Registered once: the callback below never changes identity.
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
@@ -1303,6 +1327,13 @@ export function PlayerScreen({
     });
     return () => sub.remove();
   }, [panel, info, overlay, phase.kind, paused, asking, onExit, keplerBack, bumpOverlay]);
+
+  // Stable identity: InfoPanel is memoised, and a fresh arrow each render
+  // (~4 a second) would defeat it.
+  const closeInfo = useCallback(() => {
+    setInfo(null);
+    bumpOverlay();
+  }, [bumpOverlay]);
 
   function openInfo() {
     const r = reqRef.current;
@@ -1358,12 +1389,13 @@ export function PlayerScreen({
 
   // "Disponibile solo in inglese" while it loads (languageNotice): a version
   // other than the profile's preferred one is never a surprise.
+  const preferredLanguage = useMemo(() => parsePreferredLanguage(prefsJson), [prefsJson]);
   const languageNote = req.isLive
     ? ''
     : languageNotice(
         req.sources,
         req.sources.find(x => x.id === req.streamId) ?? null,
-        parsePreferredLanguage(profile?.preferencesJson ?? ''),
+        preferredLanguage,
       );
 
   // For VOD the item's sources are its languages: they live under Audio,
@@ -1569,8 +1601,11 @@ export function PlayerScreen({
     engine.current?.setCaptions(h);
   }, []);
 
+  // `info` too: the panel holds no focusable, so a mounted catcher keeps the
+  // focus and the OK that closes the panel would also pause the video.
   const catcherOn =
     !panel &&
+    !info &&
     !(phase.kind === 'playing' && (overlay || promptKey)) &&
     phase.kind !== 'error' &&
     phase.kind !== 'elsewhere' &&
@@ -1827,14 +1862,7 @@ export function PlayerScreen({
 
       <Presence feature="player">
         {info ? (
-          <InfoPanel
-            base={info.base}
-            details={info.details}
-            onClose={() => {
-              setInfo(null);
-              bumpOverlay();
-            }}
-          />
+          <InfoPanel base={info.base} details={info.details} onClose={closeInfo} />
         ) : null}
       </Presence>
       <Presence feature="player">

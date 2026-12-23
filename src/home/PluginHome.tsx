@@ -376,8 +376,14 @@ export function PluginHome({
   // Live rows reload silently every minute while this page is in front
   // (live_rows_refresher.dart): events go on air, start times move. Cards
   // already shown stay until the new page lands; a failure keeps them.
+  // Keyed on the ids and not on the array's identity: the shell re-renders on
+  // every nav/player/details change and hands an equal-but-new `catalogs`
+  // each time, which used to clear this interval and restart it before its
+  // first tick — a live row then reloaded only while the page sat still.
+  const liveKey = catalogs.map(c => c.id).join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const live = useMemo(() => catalogs.filter(c => c.type === 'live'), [liveKey]);
   useEffect(() => {
-    const live = catalogs.filter(c => c.type === 'live');
     if (inactive || !live.length) {
       return;
     }
@@ -412,7 +418,7 @@ export function PluginHome({
       }
     }, LIVE_REFRESH_MS);
     return () => clearInterval(t);
-  }, [catalogs, inactive, plugin.pluginId]);
+  }, [live, inactive, plugin.pluginId]);
 
   // Load the active row and pre-load the next one.
   useEffect(() => {
@@ -452,14 +458,42 @@ export function PluginHome({
   // focus rests (BG_SETTLE_MS): decoding a full-screen picture for every
   // card passed over was what cost the most frames in the home.
   const bgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The hero's downloads (pictures, GetDetails, the CW hero) wait for the
+  // same settle as the backdrop: a run of quick ←/→ presses passes over
+  // cards, and a full-screen prefetch plus an RPC for each of them cost more
+  // frames than the decode they were meant to spare.
+  const dlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dlCard = useRef('');
+  const dlPending = useRef<Array<() => void>>([]);
   useEffect(
     () => () => {
       if (bgTimer.current) {
         clearTimeout(bgTimer.current);
       }
+      if (dlTimer.current) {
+        clearTimeout(dlTimer.current);
+      }
     },
     [],
   );
+  /** Runs `run` once BG_SETTLE_MS pass with `card` still the one focused. */
+  const settleDl = (card: CardModel, run: () => void) => {
+    if (dlCard.current !== card.key) {
+      // Another card took the focus: what the cards passed over asked for is dropped.
+      dlCard.current = card.key;
+      dlPending.current = [];
+    }
+    dlPending.current.push(run);
+    if (dlTimer.current) {
+      clearTimeout(dlTimer.current);
+    }
+    dlTimer.current = setTimeout(() => {
+      dlTimer.current = null;
+      const pending = heroCard.current === dlCard.current ? dlPending.current : [];
+      dlPending.current = [];
+      pending.forEach(f => f());
+    }, BG_SETTLE_MS);
+  };
   const commitHero = useCallback(
     (card: CardModel, deferBackground = false) => {
       if (bgTimer.current) {
@@ -471,7 +505,7 @@ export function PluginHome({
       // The details page this card opens, fetched while it has focus.
       const o = card.open;
       if (!entry && o.mediaType !== 'live' && (o.view ?? 'details') === 'details') {
-        mycelium.prefetchDetails(o.pluginId, o.mediaId);
+        settleDl(card, () => mycelium.prefetchDetails(o.pluginId, o.mediaId));
       }
       const cached = entry && cachedCwHero(entry);
       const next = cached || card.hero;
@@ -500,10 +534,12 @@ export function PluginHome({
         setHero(deferBackground ? {...next, metaFade: true} : next);
       }
       if (entry && (!cached || logoPending(cached.logo, cached.logoMeta))) {
-        fetchCwHero(entry, card.hero).then(h => {
-          if (h && heroCard.current === card.key) {
-            setHero(h);
-          }
+        settleDl(card, () => {
+          fetchCwHero(entry, card.hero).then(h => {
+            if (h && heroCard.current === card.key) {
+              setHero(h);
+            }
+          });
         });
       }
     },
@@ -595,7 +631,7 @@ export function PluginHome({
         if (heroTimer.current) {
           clearTimeout(heroTimer.current);
         }
-        heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false));
+        settleDl(card, () => heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false)));
         commitHero(card, true);
         return;
       }

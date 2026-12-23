@@ -54,13 +54,17 @@ export function RemoteAccessDialog({
     const t = setTimeout(() => answerRef.current(undefined), timeoutMs);
     return () => clearTimeout(t);
   }, [timeoutMs]);
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the refocus lands inside the
+  // fade, and with the traps still on it cannot leave the popup — it is
+  // stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       answerRef.current(false);
@@ -71,7 +75,12 @@ export function RemoteAccessDialog({
 
   return (
     <PopIn style={styles.scrim}>
-      <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+      <TVFocusGuideView
+        style={styles.card}
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <Text style={styles.title}>Telecomando</Text>
         <Text style={styles.message}>{remoteAccessMessage(ask.fromLabel, ask.fromProfileName)}</Text>
         <View style={styles.actions}>

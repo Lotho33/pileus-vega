@@ -33,6 +33,14 @@ const mockAuth = {
   sessionExpired: mockSessionExpired,
 };
 jest.mock('../src/state/auth', () => ({useAuth: () => mockAuth, errorText: () => 'Errore.'}));
+// The preset's mock returns undefined from addEventListener, and the PIN pad
+// registers a Back handler whose cleanup calls sub.remove().
+jest.mock('@amazon-devices/react-native-kepler', () => {
+  const actual = jest.requireActual('@amazon-devices/react-native-kepler');
+  return new Proxy(actual, {
+    get: (t, k) => (k === 'useKeplerBackHandler' ? () => ({addEventListener: () => ({remove: () => {}})}) : t[k]),
+  });
+});
 
 import {ProfilesScreen} from '../src/screens/ProfilesScreen';
 

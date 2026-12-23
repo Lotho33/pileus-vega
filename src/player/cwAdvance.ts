@@ -14,6 +14,7 @@
 // episode needs the server.
 
 import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
 import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import {queueCwAdvance} from '../core/cwOffline';
 import {EpisodeEntry, episodesOf, ROLL_FORWARD_START_SEC, streamIdForNext} from './episodes';
@@ -153,7 +154,7 @@ export function matchEpisode(eps: EpisodeEntry[], r: EpisodeMatcher): number {
 }
 
 async function seasonEpisodes(pluginId: string, seasonId: string): Promise<EpisodeEntry[]> {
-  return episodesOf(await mycelium.browse(pluginId, seasonId));
+  return episodesOf(await browseAll(pluginId, seasonId));
 }
 
 /** The episode after the current one across seasons, 'end' when the series is over, null when it can't be placed. */
@@ -171,7 +172,7 @@ async function findNext(r: CwAdvanceRequest): Promise<Next | null> {
   }
   if (!seasonIds.length) {
     // Single-level series: the episodes sit right under it.
-    const eps = episodesOf(await mycelium.browse(r.pluginId, r.seriesId));
+    const eps = episodesOf(await browseAll(r.pluginId, r.seriesId));
     const idx = matchEpisode(eps, r);
     if (idx < 0) {
       return null;
