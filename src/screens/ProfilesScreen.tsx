@@ -220,7 +220,10 @@ export function ProfilesScreen() {
   };
 
   const unlock = async (remember: boolean) => {
-    if (!pinFor || !pin) {
+    // The keypad's «Invio» reaches this directly, while the «Sblocca» button is
+    // gated on busy: without this guard a held ENTER sends one UnlockProfile
+    // per press and fills the server's attempt counter.
+    if (busy || !pinFor || !pin) {
       return;
     }
     setBusy(true);
