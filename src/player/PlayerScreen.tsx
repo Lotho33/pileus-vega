@@ -1082,7 +1082,14 @@ export function PlayerScreen({
       }
       if (c.audioId !== undefined && e) {
         e.selectAudio(c.audioId);
-        setAudio(e.audioTracks());
+        const tracks = e.audioTracks();
+        // A pick from the phone is the user's too: remembered like the TV
+        // panel's, or the next episode goes back to the old language.
+        const picked = tracks.find(t => t.id === c.audioId);
+        if (picked) {
+          audioPref.remember(picked.label);
+        }
+        setAudio(tracks);
         return;
       }
       if (c.subtitleId !== undefined && e) {
@@ -1594,8 +1601,11 @@ export function PlayerScreen({
     engine.current?.setCaptions(h);
   }, []);
 
+  // `info` too: the panel holds no focusable, so a mounted catcher keeps the
+  // focus and the OK that closes the panel would also pause the video.
   const catcherOn =
     !panel &&
+    !info &&
     !(phase.kind === 'playing' && (overlay || promptKey)) &&
     phase.kind !== 'error' &&
     phase.kind !== 'elsewhere' &&
