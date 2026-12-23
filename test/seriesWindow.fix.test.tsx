@@ -131,7 +131,7 @@ async function mount() {
   // The season is read with an RPC after the first render, and focusSoon
   // re-asks for focus 60 ms later: let both land inside act().
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 80));
+    await new Promise(resolve => setTimeout(() => resolve(undefined), 80));
   });
   return r;
 }

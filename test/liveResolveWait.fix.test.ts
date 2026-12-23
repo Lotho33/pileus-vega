@@ -22,7 +22,7 @@ describe('live resolve wait', () => {
     jest.spyOn(mycelium, 'resolveStream').mockImplementation(async (_req, opts) => {
       calls.push({opts});
       // The transport hangs until its own deadline, as core/grpcWeb.ts does.
-      await new Promise(res => setTimeout(res, opts?.timeoutMs ?? HANG_MS));
+      await new Promise(res => setTimeout(() => res(undefined), opts?.timeoutMs ?? HANG_MS));
       throw new GrpcError(GrpcStatus.DEADLINE_EXCEEDED, 'Timeout');
     });
   });

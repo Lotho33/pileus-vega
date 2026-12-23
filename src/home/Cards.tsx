@@ -86,7 +86,9 @@ function CardImage({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [src, setSrc] = useState(uri);
   const [failed, setFailed] = useState(false);
-  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
   const errored = () => {
     done.current?.();
     fails.current += 1;
@@ -95,7 +97,7 @@ function CardImage({
       return;
     }
     const n = fails.current;
-    clearTimeout(timer.current ?? undefined);
+    if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setSrc(retrySrc(uri, n)), IMAGE_RETRY_MS * n);
   };
   const loaded = () => {

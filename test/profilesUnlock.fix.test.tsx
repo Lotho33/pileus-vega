@@ -18,6 +18,7 @@ const mockListProfiles = jest.fn(async () => mockProfiles);
 // jest.mock factories may only read out-of-scope names prefixed with `mock`.
 jest.mock('../src/core/api', () => ({
   mycelium: {
+    creds: {profileId: ''},
     listProfiles: () => mockListProfiles(),
     setProfile: (id: string) => mockSetProfile(id),
     unlockProfile: (id: string, pin: string, remember: boolean) => mockUnlock(id, pin, remember),
