@@ -53,7 +53,7 @@ const MY_LIST = 'La mia lista';
 const CALENDAR = 'Calendario';
 const SETTINGS = 'Impostazioni';
 
-function NotReady({plugin}: {plugin: PluginInfo}) {
+function NotReady({plugin, onOpenNav}: {plugin: PluginInfo; onOpenNav: () => void}) {
   const text = plugin.needsConfig
     ? 'Questo plugin va configurato dalle impostazioni.'
     : plugin.statusLabel === 'syncing'
@@ -65,6 +65,12 @@ function NotReady({plugin}: {plugin: PluginInfo}) {
     <View style={styles.center}>
       <Text style={styles.title}>{plugin.name || plugin.pluginId}</Text>
       <Text style={styles.message}>{text}</Text>
+      {/* The nav is away here, so this page is all there is: without a control
+          the D-pad has nothing to land on. It opens the nav, to pick another
+          plugin. */}
+      <View style={styles.actions}>
+        <FocusButton label="Menu plugin" primary onPress={onOpenNav} hasTVPreferredFocus />
+      </View>
     </View>
   );
 }
@@ -483,8 +489,9 @@ export function HomeScreen() {
   // The side menu's order, for the plugin filters of Calendario and La mia lista.
   const pluginOrder = useMemo(() => (plugins ?? []).map(p => p.pluginId), [plugins]);
   const ready = plugin ? isPluginReady(plugin) : false;
-  // A not-ready plugin has nothing behind the nav to go back to.
-  const canCloseNav = navOpen && ready;
+  // An open nav is closable whatever is behind it: the plugin on screen may be
+  // one in error or to configure, and → / Back still have to put it away.
+  const canCloseNav = navOpen;
 
   // The server may still be syncing the plugin on screen and finish seconds
   // after the list was read: re-read it while that plugin is not ready, or
@@ -630,7 +637,13 @@ export function HomeScreen() {
           cardIndex={cardIndex}
         />
       ) : (
-        <NotReady plugin={plugin} />
+        <NotReady
+          plugin={plugin}
+          onOpenNav={() => {
+            setBackTo('');
+            setNavOpen(true);
+          }}
+        />
       )}
       {ready ? (
         <QuickSearch
@@ -656,7 +669,7 @@ export function HomeScreen() {
         <PluginNav
           covered={settingsOpen}
           instant={!!backTo || settingsOpen}
-          closing={!navOpen && ready}
+          closing={!navOpen}
           plugins={plugins}
           selected={selected}
           L={L}
