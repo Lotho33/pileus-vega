@@ -4,7 +4,7 @@
 // rows never overlap the titles. The focused row stays about a third of the
 // way down; the list scrolls by whole rows.
 
-import React, {useEffect, useRef} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useRef} from 'react';
 import {FlatList, View} from 'react-native';
 import {focusSoon} from '../core/focus';
 import {scaledStyles} from '../theme';
@@ -63,15 +63,39 @@ export function PosterGrid({
   onPressItem: (index: number) => void;
   onLongPressItem?: (index: number) => void;
 }) {
-  const g = gridGeometry(W, H, hPad);
+  const g = useMemo(() => gridGeometry(W, H, hPad), [W, H, hPad]);
   const list = useRef<FlatList<CardModel[]>>(null);
   const refs = useRef(new Map<number, View>());
-  const rows: CardModel[][] = [];
-  for (let i = 0; i < cards.length; i += g.cols) {
-    rows.push(cards.slice(i, i + g.cols));
-  }
-  const scrollTo = (line: number, animated: boolean) =>
-    list.current?.scrollToOffset({offset: Math.max(0, line * g.rowH - listH * 0.3), animated});
+  // The same cards in the same columns keep their rows: rebuilding them per
+  // render gave the list a new `data` and the row a new body every time the
+  // grid re-rendered, which put every card in it back to work.
+  const rows = useMemo(() => {
+    const out: CardModel[][] = [];
+    for (let i = 0; i < cards.length; i += g.cols) {
+      out.push(cards.slice(i, i + g.cols));
+    }
+    return out;
+  }, [cards, g.cols]);
+  const scrollTo = useCallback(
+    (line: number, animated: boolean) =>
+      list.current?.scrollToOffset({offset: Math.max(0, line * g.rowH - listH * 0.3), animated}),
+    [g.rowH, listH],
+  );
+  // The row is memoized, so what it holds has to keep its identity: the
+  // handlers are read through a ref, never captured per render.
+  const cb = useRef({onFocusItem, onPressItem, onLongPressItem, scrollTo});
+  cb.current = {onFocusItem, onPressItem, onLongPressItem, scrollTo};
+  const api = useMemo(
+    () => ({
+      focus: (index: number, line: number) => {
+        cb.current.onFocusItem?.(index);
+        cb.current.scrollTo(line, true);
+      },
+      press: (index: number) => cb.current.onPressItem(index),
+      long: (index: number) => cb.current.onLongPressItem?.(index),
+    }),
+    [],
+  );
 
   const initialLine = Math.floor(startAt / g.cols);
   useEffect(() => {
@@ -104,39 +128,86 @@ export function PosterGrid({
       maxToRenderPerBatch={3}
       updateCellsBatchingPeriod={50}
       windowSize={5}
-      renderItem={({item: row, index: r}) => (
-        <View style={[styles.row, {height: g.rowH, gap: g.gap}]}>
-          {row.map((card, c) => {
-            const i = r * g.cols + c;
-            return (
-              <PosterCard
-                key={card.key}
-                ref={(v: View | null) => {
-                  if (v) {
-                    refs.current.set(i, v);
-                  } else {
-                    refs.current.delete(i);
-                  }
-                }}
-                card={card}
-                width={g.cardW}
-                height={g.cardH}
-                captionFs={g.captionFs}
-                preferred={i === startAt}
-                onFocus={() => {
-                  onFocusItem?.(i);
-                  scrollTo(r, true);
-                }}
-                onPress={() => onPressItem(i)}
-                onLongPress={onLongPressItem ? () => onLongPressItem(i) : undefined}
-              />
-            );
-          })}
-        </View>
+      renderItem={({item: row, index: line}) => (
+        <GridRow
+          row={row}
+          line={line}
+          start={line * g.cols}
+          g={g}
+          startAt={startAt}
+          long={!!onLongPressItem}
+          refs={refs}
+          api={api}
+        />
       )}
     />
   );
 }
+
+/** What a card in a row asks the grid for (stable identities, see PosterGrid). */
+interface GridRowApi {
+  focus: (index: number, line: number) => void;
+  press: (index: number) => void;
+  long: (index: number) => void;
+}
+
+/**
+ * One row of the grid, memoized: the grid re-renders when the focus is asked
+ * for again or when a page on top goes away, and rebuilding its cards for that
+ * (a ref and four handlers per render defeat `memo(PosterCard)`) put all of
+ * them back to work for a look that had not changed.
+ */
+const GridRow = memo(function GridRow({
+  row,
+  line,
+  start,
+  g,
+  startAt,
+  long,
+  refs,
+  api,
+}: {
+  row: CardModel[];
+  /** Which row of the list this is. */
+  line: number;
+  /** Index of the row's first card. */
+  start: number;
+  g: GridGeometry;
+  /** The card that takes the focus first. */
+  startAt: number;
+  /** The caller wants the card menu on a long press. */
+  long: boolean;
+  refs: {current: Map<number, View>};
+  api: GridRowApi;
+}) {
+  return (
+    <View style={[styles.row, {height: g.rowH, gap: g.gap}]}>
+      {row.map((card, c) => {
+        const i = start + c;
+        return (
+          <PosterCard
+            key={card.key}
+            ref={(v: View | null) => {
+              if (v) {
+                refs.current.set(i, v);
+              } else {
+                refs.current.delete(i);
+              }
+            }}
+            card={card}
+            width={g.cardW}
+            height={g.cardH}
+            captionFs={g.captionFs}
+            preferred={i === startAt}
+            onFocus={() => api.focus(i, line)}
+            onPress={() => api.press(i)}
+            onLongPress={long ? () => api.long(i) : undefined}
+          />
+        );
+      })}
+    </View>
+  );
+});
 
 const styles = scaledStyles({
   content: {paddingBottom: 24},
