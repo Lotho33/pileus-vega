@@ -3,7 +3,7 @@
 // Focus is trapped inside while it's open: ← at its edge does nothing.
 
 import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
-import {Animated, Pressable, View} from 'react-native';
+import {Animated, Pressable, ScrollView, View} from 'react-native';
 import {FOCUS_MS, useFocusScale} from '../components/Motion';
 import {SlideIn} from '../components/SlideIn';
 import {motionOn} from '../core/motion';
@@ -137,6 +137,8 @@ interface NavItemProps {
   preferred: boolean;
   L: HomeLayout;
   onPress: () => void;
+  /** Once it has focus: the list scrolls it into view. */
+  onFocusRow?: () => void;
   closing?: boolean;
 }
 
@@ -150,7 +152,7 @@ export const NAV_IN_MS = 200;
 export const NAV_OUT_MS = 180;
 
 const NavItem = forwardRef<View, NavItemProps>(function NavItem(
-  {label, pluginId, icon, selected, preferred, L, onPress, closing},
+  {label, pluginId, icon, selected, preferred, L, onPress, onFocusRow, closing},
   ref,
 ) {
   const [focused, setFocused] = useState(false);
@@ -181,7 +183,10 @@ const NavItem = forwardRef<View, NavItemProps>(function NavItem(
         hasTVPreferredFocus={preferred}
         focusable={!closing}
         accessibilityLabel={label}
-        onFocus={() => setFocused(true)}
+        onFocus={() => {
+          setFocused(true);
+          onFocusRow?.();
+        }}
         onBlur={() => setFocused(false)}
         onPress={onPress}
         style={[
@@ -244,6 +249,33 @@ export function PluginNav({
   const logoH = L.H * 0.075;
   const pluginRef = useRef<View>(null);
   const actionRef = useRef<View>(null);
+  // The panel is as tall as the screen and the rows keep their own height, so
+  // with more plugins than fit the last ones drew past its bottom edge —
+  // focusable, invisible, and nothing to bring them back. The list scrolls
+  // and keeps the row it holds in view. Every row is the same height, so the
+  // content over the count is the stride (MediaInfoPopup measures its box
+  // the same way).
+  const list = useRef<ScrollView>(null);
+  const box = useRef({view: 0, content: 0});
+  const offset = useRef(0);
+  const showRow = (index: number, animated: boolean) => {
+    const {view, content} = box.current;
+    const max = Math.max(0, content - view);
+    if (!max || !plugins.length) {
+      return;
+    }
+    const stride = content / plugins.length;
+    // The least scroll that leaves the whole row inside the viewport.
+    let y = offset.current;
+    if (index * stride < y) {
+      y = index * stride;
+    } else if ((index + 1) * stride > y + view) {
+      y = (index + 1) * stride - view;
+    }
+    y = Math.min(Math.max(y, 0), max);
+    offset.current = y;
+    list.current?.scrollTo({y, animated});
+  };
   // Mounted once and kept (off-screen and unfocusable while closed): opening
   // is then only a slide. Built at the moment of opening — the logo SVGs,
   // the plugin icons — the panel dropped frames all through its slide.
@@ -253,6 +285,7 @@ export function PluginNav({
   // panel stays mounted under it, so it's simply there when it slides off).
   useEffect(() => {
     if (!inert) {
+      showRow(selected, false);
       return focusSoon(() => (toAction ? actionRef.current : pluginRef.current));
     }
     // On opening (and uncovering) only, not when the target changes.
@@ -287,7 +320,15 @@ export function PluginNav({
             style={{marginLeft: L.H * (10 / 1080)}}
           />
         </View>
-        <View style={styles.list}>
+        <ScrollView
+          ref={list}
+          style={styles.list}
+          focusable={false}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={64}
+          onLayout={e => (box.current.view = e.nativeEvent.layout.height)}
+          onContentSizeChange={(_, h) => (box.current.content = h)}
+          onScroll={e => (offset.current = e.nativeEvent.contentOffset.y)}>
           {plugins.map((p, i) => (
             <NavItem
               key={p.pluginId}
@@ -299,9 +340,10 @@ export function PluginNav({
               closing={inert}
               L={L}
               onPress={() => onSelect(i)}
+              onFocusRow={() => showRow(i, true)}
             />
           ))}
-        </View>
+        </ScrollView>
         <View style={styles.divider} />
         <View style={{paddingBottom: L.H * (24 / 1080)}}>
           {actions.map(a => (
