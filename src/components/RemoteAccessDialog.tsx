@@ -24,8 +24,10 @@ export function RemoteAccessHost() {
   const [asks, setAsks] = useState<RemoteAccessAsk[]>([]);
   useEffect(() => onRemoteAccessAsks(setAsks), []);
   const ask = asks[0];
-  // A new key per phone: its own timer and first focus.
-  return <Presence feature="dialogs">{ask ? <RemoteAccessDialog key={ask.fromDeviceId} ask={ask} /> : null}</Presence>;
+  // A new key per request, not per phone: its own timer and first focus. The
+  // same phone asking again while the last dialog fades out (Presence keeps it
+  // mounted for POPUP_OUT_MS) must not reuse that one, which already answered.
+  return <Presence feature="dialogs">{ask ? <RemoteAccessDialog key={ask.id} ask={ask} /> : null}</Presence>;
 }
 
 export function RemoteAccessDialog({

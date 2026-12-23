@@ -85,6 +85,8 @@ export function setRemotePlayHandler(h: ((p: RemotePlay) => void) | null) {
 
 /** A phone's request on screen. */
 export interface RemoteAccessAsk {
+  /** Never repeated, not even for the same phone asking again. */
+  id: number;
   fromDeviceId: string;
   fromLabel: string;
   fromProfileName: string;
@@ -94,6 +96,7 @@ export interface RemoteAccessAsk {
 export const REMOTE_ACCESS_TIMEOUT_MS = 60000;
 
 let asks: RemoteAccessAsk[] = [];
+let askIds = 0;
 const askListeners = new Set<(a: RemoteAccessAsk[]) => void>();
 
 function setAsks(next: RemoteAccessAsk[]) {
@@ -151,7 +154,12 @@ export function applyRemoteCommand(c: RemoteCommand) {
     if (c.fromDeviceId && !asks.some(a => a.fromDeviceId === c.fromDeviceId)) {
       setAsks([
         ...asks,
-        {fromDeviceId: c.fromDeviceId, fromLabel: c.fromLabel, fromProfileName: c.accessRequest.fromProfileName},
+        {
+          id: ++askIds,
+          fromDeviceId: c.fromDeviceId,
+          fromLabel: c.fromLabel,
+          fromProfileName: c.accessRequest.fromProfileName,
+        },
       ]);
     }
     return;
