@@ -114,6 +114,14 @@ export function remoteAccessAsking(): boolean {
 }
 
 /**
+ * Outside a profile the dialog is above a screen with no remote to give:
+ * drop what waits, unanswered (the server lets the request expire).
+ */
+export function clearRemoteAccess() {
+  setAsks([]);
+}
+
+/**
  * Takes `ask` off the screen; `allow` undefined = no answer (it timed out).
  */
 export async function answerRemoteAccess(ask: RemoteAccessAsk, allow?: boolean) {
@@ -237,6 +245,9 @@ AppState.addEventListener('change', (s: AppStateStatus) => {
 export function setRemoteEnabled(on: boolean) {
   wanted = on;
   active = isActive(AppState.currentState);
+  if (!on) {
+    clearRemoteAccess();
+  }
   console.log(`pileus: remote ${on ? 'on' : 'off'} (app ${AppState.currentState})`);
   update();
 }

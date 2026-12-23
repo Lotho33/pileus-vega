@@ -5,6 +5,7 @@
 import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
 import type {ProfileResponse} from '../gen/auth';
 import {mycelium} from '../core/api';
+import {clearRemoteAccess} from '../core/remote';
 import {loadLanguageMemory, setLanguageProfile} from '../core/language';
 import {loadMetrics} from '../core/metrics';
 import {loadRecentSearches} from '../core/recentSearches';
@@ -292,6 +293,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     mycelium.creds.jwt = '';
     mycelium.setProfile('');
     setLanguageProfile('');
+    clearRemoteAccess(); // the dialog sits above the pairing screen and holds the focus
     setProfile(null);
     await save({...emptySession(), deviceId: session.deviceId, serverInput: session.serverInput});
     setPhase('pairing');
