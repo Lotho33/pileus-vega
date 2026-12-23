@@ -1607,7 +1607,7 @@ export function PlayerScreen({
           <View style={styles.backdrop} pointerEvents="none">
             {req.poster ? (
               <Image
-                source={{uri: backdropSrc(req.poster, W)}}
+                source={{uri: backdropSrc(req.poster, W, true)}}
                 style={[StyleSheet.absoluteFill, styles.backdropImage]}
                 resizeMode="cover"
               />
