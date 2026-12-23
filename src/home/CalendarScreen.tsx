@@ -5,7 +5,7 @@
 // series), a "Previsto" one too.
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FlatList, Image, Pressable, StyleSheet, View} from 'react-native';
 import {FocusTint, useCurtain} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
@@ -44,6 +44,13 @@ import {Spinner} from '../components/Spinner';
 
 const H_PAD = 48 / 1920;
 const V_PAD = 28 / 1080;
+
+/**
+ * One list for the whole page: a day's header, then its releases. A ScrollView
+ * mounted the 14 days at once — over 200 native views and one image request
+ * each on a Fire Stick, before the first frame.
+ */
+type CalRow = {kind: 'day'; key: string; day: Date} | {kind: 'row'; key: string; entry: CalendarEntry; first: boolean};
 
 export function CalendarScreen({
   L,
@@ -170,6 +177,18 @@ export function CalendarScreen({
   );
   const days = useMemo(() => groupCalendar(all.filter(e => !plugin || e.pluginId === plugin)), [all, plugin]);
   const failed = data?.failedPlugins ?? [];
+  const rows = useMemo(() => {
+    const out: CalRow[] = [];
+    let first = true;
+    days.forEach(d => {
+      out.push({kind: 'day', key: `day:${d.day.getTime()}`, day: d.day});
+      d.entries.forEach((e, i) => {
+        out.push({kind: 'row', key: `${e.pluginId}:${e.item?.id ?? i}:${e.releaseAt}`, entry: e, first});
+        first = false;
+      });
+    });
+    return out;
+  }, [days]);
 
   // Focus: the first row once loaded, and back on it when a page on top
   // closes; with nothing to show, "Solo le mie" (or Back).
@@ -207,7 +226,6 @@ export function CalendarScreen({
   const hPad = W * H_PAD;
   const vPad = H * V_PAD;
   const old = error instanceof GrpcError && error.code === GrpcStatus.UNIMPLEMENTED;
-  let first = true;
   const now = new Date();
 
   return (
@@ -256,34 +274,35 @@ export function CalendarScreen({
           </Text>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={{paddingHorizontal: hPad, paddingBottom: 40 * s}}>
-          {days.map(d => (
-            <View key={d.day.getTime()}>
+        <FlatList
+          data={rows}
+          keyExtractor={r => r.key}
+          initialNumToRender={12}
+          windowSize={5}
+          contentContainerStyle={{paddingHorizontal: hPad, paddingBottom: 40 * s}}
+          renderItem={({item}) =>
+            item.kind === 'day' ? (
               <Text style={[styles.day, {fontSize: 28 * s, marginTop: 20 * s, marginBottom: 10 * s}]}>
-                {calendarDayLabel(d.day, now)}
+                {calendarDayLabel(item.day, now)}
               </Text>
-              {d.entries.map((e, i) => {
-                const ref = first ? firstRow : undefined;
-                first = false;
-                return (
-                  <Row
-                    key={`${e.pluginId}:${e.item?.id ?? i}:${e.releaseAt}`}
-                    ref={ref}
-                    s={s}
-                    entry={e}
-                    pluginName={!plugin && choices.length > 1 ? name(e.pluginId) : ''}
-                    onPress={() => open(e)}
-                  />
-                );
-              })}
-            </View>
-          ))}
-          {failed.length ? (
-            <Text style={[styles.failed, {fontSize: 20 * s, marginTop: 24 * s}]}>
-              Non hanno risposto: {failed.map(name).join(', ')}.
-            </Text>
-          ) : null}
-        </ScrollView>
+            ) : (
+              <Row
+                ref={item.first ? firstRow : undefined}
+                s={s}
+                entry={item.entry}
+                pluginName={!plugin && choices.length > 1 ? name(item.entry.pluginId) : ''}
+                onPress={() => open(item.entry)}
+              />
+            )
+          }
+          ListFooterComponent={
+            failed.length ? (
+              <Text style={[styles.failed, {fontSize: 20 * s, marginTop: 24 * s}]}>
+                Non hanno risposto: {failed.map(name).join(', ')}.
+              </Text>
+            ) : null
+          }
+        />
       )}
       {curtain.curtain}
     </TVFocusGuideView>
