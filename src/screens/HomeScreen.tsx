@@ -42,6 +42,9 @@ import {Spinner} from '../components/Spinner';
 // Back at the root only exits on a second press within this window, like
 // home_view.dart's _handleRootBack.
 const EXIT_CONFIRM_MS = 2000;
+// How often the plugin list is re-read while the plugin on screen is still
+// syncing (a plugin's first sync takes tens of seconds).
+const PLUGIN_SYNC_MS = 15000;
 // A panel closing unmounts first, then focus goes back to the row: an
 // explicit focus can't leave a still-mounted focus trap. The card the native
 // engine picks meanwhile is ignored by the row (useFocusGate).
@@ -158,24 +161,32 @@ export function HomeScreen() {
     }
   }, [profileId]);
 
-  const load = useCallback(async () => {
-    setError('');
-    setRawPlugins(null);
-    try {
-      const [list, items] = await Promise.all([mycelium.listPlugins(), fetchContinueWatching(cwRef.current)]);
-      setRawPlugins(list);
-      prefetchPluginIcons(list.map(p => p.pluginId));
-      setCw(items);
-    } catch (e) {
-      // The device's token is no longer valid: re-pair, "Riprova" can't help.
-      if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
-        sessionExpired();
-        return;
+  // keepList: the silent re-read a syncing plugin triggers keeps what's on
+  // screen until the new list lands (dropping it put the spinner over the
+  // whole home, as saving prefs used to).
+  const load = useCallback(
+    async (keepList = false) => {
+      setError('');
+      if (!keepList) {
+        setRawPlugins(null);
       }
-      setError(errorText(e));
-      setRawPlugins([]);
-    }
-  }, [sessionExpired]);
+      try {
+        const [list, items] = await Promise.all([mycelium.listPlugins(), fetchContinueWatching(cwRef.current)]);
+        setRawPlugins(list);
+        prefetchPluginIcons(list.map(p => p.pluginId));
+        setCw(items);
+      } catch (e) {
+        // The device's token is no longer valid: re-pair, "Riprova" can't help.
+        if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
+          sessionExpired();
+          return;
+        }
+        setError(errorText(e));
+        setRawPlugins([]);
+      }
+    },
+    [sessionExpired],
+  );
 
   const plugins = useMemo(() => (rawPlugins ? applyPluginPrefs(rawPlugins, prefs) : null), [rawPlugins, prefs]);
 
@@ -475,6 +486,17 @@ export function HomeScreen() {
   // A not-ready plugin has nothing behind the nav to go back to.
   const canCloseNav = navOpen && ready;
 
+  // The server may still be syncing the plugin on screen and finish seconds
+  // after the list was read: re-read it while that plugin is not ready, or
+  // "Sincronizzazione in corso…" would stay up for good.
+  useEffect(() => {
+    if (!plugin || ready) {
+      return;
+    }
+    const t = setTimeout(() => load(true), PLUGIN_SYNC_MS);
+    return () => clearTimeout(t);
+  }, [plugin, ready, load]);
+
   // Back closes search or the nav when open; otherwise the first press only shows
   // "Premi di nuovo per uscire" and a second one within the window exits.
   // Settings and full search handle their own Back (this listener may be
@@ -563,7 +585,7 @@ export function HomeScreen() {
       <View style={styles.center}>
         <Text style={styles.message}>{error || 'Nessun plugin disponibile su questo server.'}</Text>
         <View style={styles.actions}>
-          <FocusButton label="Riprova" primary onPress={load} hasTVPreferredFocus />
+          <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />
           <FocusButton label="Cambia profilo" onPress={exitProfile} />
         </View>
       </View>
