@@ -123,7 +123,12 @@ export function PosterGrid({
       keyExtractor={r => r[0].key}
       getItemLayout={(_, index) => ({length: g.rowH, offset: g.rowH * index, index})}
       scrollEnabled={false}
-      initialNumToRender={Math.max(4, initialLine + 3)}
+      // A window of rows starting where the remembered one is: initialNumToRender
+      // counts rows from index 0, so on its own it mounted (initialLine + 3) * cols
+      // cards on the first frame of a folder reopened deep in (getItemLayout is
+      // already there, as in the episode list).
+      initialNumToRender={12}
+      initialScrollIndex={initialLine > 0 ? Math.min(initialLine, rows.length - 1) : undefined}
       contentContainerStyle={[styles.content, {paddingHorizontal: hPad, paddingTop: g.cardH * 0.08}]}
       maxToRenderPerBatch={3}
       updateCellsBatchingPeriod={50}
