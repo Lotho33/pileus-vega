@@ -6,6 +6,7 @@ import * as media from '../gen/media';
 import {CallOptions, GrpcError, GrpcStatus, GrpcWebClient} from './grpcWeb';
 import {setImageProxyBase} from './images';
 import {noteNumbering, numberingOr} from './episodeNumbering';
+import {videoCapsHeader} from './videoCapsHeader';
 
 // A card is a series (its own id) or an episode (its show_id).
 function noteItems<T extends {items: media.CatalogItem[]}>(pluginId: string, r: T): T {
@@ -46,6 +47,12 @@ class Credentials {
     if (this.httpHost) {
       m['x-http-host'] = this.httpHost;
       m['x-http-scheme'] = this.httpScheme;
+    }
+    // What this device can play, so a plugin can send the original only
+    // where it can be shown (videoCaps.ts). Not auth: always sent.
+    const caps = videoCapsHeader();
+    if (caps) {
+      m['x-client-caps'] = caps;
     }
     if (this.jwt) {
       m.authorization = `Bearer ${this.jwt}`;

@@ -1,0 +1,28 @@
+// The x-client-caps header (what this device can play), shared by the Vega
+// (videoCaps.ts) and web/Tizen (videoCaps.web.ts) detectors. mycelium hands
+// it to plugins (client_caps): a media-server plugin sends the original file
+// only where it can be shown, and a tailored transcode elsewhere — see
+// docs/pileus-contract.md in mycelium.
+
+export type VideoCaps = {hdr: boolean; hevc: boolean; maxHeight: number};
+
+let header: string | undefined;
+
+/** "hdr=1;hevc=0;h=2160"; a height the system didn't give is left out. */
+export function formatVideoCaps(c: VideoCaps): string {
+  const b = (v: boolean) => (v ? '1' : '0');
+  const parts = [`hdr=${b(c.hdr)}`, `hevc=${b(c.hevc)}`];
+  if (c.maxHeight > 0) {
+    parts.push(`h=${Math.round(c.maxHeight)}`);
+  }
+  return parts.join(';');
+}
+
+/** The header value, undefined until detected (or when nothing to say). */
+export function videoCapsHeader(): string | undefined {
+  return header;
+}
+
+export function setVideoCaps(c: VideoCaps | undefined): void {
+  header = c ? formatVideoCaps(c) : undefined;
+}
