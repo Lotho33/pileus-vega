@@ -278,7 +278,9 @@ export function SearchScreen({
           return;
         }
         if (page === 1) {
-          setResults(null);
+          // A transient failure keeps the results already on screen: the user
+          // is still typing (the debounce fires on every letter) and would
+          // otherwise lose what they meant to refine.
           setError(errorText(e));
         } else {
           setResults(r => (r ? {...r, loadingMore: false, moreFailed: true} : r));
@@ -518,7 +520,7 @@ export function SearchScreen({
           <View style={{marginTop: H * 0.01}}>
             <RowSkeleton L={L} variant={results?.variant ?? 'poster'} />
           </View>
-        ) : error ? (
+        ) : error && !cards.length ? (
           <View style={styles.center}>
             <Text style={styles.promptTitle}>Ricerca non riuscita.</Text>
             <Text style={styles.promptText}>{error}</Text>
@@ -533,6 +535,9 @@ export function SearchScreen({
           </View>
         ) : cards.length ? (
           <View style={{marginTop: H * 0.01}}>
+            {/* The last request failed but older results stay: say so above
+                the row instead of replacing it. */}
+            {error ? <Text style={styles.errorBar}>{error}</Text> : null}
             {loading ? <Spinner style={[styles.refreshing, {right: hPad}]} /> : null}
             <CarouselRow
               key={`${results?.variant}:${cards[0].key}`}
@@ -648,6 +653,7 @@ const styles = scaledStyles({
   promptTitle: {color: colors.textHigh, fontSize: 30, fontWeight: '700'},
   promptText: {color: colors.textLow, fontSize: 22, textAlign: 'center'},
   retry: {marginTop: 12},
+  errorBar: {color: colors.textLow, fontSize: 20, textAlign: 'center', marginBottom: 8},
   refreshing: {position: 'absolute', top: 0},
   infoTitle: {color: colors.textHigh, fontWeight: '800'},
   infoMetaRow: {flexDirection: 'row', alignItems: 'center', marginTop: 6},
