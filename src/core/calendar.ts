@@ -3,6 +3,7 @@
 // page filters by plugin on what came back.
 
 import {episodeBadge} from '../home/model';
+import {isLiveNow} from '../details/live';
 import {numberingOr} from './episodeNumbering';
 import {CalendarEntry, CatalogItem} from '../gen/media';
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
@@ -139,7 +140,7 @@ export function calendarThumbUrl(e: CalendarEntry): string {
 }
 
 /** A live event on air right now (`extra.is_live`, as on the home). */
-export const calendarLiveNow = (e: CalendarEntry) => e.item?.mediaType === 'live' && e.item.extra?.is_live === '1';
+export const calendarLiveNow = (e: CalendarEntry) => e.item?.mediaType === 'live' && isLiveNow(e.item?.extra);
 
 /**
  * What OK opens: the series of an episode, or the title itself — a

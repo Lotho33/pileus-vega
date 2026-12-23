@@ -4,7 +4,7 @@
 
 import {LangBadge, languageBadges} from '../core/language';
 import {cardBadgeLabel, catalogItemBadge} from '../core/ranking';
-import {liveStartAt, liveWhenShort} from '../details/live';
+import {isLiveNow, liveStartAt, liveWhenShort} from '../details/live';
 import type {CatalogDef, CatalogItem, ContinueWatchingItem, LogoMeta} from '../gen/media';
 import {EpisodeNumbering} from '../gen/media';
 import type {EpisodeNav} from '../player/episodes';
@@ -157,7 +157,7 @@ export function catalogCard(
   noHeroBackground = false,
 ): CardModel {
   const e = i.extra ?? {};
-  const isLiveNow = e.is_live === 'true' || e.is_live === '1';
+  const liveNow = isLiveNow(e);
   const wide = variant !== 'poster';
   return {
     key: `${pluginId}:${i.id}`,
@@ -167,8 +167,8 @@ export function catalogCard(
     overline: '',
     progress: 0,
     progressLabel: '',
-    badge: isLiveNow ? 'LIVE' : '',
-    when: !isLiveNow && wide ? whenShort(e) : '',
+    badge: liveNow ? 'LIVE' : '',
+    when: !liveNow && wide ? whenShort(e) : '',
     sport: e.sport_cat ?? '',
     langs: variant === 'poster' ? languageBadges(e.lang, e.subs) : [],
     subtype: variant === 'poster' ? subtypeLabel(e.subtype) : '',
