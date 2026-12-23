@@ -327,7 +327,10 @@ export function ProfilesScreen() {
             <TextLink label="Cambia server" onPress={changeServer} nextFocusUp={upTarget} />
           </>
         )}
-        {error && profiles?.length ? <Text style={styles.error}>{error}</Text> : null}
+        {/* Any error, also with no list at all: a failed load leaves
+            `profiles` empty, and gating on its length hid the only sentence
+            saying the server didn't answer. */}
+        {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
       {creating?.step === 'name' ? (
         <TextDialog
