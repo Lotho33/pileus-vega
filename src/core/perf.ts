@@ -23,6 +23,12 @@ const TAG = '[pileus/perf]';
 const SUMMARY_MS = 15_000;
 const FRAME_MS = 1000 / 60;
 
+// The remote control talks on its own: a poll answered every ~25 s and a state
+// report every 5 s. That traffic is not the user using the app, so it must not
+// start the frame loop nor refresh its idle window (below) — otherwise the
+// monitor never stops while a profile is open.
+const BACKGROUND_RPC = /^rpc (PollRemote|ReportRemoteState)$/;
+
 const samples = new Map<string, number[]>();
 const failures = new Map<string, number>();
 let screenStack: string[] = ['home'];
@@ -40,12 +46,16 @@ export function sample(name: string, ms: number) {
   }
   list.push(ms);
   recordMetric(name, ms);
-  ensureRunning();
+  if (!BACKGROUND_RPC.test(name)) {
+    ensureRunning();
+  }
 }
 
 export function failure(name: string) {
   failures.set(name, (failures.get(name) ?? 0) + 1);
-  ensureRunning();
+  if (!BACKGROUND_RPC.test(name)) {
+    ensureRunning();
+  }
 }
 
 const pending = new Map<string, number>();
