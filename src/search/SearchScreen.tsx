@@ -253,7 +253,11 @@ export function SearchScreen({
             cards: [...base, ...next],
             variant,
             page,
-            hasMore: r.hasMore,
+            // Same as the home row (PluginHome loadMore): a plugin answering
+            // with a plain array repeats its results with hasMore true, and a
+            // page that added nothing must end the row instead of asking for
+            // the next one by itself.
+            hasMore: next.length > 0 && r.hasMore,
             loadingMore: false,
             moreFailed: false,
           };

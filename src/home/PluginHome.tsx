@@ -355,7 +355,11 @@ export function PluginHome({
             ...c,
             cards: [...c.cards, ...more],
             page,
-            hasMore: r.hasMore,
+            // A plugin that answers with a plain array never paginates: it
+            // repeats the same items with hasMore true. A page that added no
+            // card ends the row, or the trailing card asks for page after page
+            // by itself (core/paging.ts: nothing else stops it).
+            hasMore: more.length > 0 && r.hasMore,
             loadingMore: false,
             moreFailed: false,
           };
