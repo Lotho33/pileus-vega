@@ -422,7 +422,11 @@ export function SearchScreen({
   });
 
   return (
-    <View style={styles.root}>
+    // Sealed like settings, my list and the calendar: the engine picks the
+    // nearest focusable in the pressed direction over the whole window, so a
+    // bare root sent ↓ from the keyboard onto a home card under this screen —
+    // one that traps the arrows back while the home ignores them.
+    <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
       <View
         style={[
           styles.header,
@@ -590,7 +594,7 @@ export function SearchScreen({
         ) : null}
       </Presence>
       {curtain.curtain}
-    </View>
+    </TVFocusGuideView>
   );
 }
 
