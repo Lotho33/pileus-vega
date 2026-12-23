@@ -31,6 +31,9 @@ const isActive = (s: AppStateStatus | null | undefined) => s !== 'background';
 let active = isActive(AppState.currentState);
 let running = false;
 let generation = 0;
+// The poll in flight: it stays open on the server for up to 35 s, so leaving
+// the profile or going to the background has to cancel it (update()).
+let pollCtl: AbortController | null = null;
 let afterSeq = 0;
 let player: RemotePlayerControl | null = null;
 // Search fields open, newest last: a phone types into the top one (the full
@@ -162,13 +165,18 @@ export function applyRemoteCommand(c: RemoteCommand) {
 async function loop(gen: number) {
   let backoff = 1000;
   while (running && gen === generation) {
+    const ctl = new AbortController();
+    pollCtl = ctl;
     try {
-      const r = await mycelium.pollRemote({
-        afterSeq,
-        state: state() as RemotePlayerState,
-        platform: 'vega',
-        navigation: false,
-      });
+      const r = await mycelium.pollRemote(
+        {
+          afterSeq,
+          state: state() as RemotePlayerState,
+          platform: 'vega',
+          navigation: false,
+        },
+        ctl.signal,
+      );
       if (gen !== generation) {
         return;
       }
@@ -196,6 +204,10 @@ async function loop(gen: number) {
       console.log(`pileus: remote poll failed: ${String(e)}`);
       await new Promise(res => setTimeout(res, backoff));
       backoff = Math.min(backoff * 2, 30000);
+    } finally {
+      if (pollCtl === ctl) {
+        pollCtl = null;
+      }
     }
   }
 }
@@ -208,6 +220,10 @@ function update() {
   } else if (!should && running) {
     running = false;
     generation++;
+    // Cancel the poll still waiting on the server: left open it holds a
+    // connection until its deadline and every background → foreground cycle
+    // stacks another one on it.
+    pollCtl?.abort();
   }
 }
 

@@ -450,9 +450,10 @@ export class Mycelium {
   // Long polls: the server answers as soon as there's something, or after
   // ~25 s; the deadline sits above that.
 
-  pollRemote(req: Partial<media.PollRemoteRequest>) {
+  pollRemote(req: Partial<media.PollRemoteRequest>, signal?: AbortSignal) {
     return this.rpc.unary(M + 'PollRemote', media.PollRemoteRequest, media.PollRemoteResponse, req, {
       timeoutMs: 35000,
+      signal,
     });
   }
 
