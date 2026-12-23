@@ -15,7 +15,7 @@ import {Icon} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {episodeKindLabel} from '../core/episodeKind';
 import {focusSoon} from '../core/focus';
-import type {CatalogItem} from '../gen/media';
+import {CatalogItem} from '../gen/media';
 import type {HomeLayout} from '../home/layout';
 import {PosterGrid} from '../home/PosterGrid';
 import {catalogCard, CardModel, OpenTarget} from '../home/model';
@@ -125,7 +125,28 @@ export function BrowseScreen({
     setItems(null);
     try {
       const r = await mycelium.browse(pluginId, parentId);
-      setItems(r.items);
+      // Episodes first, items as fallback: mycelium routes media tagged as an
+      // episode into `episodes` and leaves `items` empty — the flat folder of
+      // an anime with no declared seasons.
+      setItems(
+        r.items.length
+          ? r.items
+          : r.episodes.map(e =>
+              CatalogItem.fromPartial({
+                id: e.id,
+                title: e.title,
+                mediaType: 'episode',
+                posterUrl: e.thumbnailUrl,
+                isDir: false,
+                rating: e.vote,
+                showId: e.showId,
+                parentId: e.parentId,
+                seasonNumber: e.seasonNumber,
+                episodeNumber: e.episodeNumber,
+                extra: e.extra,
+              }),
+            ),
+      );
     } catch (e) {
       setError(errorText(e));
     }
