@@ -167,7 +167,6 @@ export class MyListStore {
       this.items = [];
       this.owner = profile;
     }
-    const before = this.items;
     const add = !this.items.some(i => i.pluginId === item.pluginId && i.mediaId === item.mediaId);
     const key = MyListStore.key(item.pluginId, item.mediaId);
     this.local.set(key, {item, add, profile});
@@ -184,7 +183,10 @@ export class MyListStore {
       }
       this.local.delete(key);
       if (this.owner === profile) {
-        this.items = before;
+        // Undo only this toggle: a later one the server already took must stay.
+        this.items = add
+          ? this.items.filter(i => !(i.pluginId === item.pluginId && i.mediaId === item.mediaId))
+          : [item, ...this.items];
       }
       this.notify();
       return null;
