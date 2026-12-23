@@ -5,6 +5,7 @@
 import {mycelium} from '../core/api';
 import type {BrowseResponse, ResolveResponse, StreamSource} from '../gen/media';
 import {episodeKindLabel} from '../core/episodeKind';
+import {MAX_SEASON_WALK, matchEpisode} from './cwAdvance';
 import {emptyRequest, PlayRequest} from './session';
 
 export interface EpisodeEntry {
@@ -249,10 +250,16 @@ export async function streamIdForNext(pluginId: string, next: EpisodeEntry, labe
 
 /**
  * The episode list for a request that came without one (a Continue Watching
- * resume): the series' seasons from GetDetails(parent), the season with the
- * episode's number, the episode by number. Also recovers the source label
- * (CW only stores the stream id), so the next episode keeps the language.
+ * resume): the series' seasons from GetDetails(parent), the season holding the
+ * episode, the episode itself. Also recovers the source label (CW only stores
+ * the stream id), so the next episode keeps the language.
  * null when it can't be placed.
+ *
+ * The row's season number can be missing (an old row, a plugin whose episode
+ * rows carry no season_number) or stale (the plugin renumbered the seasons):
+ * the other seasons are searched then, with cwAdvance's own rules, instead of
+ * falling back to the first season's list — which would play another episode
+ * carrying the same number, or nothing at all.
  */
 export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav; sourceLabel: string} | null> {
   if (req.isLive || req.nav || !req.parentId || req.episodeNumber <= 0) {
@@ -260,30 +267,52 @@ export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav
   }
   const details = await mycelium.getDetails(req.pluginId, req.parentId);
   const seasons = details.series?.seasons ?? [];
-  let seasonIds: string[];
-  let seasonIndex: number;
-  let episodes: EpisodeEntry[];
-  if (seasons.length) {
-    seasonIds = seasons.map(s => s.directoryId);
-    seasonIndex = Math.max(
-      0,
-      seasons.findIndex(s => s.number === req.seasonNumber),
-    );
-    episodes = episodesOf(await mycelium.browse(req.pluginId, seasonIds[seasonIndex]));
-  } else {
-    // A flat list straight off the parent.
-    seasonIds = [];
-    seasonIndex = 0;
-    episodes = episodesOf(await mycelium.browse(req.pluginId, req.parentId));
+  /** Season directory ids, in order ([] = a flat list straight off the parent). */
+  const seasonIds = seasons.map(s => s.directoryId);
+  const dirs = seasonIds.length ? seasonIds : [req.parentId];
+  // The season the row names first when it is there, then the others.
+  const order = dirs.map((_, i) => i);
+  const named = seasons.findIndex(s => s.number === req.seasonNumber);
+  if (named >= 0) {
+    order.splice(named, 1);
+    order.unshift(named);
   }
-  const index = episodes.findIndex(
-    e =>
-      e.episodeNumber === req.episodeNumber &&
-      (!e.seasonNumber || !req.seasonNumber || e.seasonNumber === req.seasonNumber),
-  );
-  if (index < 0) {
+  const match = {
+    currentCwId: req.streamId,
+    currentTitle: req.title,
+    seasonNumber: req.seasonNumber,
+    episodeNumber: req.episodeNumber,
+  };
+  const lists = new Map<number, EpisodeEntry[]>();
+  const list = async (i: number) => {
+    if (!lists.has(i)) {
+      lists.set(i, episodesOf(await mycelium.browse(req.pluginId, dirs[i])));
+    }
+    return lists.get(i) as EpisodeEntry[];
+  };
+  // What to try, in order: the season the row names by its numbers (one browse,
+  // the usual case); otherwise the row's id and title, which place the episode
+  // however the plugin renumbered — matchEpisode with episodeNumber 0 skips the
+  // numbers — and finally the numbers over every season, as cwAdvance does.
+  const tries: Array<{si: number; numbers: boolean}> = named >= 0 ? [{si: named, numbers: true}] : [];
+  for (const numbers of [false, true]) {
+    for (const si of order.slice(0, MAX_SEASON_WALK)) {
+      tries.push({si, numbers});
+    }
+  }
+  let found: {seasonIndex: number; episodes: EpisodeEntry[]; index: number} | null = null;
+  for (const t of tries) {
+    const episodes = await list(t.si);
+    const index = matchEpisode(episodes, t.numbers ? match : {...match, episodeNumber: 0});
+    if (index >= 0) {
+      found = {seasonIndex: t.si, episodes, index};
+      break;
+    }
+  }
+  if (!found) {
     return null;
   }
+  const {episodes, index, seasonIndex} = found;
   let sourceLabel = req.sourceLabel;
   if (!sourceLabel && episodes[index].id !== req.streamId) {
     try {

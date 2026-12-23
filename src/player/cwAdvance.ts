@@ -119,12 +119,21 @@ type Next = EpisodeEntry | 'end';
 
 // How many season folders to browse looking for the current episode when its
 // season number is unknown (an old row).
-const MAX_SEASON_WALK = 40;
+export const MAX_SEASON_WALK = 40;
 
 const matchKey = (t: string | undefined) => (t ?? '').trim().toLowerCase();
 
+/** What places the playing episode in a season's list. */
+export interface EpisodeMatcher {
+  /** The row's media id: a stream id, or the bare episode id. */
+  currentCwId: string;
+  currentTitle: string;
+  seasonNumber: number;
+  episodeNumber: number;
+}
+
 /** The playing episode's index: by id, title, id fragment, then season/episode numbers. */
-export function matchEpisode(eps: EpisodeEntry[], r: CwAdvanceRequest): number {
+export function matchEpisode(eps: EpisodeEntry[], r: EpisodeMatcher): number {
   const target = matchKey(r.currentTitle);
   let idx = eps.findIndex(e => e.id === r.currentCwId);
   if (idx < 0 && target) {
