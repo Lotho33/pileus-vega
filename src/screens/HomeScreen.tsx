@@ -210,13 +210,25 @@ export function HomeScreen() {
   // Back and the X can both fire for one close.
   const searchOpenRef = useRef(false);
   searchOpenRef.current = searchOpen;
+  // What is over the row when a deferred refocus lands: a result pressed in
+  // the search panel opens its page in the same press, after the close, so
+  // it is only known once this tick is over.
+  const coveredRef = useRef(false);
+  coveredRef.current = stack.length > 0 || !!fullSearch || pageOpen;
   const closeSearch = useCallback(() => {
     if (!searchOpenRef.current) {
       return;
     }
     searchOpenRef.current = false;
-    refocusRow(true, () => setSearchOpen(false));
-  }, [refocusRow]);
+    setSearchOpen(false);
+    // Like closePlayer: with something above, the page takes the focus and
+    // the row must not ask for it on a covered card.
+    setTimeout(() => {
+      if (!coveredRef.current) {
+        setRefocus(r => ({token: r.token + 1, restore: true}));
+      }
+    }, REFOCUS_AFTER_HIDE_MS);
+  }, []);
 
   const openFullSearch = useCallback((query: string) => {
     searchOpenRef.current = false;
