@@ -36,6 +36,8 @@ interface Results {
   cards: CardModel[];
   /** Mostly live results: 16:9 cards and no further pages. */
   variant: CardVariant;
+  /** The query these cards came from: the next page belongs to this one. */
+  query: string;
   page: number;
   hasMore: boolean;
   loadingMore: boolean;
@@ -243,6 +245,11 @@ export function SearchScreen({
           return;
         }
         setResults(prev => {
+          // The query moved on while this page was on the wire: appending it
+          // to the cards on screen would mix the two terms.
+          if (page > 1 && prev && prev.query !== q) {
+            return prev;
+          }
           const base = page > 1 && prev ? prev.cards : [];
           const variant = page > 1 && prev ? prev.variant : searchVariant(r.items);
           const seen = new Set(base.map(c => c.key));
@@ -252,6 +259,7 @@ export function SearchScreen({
           return {
             cards: [...base, ...next],
             variant,
+            query: q,
             page,
             // Same as the home row (PluginHome loadMore): a plugin answering
             // with a plain array repeats its results with hasMore true, and a
@@ -546,7 +554,9 @@ export function SearchScreen({
                   ? {
                       loading: results.loadingMore,
                       failed: results.moreFailed,
-                      onLoad: () => runSearch(query.trim(), active, results.page + 1),
+                      // The query the loaded cards came from, not the typed
+                      // one: the row pages through what is on screen.
+                      onLoad: () => runSearch(results.query, active, results.page + 1),
                     }
                   : undefined
               }
