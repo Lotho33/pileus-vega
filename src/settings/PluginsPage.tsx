@@ -18,17 +18,36 @@ import {Spinner} from '../components/Spinner';
 /** Saves `next` into the active profile's blob, keeping its other blocks. */
 function usePluginPrefs() {
   const {profile, updateProfile} = useAuth();
-  const prefs = parsePluginPrefs(profile?.preferencesJson ?? '');
+  // SetProfilePreferences writes the whole blob: a second toggle pressed
+  // before the first RPC answered would build its blob from the same render
+  // snapshot and undo the first one. Keep the value we just set, and send the
+  // writes one after the other.
+  const [own, setOwn] = useState<PluginPrefs | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const prefs = own ?? parsePluginPrefs(profile?.preferencesJson ?? '');
   const save = useCallback(
-    async (next: PluginPrefs) => {
+    (next: PluginPrefs) => {
       if (!profile) {
-        return;
+        return Promise.resolve();
       }
-      const r = await mycelium.setProfilePreferences(
-        profile.profileId,
-        writePluginPrefs(profile.preferencesJson, next),
-      );
-      updateProfile(r);
+      setOwn(next);
+      const sent = queue.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const r = await mycelium.setProfilePreferences(
+              profile.profileId,
+              writePluginPrefs(profile.preferencesJson, next),
+            );
+            updateProfile(r);
+          } catch (e) {
+            // A write that never landed must not stay on screen as saved.
+            setOwn(null);
+            throw e;
+          }
+        });
+      queue.current = sent;
+      return sent;
     },
     [profile, updateProfile],
   );
