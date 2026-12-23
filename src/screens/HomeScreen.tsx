@@ -21,7 +21,7 @@ import {MediaInfoPopup} from '../details/MediaInfoPopup';
 import * as perf from '../core/perf';
 import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import {mycelium} from '../core/api';
-import {fetchContinueWatching} from '../core/cwOffline';
+import {deleteProgress, fetchContinueWatching} from '../core/cwOffline';
 import {canSave, myList, myListItemFrom, myListMessage, useMyList} from '../core/myList';
 import {applyCatalogPrefs, applyPluginPrefs, isPluginReady, parsePluginPrefs} from '../core/prefs';
 import type {CatalogDef, ContinueWatchingItem, PluginInfo} from '../gen/media';
@@ -371,7 +371,10 @@ export function HomeScreen() {
           onPress: () => {
             closeMenu();
             setCw(items => items.filter(i => !(i.pluginId === cwItem.pluginId && i.mediaId === cwItem.mediaId)));
-            mycelium.deleteProgress(cwItem.pluginId, cwItem.mediaId).catch(e => {
+            // The queue's deleteProgress, not mycelium's: offline it queues the
+            // removal (and drops the row's pending write), so the replayed
+            // heartbeat can't bring the card back.
+            deleteProgress(cwItem.pluginId, cwItem.mediaId).catch(e => {
               setToast(`Impossibile rimuovere: ${errorText(e)}`);
               refreshCw();
             });
