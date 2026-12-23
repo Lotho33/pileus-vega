@@ -172,14 +172,20 @@ export class EpisodePrefetcher {
   private busy = false;
   private gen = 0;
   private cached: PrefetchedEpisode | null = null;
+  // maybeStart() runs on every timeupdate (~4 a second), and it is only stopped
+  // by a *cached* episode: an episode with no sources, or a resolve that fails,
+  // would be asked for again on the next tick, for the rest of the episode. One
+  // lookup per episode: the switch then resolves as usual, with the wait.
+  private attempted: string | null = null;
 
   maybeStart(pluginId: string, position: number, duration: number, next: EpisodeEntry | undefined, label: string) {
-    if (this.busy || !next || this.cached?.mediaId === next.id) {
+    if (this.busy || !next || this.cached?.mediaId === next.id || this.attempted === next.id) {
       return;
     }
     if (duration <= MIN_DURATION_FOR_END_LOGIC_SEC || position / duration < PREFETCH_THRESHOLD) {
       return;
     }
+    this.attempted = next.id;
     this.run(pluginId, next.id, label);
   }
 
@@ -217,18 +223,29 @@ export class EpisodePrefetcher {
 
   /** The prefetched episode `mediaId`, if it's there and still fresh. */
   take(mediaId: string): PrefetchedEpisode | null {
-    const c = this.cached;
-    if (!c || c.mediaId !== mediaId || Date.now() - c.at > PREFETCH_MAX_AGE_MS) {
+    const c = this.peek(mediaId);
+    if (!c) {
       return null;
     }
     this.cached = null;
     return c;
   }
 
+  /**
+   * The same, without consuming it: the 90% roll-forward only needs the stream
+   * id for the Continue Watching row, and taking it would leave the switch to
+   * resolve from scratch.
+   */
+  peek(mediaId: string): PrefetchedEpisode | null {
+    const c = this.cached;
+    return c && c.mediaId === mediaId && Date.now() - c.at <= PREFETCH_MAX_AGE_MS ? c : null;
+  }
+
   clear() {
     this.gen++;
     this.busy = false;
     this.cached = null;
+    this.attempted = null;
   }
 }
 
