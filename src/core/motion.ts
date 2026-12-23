@@ -74,7 +74,20 @@ const LOW_POWER_KEEP: Partial<Record<MotionFeature, true>> = {
   carouselGlide: true,
 };
 
+/**
+ * "Animazioni (BETA)" in Preferenze (devicePrefs): off by default on the
+ * device while the animations are being tuned. Off works like Hardware
+ * modesto: only LOW_POWER_KEEP stays. True until the prefs load, so tests
+ * and the first frames keep today's behaviour.
+ */
+let animationsBeta = true;
+
+/** Applies the device setting (devicePrefs calls this on load and save). */
+export function applyAnimations(on: boolean) {
+  animationsBeta = on;
+}
+
 /** Whether this animation runs now. */
 export function motionOn(f: MotionFeature): boolean {
-  return ON[f] && (!lowPowerUi() || LOW_POWER_KEEP[f] === true);
+  return ON[f] && ((animationsBeta && !lowPowerUi()) || LOW_POWER_KEEP[f] === true);
 }

@@ -240,6 +240,13 @@ export function PreferencesPage() {
           />
           <Note text="Automatico lo attiva sui televisori più lenti. Vale per questo dispositivo, subito." />
           <StepperRow
+            label="Animazioni (BETA)"
+            subtitle="Transizioni, ingrandimenti e dissolvenze: ancora in rifinitura"
+            value={prefs.animations ? 'Sì' : 'No'}
+            onStep={() => update({...prefs, animations: !prefs.animations})}
+          />
+          <Note text="Spente resta solo lo scorrimento delle righe. Vale per questo dispositivo." />
+          <StepperRow
             label="Margine schermo"
             subtitle="Rimpicciolisce l'interfaccia se il televisore ne taglia i bordi"
             value={insetLabel(inset)}

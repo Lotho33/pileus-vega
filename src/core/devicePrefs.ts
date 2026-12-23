@@ -3,6 +3,7 @@
 
 import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
 import {applyLowPower, LowPowerSetting} from './lowPower';
+import {applyAnimations} from './motion';
 
 export const MAX_HEIGHT_OPTIONS = [0, 1080, 720, 480];
 export const VOD_BUFFER = {min: 15, max: 180, step: 5, def: 60};
@@ -15,6 +16,8 @@ export interface DevicePrefs {
   liveBufferSec: number;
   /** "Hardware modesto" (lowPower.ts). */
   lowPower: LowPowerSetting;
+  /** "Animazioni (BETA)" (motion.ts): off until the user turns them on. */
+  animations: boolean;
 }
 
 const KEY = 'pileus.device.v1';
@@ -23,6 +26,7 @@ const DEFAULTS: DevicePrefs = {
   vodBufferSec: VOD_BUFFER.def,
   liveBufferSec: LIVE_BUFFER.def,
   lowPower: 'auto',
+  animations: false,
 };
 
 const clamp = (v: unknown, r: {min: number; max: number; def: number}) =>
@@ -35,6 +39,7 @@ export function sanitize(raw: unknown): DevicePrefs {
     vodBufferSec: clamp(o.vodBufferSec, VOD_BUFFER),
     liveBufferSec: clamp(o.liveBufferSec, LIVE_BUFFER),
     lowPower: o.lowPower === 'on' || o.lowPower === 'off' ? o.lowPower : 'auto',
+    animations: o.animations === true,
   };
 }
 
@@ -56,6 +61,7 @@ export async function loadDevicePrefs(): Promise<DevicePrefs> {
     }
     loaded = true;
     applyLowPower(cache.lowPower);
+    applyAnimations(cache.animations);
   }
   return cache;
 }
@@ -64,6 +70,7 @@ export async function saveDevicePrefs(p: DevicePrefs): Promise<void> {
   cache = sanitize(p);
   loaded = true;
   applyLowPower(cache.lowPower);
+  applyAnimations(cache.animations);
   try {
     await AsyncStorage.setItem(KEY, JSON.stringify(cache));
   } catch {
