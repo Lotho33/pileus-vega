@@ -23,8 +23,26 @@ function cueText(c: ShakaCue): string {
 
 export class CueStore {
   private cues: ShakaCue[] = [];
+  // A cue's dedup key and its tag-stripped text, kept for as long as the cue
+  // is stored: rebuilding them per append made a long run cost O(N²) regexes,
+  // and textAt() re-stripped the same payload five times a second.
+  private keys = new Map<string, ShakaCue>();
+  private texts = new WeakMap<ShakaCue, string>();
   private visible = false;
   private listeners = new Set<() => void>();
+
+  private text(c: ShakaCue): string {
+    let t = this.texts.get(c);
+    if (t === undefined) {
+      t = cueText(c);
+      this.texts.set(c, t);
+    }
+    return t;
+  }
+
+  private keyOf(c: ShakaCue): string {
+    return `${c.startTime}|${c.endTime}|${this.text(c)}`;
+  }
 
   onChange(cb: () => void): () => void {
     this.listeners.add(cb);
@@ -42,7 +60,7 @@ export class CueStore {
     }
     return this.cues
       .filter(c => c.startTime <= t && t < c.endTime)
-      .map(cueText)
+      .map(c => this.text(c))
       .map(s => s.trim())
       .filter(Boolean)
       .join('\n');
@@ -53,16 +71,16 @@ export class CueStore {
 
   destroy(): Promise<void> {
     this.cues = [];
+    this.keys.clear();
     this.changed();
     return Promise.resolve();
   }
 
   append(cues: ShakaCue[]) {
-    const seen = new Set(this.cues.map(c => `${c.startTime}|${c.endTime}|${cueText(c)}`));
     for (const c of cues) {
-      const key = `${c.startTime}|${c.endTime}|${cueText(c)}`;
-      if (!seen.has(key)) {
-        seen.add(key);
+      const key = this.keyOf(c);
+      if (!this.keys.has(key)) {
+        this.keys.set(key, c);
         this.cues.push(c);
       }
     }
@@ -70,7 +88,13 @@ export class CueStore {
   }
 
   remove(startTime: number, endTime: number): boolean {
-    this.cues = this.cues.filter(c => !(c.startTime >= startTime && c.endTime <= endTime));
+    this.cues = this.cues.filter(c => {
+      if (c.startTime >= startTime && c.endTime <= endTime) {
+        this.keys.delete(this.keyOf(c));
+        return false;
+      }
+      return true;
+    });
     this.changed();
     return true;
   }

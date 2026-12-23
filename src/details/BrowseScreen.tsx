@@ -267,7 +267,11 @@ export function BrowseScreen({
         keyExtractor={i => i.id}
         getItemLayout={(_, index) => ({length: stride, offset: stride * index, index})}
         scrollEnabled={false}
-        initialNumToRender={Math.max(12, startAt + 8)}
+        // A screenful of rows starting where the remembered one is: mounting
+        // startAt + 8 from the top put 200 focusable tiles on the first frame
+        // of a folder reopened deep in (getItemLayout is already there).
+        initialNumToRender={12}
+        initialScrollIndex={startAt > 0 ? Math.min(startAt, items.length - 1) : undefined}
         contentContainerStyle={[styles.epContent, {paddingHorizontal: hPad}]}
         maxToRenderPerBatch={8}
         updateCellsBatchingPeriod={50}
