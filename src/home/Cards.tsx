@@ -47,17 +47,57 @@ interface CardProps {
 /** Under this a picture counts as already there: shown at once, no fade. */
 const INSTANT_MS = 90;
 const IMAGE_FADE_MS = 200;
+// Vega's image loader fires onError once per mount and never retries, so a
+// transient /img failure ("busy", core/images) left the tile dark until the
+// cell was remounted (CarouselRow keys cells by card key). Retry with a nonce
+// in the source — a new URI is the only thing that asks for the picture
+// again — then fall back to the title instead of a black tile.
+const IMAGE_RETRIES = 2;
+const IMAGE_RETRY_MS = 400;
+
+/** The same picture under a fresh query: a new URI, so it is fetched again. */
+function retrySrc(uri: string, n: number): string {
+  return `${uri}${uri.includes('?') ? '&' : '?'}r=${n}`;
+}
 
 /**
  * A card's picture: fades in when it arrives late instead of popping onto
  * the dark tile, and reports when it's done (CarouselRow waits for the
  * visible ones before showing the row).
  */
-function CardImage({uri, width, height, onDone}: {uri: string; width: number; height: number; onDone?: () => void}) {
+function CardImage({
+  uri,
+  title,
+  width,
+  height,
+  onDone,
+}: {
+  uri: string;
+  title: string;
+  width: number;
+  height: number;
+  onDone?: () => void;
+}) {
   const t0 = useRef(Date.now()).current;
   const opacity = useRef(new Animated.Value(motionOn('imageFade') ? 0 : 1)).current;
   const done = useRef(onDone);
   done.current = onDone;
+  const fails = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [src, setSrc] = useState(uri);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
+  const errored = () => {
+    done.current?.();
+    fails.current += 1;
+    if (fails.current > IMAGE_RETRIES) {
+      setFailed(true);
+      return;
+    }
+    const n = fails.current;
+    clearTimeout(timer.current ?? undefined);
+    timer.current = setTimeout(() => setSrc(retrySrc(uri, n)), IMAGE_RETRY_MS * n);
+  };
   const loaded = () => {
     done.current?.();
     if (!motionOn('imageFade') || Date.now() - t0 < INSTANT_MS) {
@@ -66,12 +106,15 @@ function CardImage({uri, width, height, onDone}: {uri: string; width: number; he
     }
     Animated.timing(opacity, {toValue: 1, duration: IMAGE_FADE_MS, useNativeDriver: true}).start();
   };
+  if (failed) {
+    return <Placeholder title={title} />;
+  }
   return (
     // The fade on a view around the image, not on the image: Vega's image
     // doesn't take an animated opacity (the device log said "Unknown Prop:
     // opacity" on every frame of every fade).
     <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, {width, height, opacity}]}>
-      <Image source={{uri}} style={{width, height}} resizeMode="cover" onLoad={loaded} onError={loaded} />
+      <Image source={{uri: src}} style={{width, height}} resizeMode="cover" onLoad={loaded} onError={errored} />
     </Animated.View>
   );
 }
@@ -152,6 +195,7 @@ export const PosterCard = memo(
               // right and bottom.
               <CardImage
                 uri={posterSrc(p.card.image, Math.round(p.width), true)}
+                title={p.card.title}
                 width={p.width - 2 * px(6)}
                 height={p.height - 2 * px(6)}
                 onDone={p.onImage}
@@ -264,6 +308,7 @@ export const LandscapeCard = memo(
             {c.image ? (
               <CardImage
                 uri={posterSrc(c.image, Math.round(p.width), true)}
+                title={c.title}
                 width={p.width}
                 height={p.height}
                 onDone={p.onImage}
@@ -351,6 +396,7 @@ export const LiveCard = memo(
             {c.image ? (
               <CardImage
                 uri={posterSrc(c.image, Math.round(p.width), true)}
+                title={c.title}
                 width={p.width}
                 height={p.height}
                 onDone={p.onImage}
