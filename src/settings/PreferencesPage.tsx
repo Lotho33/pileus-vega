@@ -55,7 +55,26 @@ export function PreferencesPage() {
     parseSubtitleStyle(profile?.preferencesJson ?? '', session.deviceId),
   );
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<(() => void) | null>(null);
   const [subNote, setSubNote] = useState('');
+  // SetProfilePreferences replaces the whole blob, and this page has two
+  // writers on it (the debounced steppers and the language row): each one
+  // builds its payload on the blob the server last returned, one write at a
+  // time. Building on the blob of the render where the row was pressed instead
+  // makes the second write erase the first, with no error shown.
+  const blob = useRef(profile?.preferencesJson ?? '');
+  const writes = useRef<Promise<void>>(Promise.resolve());
+
+  const saveBlob = (apply: (json: string) => string) => {
+    const profileId = profile?.profileId ?? '';
+    const send = writes.current.then(async () => {
+      const r = await mycelium.setProfilePreferences(profileId, apply(blob.current));
+      blob.current = r.preferencesJson;
+      updateProfile(r);
+    });
+    writes.current = send.catch(() => {});
+    return send;
+  };
 
   // Steppers fire on every ←/→: save once the value settles.
   const updateSub = (next: SubtitleStyle) => {
@@ -63,22 +82,32 @@ export function PreferencesPage() {
     if (saveTimer.current) {
       clearTimeout(saveTimer.current);
     }
-    saveTimer.current = setTimeout(async () => {
+    pending.current = () => {
+      saveTimer.current = null;
       if (!profile) {
         return;
       }
-      try {
-        const r = await mycelium.setProfilePreferences(
-          profile.profileId,
-          writeSubtitleStyle(profile.preferencesJson, next, session.deviceId),
-        );
-        updateProfile(r);
-        setSubNote('');
-      } catch {
-        setSubNote('Impossibile salvare lo stile dei sottotitoli.');
-      }
-    }, SAVE_AFTER_MS);
+      saveBlob(json => writeSubtitleStyle(json, next, session.deviceId))
+        .then(() => setSubNote(''))
+        .catch(() => setSubNote('Impossibile salvare lo stile dei sottotitoli.'));
+    };
+    saveTimer.current = setTimeout(pending.current, SAVE_AFTER_MS);
   };
+
+  // No timer outlives the page, and a style stepped just before leaving is
+  // still saved — dropping it would lose the choice the same way.
+  useEffect(
+    () => () => {
+      if (!saveTimer.current) {
+        return;
+      }
+      clearTimeout(saveTimer.current);
+      const run = pending.current;
+      pending.current = null;
+      run?.();
+    },
+    [],
+  );
   const stepNum = (v: number, r: {min: number; max: number; step: number}, dir: -1 | 1) =>
     Math.min(r.max, Math.max(r.min, v + dir * r.step));
   const colorIdx = Math.max(
@@ -90,23 +119,18 @@ export function PreferencesPage() {
   // which language version a Play picks, synced with the profile.
   const [lang, setLang] = useState<PreferredLanguage>(() => parsePreferredLanguage(profile?.preferencesJson ?? ''));
   const [langNote, setLangNote] = useState('');
-  const toggleLang = async () => {
+  const toggleLang = () => {
     if (!profile) {
       return;
     }
     const next: PreferredLanguage = lang === 'original' ? 'it' : 'original';
     setLang(next);
-    try {
-      const r = await mycelium.setProfilePreferences(
-        profile.profileId,
-        writePreferredLanguage(profile.preferencesJson, next),
-      );
-      updateProfile(r);
-      setLangNote('');
-    } catch {
-      setLang(lang);
-      setLangNote('Impossibile salvare la lingua preferita.');
-    }
+    saveBlob(json => writePreferredLanguage(json, next))
+      .then(() => setLangNote(''))
+      .catch(() => {
+        setLang(lang);
+        setLangNote('Impossibile salvare la lingua preferita.');
+      });
   };
 
   useEffect(() => {
