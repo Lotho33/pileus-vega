@@ -27,15 +27,20 @@ export function ConfirmDialog({
 }) {
   const cancel = useRef<View>(null);
   useEffect(() => focusSoon(() => cancel.current), []);
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade — focusSoon asks at 0 ms and 60 ms — and with the traps
+  // still on, focus cannot leave, so it is left stranded on the node that the
+  // unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onCancelRef.current();
@@ -45,7 +50,12 @@ export function ConfirmDialog({
   }, [keplerBack]);
   return (
     <PopIn style={styles.scrim}>
-      <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+      <TVFocusGuideView
+        style={styles.card}
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.message}>{message}</Text>
         <View style={styles.actions}>

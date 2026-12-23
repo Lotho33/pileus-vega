@@ -36,9 +36,12 @@ const Chip = forwardRef<View, {label: string; selected: boolean; onPress: () => 
   function Chip({label, selected, onPress, onFocused}, ref) {
     const [focused, setFocused] = useState(false);
     const zoom = useFocusScale(focused, 1.05);
+    // Traps every direction: the panel moves focus itself (panelMove). Not
+    // while it fades out — the search screen's refocus has to be able to get
+    // out before the unmount at POPUP_OUT_MS takes the focused node with it.
+    const trap = !usePresenceLeaving();
     return (
-      // Traps every direction: the panel moves focus itself (panelMove).
-      <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+      <TVFocusGuideView trapFocusUp={trap} trapFocusDown={trap} trapFocusLeft={trap} trapFocusRight={trap}>
         <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
           <Pressable
             ref={ref}
@@ -246,7 +249,9 @@ export function FilterPanel({
     [sections.length],
   );
 
-  // Fading out after it closed: keys are the search screen's again.
+  // Fading out after it closed: keys are the search screen's again, and so is
+  // the focus — the traps go too (like PluginNav's !inert), because the
+  // refocus closePanel asks for lands inside the fade and cannot leave a trap.
   const leaving = usePresenceLeaving();
   useTVEventHandler(evt => {
     const dir = evt.eventType;
@@ -264,7 +269,12 @@ export function FilterPanel({
   return (
     <FadeIn style={styles.scrim} duration={200} feature="dialogs">
       <FadeIn dx={width * 0.25} duration={260} feature="dialogs" style={styles.panelWrap}>
-        <TVFocusGuideView style={[styles.panel, {width}]} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+        <TVFocusGuideView
+          style={[styles.panel, {width}]}
+          trapFocusLeft={!leaving}
+          trapFocusRight={!leaving}
+          trapFocusUp={!leaving}
+          trapFocusDown={!leaving}>
           <View style={styles.header}>
             <Icon name="tune" size={px(30)} color={colors.primary} />
             <Text style={styles.title}>Filtri</Text>
@@ -303,8 +313,9 @@ const CloseButton = forwardRef<View, {onPress: () => void; onFocused: () => void
   ref,
 ) {
   const [focused, setFocused] = useState(false);
+  const trap = !usePresenceLeaving();
   return (
-    <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+    <TVFocusGuideView trapFocusUp={trap} trapFocusDown={trap} trapFocusLeft={trap} trapFocusRight={trap}>
       <Pressable
         ref={ref}
         hasTVPreferredFocus
@@ -328,8 +339,9 @@ const ResetButton = forwardRef<View, {onPress: () => void; onFocused: () => void
   ref,
 ) {
   const [focused, setFocused] = useState(false);
+  const trap = !usePresenceLeaving();
   return (
-    <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+    <TVFocusGuideView trapFocusUp={trap} trapFocusDown={trap} trapFocusLeft={trap} trapFocusRight={trap}>
       <Pressable
         ref={ref}
         accessibilityLabel="Rimuovi filtri"

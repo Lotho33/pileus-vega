@@ -75,15 +75,19 @@ export function ContextMenu({
   actions: MenuAction[];
   onClose: () => void;
 }) {
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade, and with the traps still on it cannot leave the popup —
+  // it is stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onCloseRef.current();
@@ -135,10 +139,10 @@ export function ContextMenu({
     <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <Text style={styles.title} numberOfLines={2}>
           {title}
         </Text>

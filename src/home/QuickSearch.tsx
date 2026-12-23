@@ -391,12 +391,16 @@ export function QuickSearch({
           pointerEvents={leaving ? 'none' : 'box-none'}
           style={leaving ? [styles.leaving, {left: Math.round((L.W - expandedW) / 2)}] : undefined}>
           <FadeAway away={leaving} onDone={() => setLeaving(false)}>
+            {/* No traps while fading away (like PluginNav's !inert): the bar
+              underneath has to be able to take the focus back, and a trap
+              still mounted at the end of the fade would strand it on the node
+              this unmount takes away. */}
             <TVFocusGuideView
               style={[styles.panel, {width: expandedW, padding: pad}]}
-              trapFocusLeft
-              trapFocusRight
-              trapFocusUp
-              trapFocusDown>
+              trapFocusLeft={!leaving}
+              trapFocusRight={!leaving}
+              trapFocusUp={!leaving}
+              trapFocusDown={!leaving}>
               <View style={[styles.barRow, {gap: barH * 0.16}]}>
                 <View style={styles.flex}>{barView(true)}</View>
                 <SquareButton icon="tune" label="Ricerca completa" size={barH} onPress={openFull} />
@@ -421,8 +425,9 @@ export function QuickSearch({
                 {pending && !(results && results.length) ? null : results && results.length ? (
                   <View style={pending ? styles.stale : null}>
                     <Results cards={results} variant={variant} width={innerW} maxCardH={L.H * 0.3} onOpen={openItem} />
-                    {/* ←/→ stay put here (they used to jump back up into the row). */}
-                    <TVFocusGuideView trapFocusLeft trapFocusRight>
+                    {/* ←/→ stay put here (they used to jump back up into the row),
+                        and not while the panel fades away. */}
+                    <TVFocusGuideView trapFocusLeft={!leaving} trapFocusRight={!leaving}>
                       <SeeAllButton
                         label={more > 0 ? `Vedi tutti i risultati (+${more})` : 'Vedi tutti i risultati'}
                         fontSize={L.H * (30 / 1080)}
