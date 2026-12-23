@@ -98,6 +98,14 @@ export function requestFromCw(cw: ContinueWatchingItem): PlayRequest {
 
 export const RETRY_DELAYS_MS = [2000, 5000, 10000];
 
+/**
+ * A live resolve can't wait the 90 s a VOD one does (core/api.ts): the node
+ * may be down for good, and the player's failover has another source to try.
+ * Same deadline as GetStreams, one retry instead of three.
+ */
+export const LIVE_RESOLVE_TIMEOUT_MS = 20000;
+const LIVE_ATTEMPTS = 2;
+
 export type ResolveFailure =
   | {kind: 'elsewhere'; message: string}
   | {kind: 'fatal'; message: string}
@@ -126,28 +134,34 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /**
  * ResolveStream with the Flutter app's backoff. `onRetry` reports the attempt;
- * `isCancelled` stops between attempts once the player is gone.
+ * `isCancelled` stops between attempts once the player is gone. A live request
+ * gives up sooner: the screen waits on it and the failover is the faster way
+ * out to a working node.
  */
 export async function resolveWithRetry(
   req: PlayRequest,
   opts: {takeOver?: boolean; onRetry?: (attempt: number, of: number) => void; isCancelled: () => boolean},
 ): Promise<ResolveResponse> {
+  const delays = req.isLive ? RETRY_DELAYS_MS.slice(0, LIVE_ATTEMPTS - 1) : RETRY_DELAYS_MS;
   let last: unknown;
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
     if (attempt > 0) {
-      opts.onRetry?.(attempt, RETRY_DELAYS_MS.length);
-      await sleep(RETRY_DELAYS_MS[attempt - 1]);
+      opts.onRetry?.(attempt, delays.length);
+      await sleep(delays[attempt - 1]);
     }
     if (opts.isCancelled()) {
       throw new GrpcError(GrpcStatus.CANCELLED, 'annullato');
     }
     try {
-      const r = await mycelium.resolveStream({
-        pluginId: req.pluginId,
-        streamId: req.streamId,
-        startPositionSec: req.isLive ? 0 : req.startAt,
-        takeOver: !!opts.takeOver,
-      });
+      const r = await mycelium.resolveStream(
+        {
+          pluginId: req.pluginId,
+          streamId: req.streamId,
+          startPositionSec: req.isLive ? 0 : req.startAt,
+          takeOver: !!opts.takeOver,
+        },
+        req.isLive ? {timeoutMs: LIVE_RESOLVE_TIMEOUT_MS} : {},
+      );
       if (!r.resolvedUrl) {
         throw new GrpcError(GrpcStatus.FAILED_PRECONDITION, 'Stream non disponibile: URL non risolto.');
       }
