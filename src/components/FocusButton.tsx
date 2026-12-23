@@ -1,8 +1,8 @@
 import React, {forwardRef, useState} from 'react';
 import {Animated, Pressable, StyleProp, View, ViewStyle} from 'react-native';
-import {useFocusScale} from './Motion';
+import {FocusTint, useFocusScale} from './Motion';
 import {Text} from './Text';
-import {colors, font, scaledStyles, space} from '../theme';
+import {colors, font, px, scaledStyles, space} from '../theme';
 import {Spinner} from './Spinner';
 
 interface Props {
@@ -31,16 +31,16 @@ export const FocusButton = forwardRef<View, Props>(function FocusButton(
         accessibilityLabel={label}
         disabled={disabled || busy}
         hasTVPreferredFocus={hasTVPreferredFocus}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
         onPress={onPress}
-        style={[
-          styles.base,
-          primary && styles.primary,
-          focused && styles.focused,
-          (disabled || busy) && styles.disabled,
-          style,
-        ]}>
+        style={[styles.base, primary && styles.primary, (disabled || busy) && styles.disabled, style]}>
+        {/* The white ring fades in with the zoom instead of snapping. */}
+        <FocusTint on={focused} inset={px(3)} style={styles.focused} />
         {busy ? (
           <Spinner color={colors.textHigh} />
         ) : (
@@ -65,6 +65,8 @@ const styles = scaledStyles({
   },
   primary: {backgroundColor: colors.primary},
   focused: {
+    borderRadius: 32,
+    borderWidth: 3,
     borderColor: colors.textHigh,
   },
   disabled: {opacity: 0.5},

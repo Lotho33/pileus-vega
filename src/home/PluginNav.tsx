@@ -2,9 +2,10 @@
 // opened with ← from a row's first card, closed with →/Back or by picking.
 // Focus is trapped inside while it's open: ← at its edge does nothing.
 
-import React, {forwardRef, memo, useEffect, useMemo, useRef, useState} from 'react';
+import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
 import {Animated, Pressable, View} from 'react-native';
-import {FOCUS_MS, useFocusScale, useInOut} from '../components/Motion';
+import {FOCUS_MS, useFocusScale} from '../components/Motion';
+import {SlideIn} from '../components/SlideIn';
 import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
@@ -145,8 +146,8 @@ interface NavItemProps {
 // (`u`), as the Flutter code's sh * (n / 1080); radius 14 and border 2 are
 // plain units on its 540-tall canvas, doubled here.
 // In like a drawer; out quicker, so ←/→ back to the row is never waited on.
-export const NAV_IN_MS = 220;
-export const NAV_OUT_MS = 120;
+export const NAV_IN_MS = 200;
+export const NAV_OUT_MS = 180;
 
 const NavItem = forwardRef<View, NavItemProps>(function NavItem(
   {label, pluginId, icon, selected, preferred, L, onPress, closing},
@@ -259,14 +260,16 @@ export function PluginNav({
   }, [inert]);
   // Slides in from the left edge (plugin_nav.dart's AnimatedSlide) and
   // back out when closing.
-  const t = useInOut(closing, 'navSlide', instant ? 0 : NAV_IN_MS, NAV_OUT_MS);
   // Translate only, from fully off-screen: no opacity (a faded panel is
   // composed off-screen on Vega, and it flickered).
-  // One node for the panel's life: a new interpolation at each render
-  // re-attached the slide mid-way, drawn for a frame from the start.
-  const slide = useMemo(() => t.interpolate({inputRange: [0, 1], outputRange: [-L.navW, 0]}), [t, L.navW]);
   return (
-    <Animated.View collapsable={false} style={[styles.root, {width: L.navW, transform: [{translateX: slide}]}]}>
+    <SlideIn
+      leaving={closing}
+      feature="navSlide"
+      inMs={instant ? 0 : NAV_IN_MS}
+      outMs={NAV_OUT_MS}
+      width={L.navW}
+      style={[styles.root, {width: L.navW}]}>
       <TVFocusGuideView
         style={styles.fill}
         trapFocusLeft={!inert}
@@ -316,7 +319,7 @@ export function PluginNav({
           ))}
         </View>
       </TVFocusGuideView>
-    </Animated.View>
+    </SlideIn>
   );
 }
 

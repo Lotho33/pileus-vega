@@ -7,7 +7,8 @@
 // genre list, a dozen presses before reaching the year.
 
 import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Animated, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FadeIn, FocusTint, useFocusScale, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
@@ -31,29 +32,34 @@ interface Slots {
   focused: (row: number, col: number) => void;
 }
 
-const Chip = forwardRef<
-  View,
-  {label: string; selected: boolean; onPress: () => void; onFocused?: () => void}
->(function Chip({label, selected, onPress, onFocused}, ref) {
-  const [focused, setFocused] = useState(false);
-  return (
-    // Traps every direction: the panel moves focus itself (panelMove).
-    <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
-      <Pressable
-        ref={ref}
-        accessibilityLabel={label}
-        onFocus={() => {
-          setFocused(true);
-          onFocused?.();
-        }}
-        onBlur={() => setFocused(false)}
-        onPress={onPress}
-        style={[styles.chip, selected && styles.chipSelected, focused && styles.chipFocused]}>
-        <Text style={[styles.chipText, (selected || focused) && styles.chipTextOn]}>{label}</Text>
-      </Pressable>
-    </TVFocusGuideView>
-  );
-});
+const Chip = forwardRef<View, {label: string; selected: boolean; onPress: () => void; onFocused?: () => void}>(
+  function Chip({label, selected, onPress, onFocused}, ref) {
+    const [focused, setFocused] = useState(false);
+    const zoom = useFocusScale(focused, 1.05);
+    return (
+      // Traps every direction: the panel moves focus itself (panelMove).
+      <TVFocusGuideView trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+        <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+          <Pressable
+            ref={ref}
+            accessibilityLabel={label}
+            onFocus={() => {
+              setFocused(true);
+              onFocused?.();
+            }}
+            onBlur={() => {
+              setFocused(false);
+            }}
+            onPress={onPress}
+            style={[styles.chip, selected && styles.chipSelected]}>
+            <FocusTint on={focused} inset={px(2)} style={styles.chipFocused} />
+            <Text style={[styles.chipText, (selected || focused) && styles.chipTextOn]}>{label}</Text>
+          </Pressable>
+        </Animated.View>
+      </TVFocusGuideView>
+    );
+  },
+);
 
 function Stepper({
   label,
@@ -232,13 +238,19 @@ export function FilterPanel({
   }).current;
   const viewAt = useCallback(
     (p: PanelPos) =>
-      p.row < 0 ? closeRef.current : p.row >= sections.length ? resetRef.current : views.current.get(`${p.row}:${p.col}`),
+      p.row < 0
+        ? closeRef.current
+        : p.row >= sections.length
+        ? resetRef.current
+        : views.current.get(`${p.row}:${p.col}`),
     [sections.length],
   );
 
+  // Fading out after it closed: keys are the search screen's again.
+  const leaving = usePresenceLeaving();
   useTVEventHandler(evt => {
     const dir = evt.eventType;
-    if ((dir !== 'up' && dir !== 'down' && dir !== 'left' && dir !== 'right') || evt.eventKeyAction === 1) {
+    if ((dir !== 'up' && dir !== 'down' && dir !== 'left' && dir !== 'right') || evt.eventKeyAction === 1 || leaving) {
       return;
     }
     const next = panelMove(sections, any, pos.current, dir);
@@ -250,37 +262,39 @@ export function FilterPanel({
   });
 
   return (
-    <View style={styles.scrim}>
-      <TVFocusGuideView style={[styles.panel, {width}]} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-        <View style={styles.header}>
-          <Icon name="tune" size={px(30)} color={colors.primary} />
-          <Text style={styles.title}>Filtri</Text>
-          <CloseButton ref={closeRef} onPress={onClose} onFocused={() => slots.focused(-1, 0)} />
-        </View>
-        <View style={styles.divider} />
-        <ScrollView contentContainerStyle={styles.list}>
-          {filters.map((f, i) => (
-            <View key={f.id} style={[styles.filter, i > 0 && styles.filterSep]}>
-              <Text style={styles.filterLabel}>{f.label.toUpperCase()}</Text>
-              <FilterBody f={f} value={active[f.id]} onApply={v => onApply(f.id, v)} slots={slots} row={i} />
-            </View>
-          ))}
-        </ScrollView>
-        {any ? (
-          <View style={styles.footer}>
-            <ResetButton
-              ref={resetRef}
-              onFocused={() => slots.focused(sections.length, 0)}
-              onPress={() => {
-                onReset();
-                pos.current = {row: -1, col: 0};
-                focusSoon(() => closeRef.current);
-              }}
-            />
+    <FadeIn style={styles.scrim} duration={200} feature="dialogs">
+      <FadeIn dx={width * 0.25} duration={260} feature="dialogs" style={styles.panelWrap}>
+        <TVFocusGuideView style={[styles.panel, {width}]} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+          <View style={styles.header}>
+            <Icon name="tune" size={px(30)} color={colors.primary} />
+            <Text style={styles.title}>Filtri</Text>
+            <CloseButton ref={closeRef} onPress={onClose} onFocused={() => slots.focused(-1, 0)} />
           </View>
-        ) : null}
-      </TVFocusGuideView>
-    </View>
+          <View style={styles.divider} />
+          <ScrollView style={styles.listScroll} contentContainerStyle={styles.list}>
+            {filters.map((f, i) => (
+              <View key={f.id} style={[styles.filter, i > 0 && styles.filterSep]}>
+                <Text style={styles.filterLabel}>{f.label.toUpperCase()}</Text>
+                <FilterBody f={f} value={active[f.id]} onApply={v => onApply(f.id, v)} slots={slots} row={i} />
+              </View>
+            ))}
+          </ScrollView>
+          {any ? (
+            <View style={styles.footer}>
+              <ResetButton
+                ref={resetRef}
+                onFocused={() => slots.focused(sections.length, 0)}
+                onPress={() => {
+                  onReset();
+                  pos.current = {row: -1, col: 0};
+                  focusSoon(() => closeRef.current);
+                }}
+              />
+            </View>
+          ) : null}
+        </TVFocusGuideView>
+      </FadeIn>
+    </FadeIn>
   );
 }
 
@@ -301,7 +315,8 @@ const CloseButton = forwardRef<View, {onPress: () => void; onFocused: () => void
         }}
         onBlur={() => setFocused(false)}
         onPress={onPress}
-        style={[styles.close, focused && styles.closeFocused]}>
+        style={styles.close}>
+        <FocusTint on={focused} inset={px(2)} style={styles.closeFocused} />
         <Icon name="close" size={px(30)} color={focused ? colors.textHigh : colors.textMid} />
       </Pressable>
     </TVFocusGuideView>
@@ -324,7 +339,8 @@ const ResetButton = forwardRef<View, {onPress: () => void; onFocused: () => void
         }}
         onBlur={() => setFocused(false)}
         onPress={onPress}
-        style={[styles.reset, focused && styles.resetFocused]}>
+        style={styles.reset}>
+        <FocusTint on={focused} inset={px(1)} style={styles.resetFocused} />
         <Text style={[styles.resetText, focused && styles.chipTextOn]}>Rimuovi filtri</Text>
       </Pressable>
     </TVFocusGuideView>
@@ -337,6 +353,7 @@ const styles = scaledStyles({
     backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'flex-end',
   },
+  panelWrap: {height: '100%'},
   panel: {
     height: '100%',
     backgroundColor: colors.surface,
@@ -346,9 +363,17 @@ const styles = scaledStyles({
   header: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 12, paddingVertical: 20},
   title: {flex: 1, color: colors.textHigh, fontSize: 28, fontWeight: '700'},
   close: {padding: 10, borderRadius: 10, borderWidth: 2, borderColor: 'transparent'},
-  closeFocused: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.16)'},
+  closeFocused: {
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    backgroundColor: 'rgba(124,106,247,0.16)',
+  },
   divider: {height: 1, backgroundColor: colors.border},
-  list: {paddingVertical: 8, paddingRight: 14},
+  // paddingLeft: room for a focused chip's zoom (the scroll view clipped
+  // the first chip of each row on the left).
+  listScroll: {marginLeft: -8},
+  list: {paddingVertical: 8, paddingRight: 14, paddingLeft: 8},
   filter: {paddingHorizontal: 20, paddingVertical: 14},
   filterSep: {borderTopWidth: 1, borderTopColor: 'rgba(42,42,74,0.5)'},
   filterLabel: {color: colors.textLow, fontSize: 18, fontWeight: '700', letterSpacing: 1.2, marginBottom: 12},
@@ -362,12 +387,19 @@ const styles = scaledStyles({
     backgroundColor: colors.surface2,
   },
   chipSelected: {backgroundColor: 'rgba(124,106,247,0.35)', borderColor: 'rgba(124,106,247,0.6)'},
-  chipFocused: {borderColor: colors.primary},
+  chipFocused: {borderRadius: 20, borderWidth: 2, borderColor: colors.primary},
   chipText: {color: colors.textMid, fontSize: 20},
   chipTextOn: {color: colors.textHigh},
   stepper: {flexDirection: 'row', alignItems: 'center'},
   stepLabel: {width: 44, color: colors.textLow, fontSize: 18, fontWeight: '600'},
-  stepValue: {color: colors.textHigh, fontSize: 24, fontWeight: '700', marginHorizontal: 16, minWidth: 70, textAlign: 'center'},
+  stepValue: {
+    color: colors.textHigh,
+    fontSize: 24,
+    fontWeight: '700',
+    marginHorizontal: 16,
+    minWidth: 70,
+    textAlign: 'center',
+  },
   rangeCol: {gap: 10},
   footer: {padding: 16},
   reset: {
@@ -378,12 +410,11 @@ const styles = scaledStyles({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  // 1 off the padding for the 2-wide edge: same size focused or not.
+  // A layer over the 1-wide edge (Motion's FocusTint): same size focused or not.
   resetFocused: {
+    borderRadius: 10,
     borderColor: colors.primary,
     borderWidth: 2,
-    paddingVertical: 13,
-    paddingHorizontal: 0,
     backgroundColor: 'rgba(124,106,247,0.16)',
   },
   resetText: {color: colors.textMid, fontSize: 20, fontWeight: '600'},

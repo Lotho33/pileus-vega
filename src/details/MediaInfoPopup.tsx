@@ -9,7 +9,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
-import {FocusTint, useFocusScale} from '../components/Motion';
+import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -177,11 +177,17 @@ export function MediaInfoPopup({
     };
   }, [pluginId, mediaId]);
 
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       onCloseRef.current();
       return true;
     });
@@ -228,7 +234,7 @@ export function MediaInfoPopup({
 
   const loading = !info && !error;
   return (
-    <View style={popupStyles.scrim}>
+    <PopIn style={popupStyles.scrim}>
       <TVFocusGuideView
         style={[
           popupStyles.card,
@@ -322,7 +328,7 @@ export function MediaInfoPopup({
         )}
         {loading ? null : open ? <OpenBar open={open} onClose={onClose} /> : <CloseBar onClose={onClose} />}
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 

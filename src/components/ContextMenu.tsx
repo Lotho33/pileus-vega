@@ -7,7 +7,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
-import {FadeIn, FocusTint, useFocusScale} from './Motion';
+import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from './Motion';
 import {Animated} from 'react-native';
 import {Text} from './Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
@@ -41,8 +41,12 @@ function MenuRow({action, first, armed}: {action: MenuAction; first: boolean; ar
         ref={ref}
         accessibilityLabel={action.label}
         hasTVPreferredFocus={first}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
         onPress={() => armed() && action.onPress()}
         style={styles.row}>
         <FocusTint
@@ -71,11 +75,17 @@ export function ContextMenu({
   actions: MenuAction[];
   onClose: () => void;
 }) {
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       onCloseRef.current();
       return true;
     });
@@ -122,25 +132,23 @@ export function ContextMenu({
   });
   const armed = () => armedRef.current;
   return (
-    <FadeIn style={styles.scrim} duration={180} feature="dialogs">
-      <FadeIn scaleFrom={0.95} duration={180} feature="dialogs">
-        <TVFocusGuideView
-          style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
-          trapFocusLeft
-          trapFocusRight
-          trapFocusUp
-          trapFocusDown>
-          <Text style={styles.title} numberOfLines={2}>
-            {title}
-          </Text>
-          <View style={styles.list}>
-            {actions.map((a, i) => (
-              <MenuRow key={a.label} action={a} first={i === 0} armed={armed} />
-            ))}
-          </View>
-        </TVFocusGuideView>
-      </FadeIn>
-    </FadeIn>
+    <PopIn style={styles.scrim}>
+      <TVFocusGuideView
+        style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
+        trapFocusLeft
+        trapFocusRight
+        trapFocusUp
+        trapFocusDown>
+        <Text style={styles.title} numberOfLines={2}>
+          {title}
+        </Text>
+        <View style={styles.list}>
+          {actions.map((a, i) => (
+            <MenuRow key={a.label} action={a} first={i === 0} armed={armed} />
+          ))}
+        </View>
+      </TVFocusGuideView>
+    </PopIn>
   );
 }
 

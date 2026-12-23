@@ -3,7 +3,7 @@
 
 import React, {useEffect, useRef} from 'react';
 import {StyleSheet, View} from 'react-native';
-import {FadeIn} from './Motion';
+import {PopIn, usePresenceLeaving} from './Motion';
 import {Text} from './Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {focusSoon} from '../core/focus';
@@ -27,34 +27,38 @@ export function ConfirmDialog({
 }) {
   const cancel = useRef<View>(null);
   useEffect(() => focusSoon(() => cancel.current), []);
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       onCancelRef.current();
       return true;
     });
     return () => sub.remove();
   }, [keplerBack]);
   return (
-    <FadeIn style={styles.scrim} duration={180} feature="dialogs">
-      <FadeIn scaleFrom={0.95} duration={180} feature="dialogs">
-        <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.message}>{message}</Text>
-          <View style={styles.actions}>
-            <FocusButton ref={cancel} label="Annulla" onPress={onCancel} hasTVPreferredFocus />
-            <FocusButton
-              label={confirmLabel}
-              primary
-              onPress={onConfirm}
-              style={destructive ? styles.destructive : undefined}
-            />
-          </View>
-        </TVFocusGuideView>
-      </FadeIn>
-    </FadeIn>
+    <PopIn style={styles.scrim}>
+      <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.message}>{message}</Text>
+        <View style={styles.actions}>
+          <FocusButton ref={cancel} label="Annulla" onPress={onCancel} hasTVPreferredFocus />
+          <FocusButton
+            label={confirmLabel}
+            primary
+            onPress={onConfirm}
+            style={destructive ? styles.destructive : undefined}
+          />
+        </View>
+      </TVFocusGuideView>
+    </PopIn>
   );
 }
 

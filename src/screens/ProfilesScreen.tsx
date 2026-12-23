@@ -5,7 +5,8 @@
 // either step drops the whole creation.
 
 import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
-import {Dimensions, Image, Pressable, StyleSheet, View, findNodeHandle} from 'react-native';
+import {Animated, Dimensions, Image, Pressable, StyleSheet, View, findNodeHandle} from 'react-native';
+import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Avatar} from '../components/Avatar';
 import {AvatarPicker} from '../components/AvatarPicker';
@@ -41,40 +42,46 @@ type TileProps = {p: ProfileResponse; k: number; preferred: boolean; onPress: ()
 const ProfileTile = forwardRef<View, TileProps>(function ProfileTile({p, k, preferred, onPress, onFocused}, ref) {
   const [focused, setFocused] = useState(false);
   const size = 110 * k;
+  // The tile grows and its ring fades in, instead of both snapping.
+  const zoom = useFocusScale(focused, 1.07);
   return (
-    <Pressable
-      ref={ref}
-      testID={`profile-${p.profileId}`}
-      accessibilityLabel={p.name}
-      hasTVPreferredFocus={preferred}
-      onFocus={() => {
-        setFocused(true);
-        onFocused?.();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.tile, {width: size + 6 * k}, focused && styles.tileFocused]}>
-      <View>
-        <View
-          style={{
-            borderRadius: 16 * k,
-            borderWidth: 3 * k,
-            borderColor: focused ? accentFor(p.name) : 'transparent',
-          }}>
-          <Avatar name={p.name} url={p.avatarUrl} size={size} radius={13 * k} />
-        </View>
-        {p.pinProtected && !p.unlocked ? (
-          <View style={[styles.lock, {right: -4 * k, bottom: -4 * k, padding: 5 * k, borderWidth: 1.5 * k}]}>
-            <Icon name="lock" size={16 * k} color="rgba(255,255,255,0.7)" />
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        testID={`profile-${p.profileId}`}
+        accessibilityLabel={p.name}
+        hasTVPreferredFocus={preferred}
+        onFocus={() => {
+          setFocused(true);
+          onFocused?.();
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={[styles.tile, {width: size + 6 * k}]}>
+        <View>
+          <View style={{borderRadius: 16 * k, borderWidth: 3 * k, borderColor: 'transparent'}}>
+            <Avatar name={p.name} url={p.avatarUrl} size={size} radius={13 * k} />
+            <FocusTint
+              on={focused}
+              inset={3 * k}
+              style={{borderRadius: 16 * k, borderWidth: 3 * k, borderColor: accentFor(p.name)}}
+            />
           </View>
-        ) : null}
-      </View>
-      <Text
-        style={[styles.name, {marginTop: 14 * k, fontSize: captionFont(L_H())}, focused && styles.nameFocused]}
-        numberOfLines={1}>
-        {p.name}
-      </Text>
-    </Pressable>
+          {p.pinProtected && !p.unlocked ? (
+            <View style={[styles.lock, {right: -4 * k, bottom: -4 * k, padding: 5 * k, borderWidth: 1.5 * k}]}>
+              <Icon name="lock" size={16 * k} color="rgba(255,255,255,0.7)" />
+            </View>
+          ) : null}
+        </View>
+        <Text
+          style={[styles.name, {marginTop: 14 * k, fontSize: captionFont(L_H())}, focused && styles.nameFocused]}
+          numberOfLines={1}>
+          {p.name}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -82,31 +89,37 @@ const AddProfileTile = forwardRef<View, {k: number; onPress: () => void; preferr
   function AddProfileTile({k, onPress, preferred, onFocused}, ref) {
     const [focused, setFocused] = useState(false);
     const size = 110 * k;
+    const zoom = useFocusScale(focused, 1.07);
     return (
-      <Pressable
-        ref={ref}
-        hasTVPreferredFocus={preferred}
-        accessibilityLabel="Aggiungi profilo"
-        onFocus={() => {
-          setFocused(true);
-          onFocused?.();
-        }}
-        onBlur={() => setFocused(false)}
-        onPress={onPress}
-        style={[styles.tile, {width: size + 6 * k}, focused && styles.tileFocused]}>
-        <View
-          style={[
-            styles.add,
-            {width: size + 6 * k, height: size + 6 * k, borderRadius: 16 * k, borderWidth: 3 * k},
-            focused && styles.addFocused,
-          ]}>
-          <Icon name="add" size={size * 0.35} color={focused ? '#fff' : 'rgba(255,255,255,0.38)'} />
-        </View>
-        <Text
-          style={[styles.addLabel, {marginTop: 14 * k, fontSize: captionFont(L_H())}, focused && styles.addLabelOn]}>
-          Aggiungi profilo
-        </Text>
-      </Pressable>
+      <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+        <Pressable
+          ref={ref}
+          hasTVPreferredFocus={preferred}
+          accessibilityLabel="Aggiungi profilo"
+          onFocus={() => {
+            setFocused(true);
+            onFocused?.();
+          }}
+          onBlur={() => {
+            setFocused(false);
+          }}
+          onPress={onPress}
+          style={[styles.tile, {width: size + 6 * k}]}>
+          <View
+            style={[styles.add, {width: size + 6 * k, height: size + 6 * k, borderRadius: 16 * k, borderWidth: 3 * k}]}>
+            <FocusTint
+              on={focused}
+              inset={3 * k}
+              style={[styles.addFocused, {borderRadius: 16 * k, borderWidth: 3 * k}]}
+            />
+            <Icon name="add" size={size * 0.35} color={focused ? '#fff' : 'rgba(255,255,255,0.38)'} />
+          </View>
+          <Text
+            style={[styles.addLabel, {marginTop: 14 * k, fontSize: captionFont(L_H())}, focused && styles.addLabelOn]}>
+            Aggiungi profilo
+          </Text>
+        </Pressable>
+      </Animated.View>
     );
   },
 );
@@ -351,7 +364,6 @@ const styles = scaledStyles({
   pinActions: {flexDirection: 'row', gap: 16, width: 360},
   pinHalf: {flex: 1, minWidth: 0},
   tile: {alignItems: 'center'},
-  tileFocused: {transform: [{scale: 1.07}]},
   name: {color: 'rgba(255,255,255,0.7)', fontWeight: '500', textAlign: 'center'},
   nameFocused: {color: '#fff', fontWeight: '700'},
   lock: {

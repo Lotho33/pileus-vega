@@ -4,7 +4,7 @@
 // (core/lowPower) keeps everything instant, as before; each motion can be
 // switched off by name (core/motion).
 
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {Animated, Easing, StyleProp, ViewStyle} from 'react-native';
 import {useLowPower} from '../core/lowPower';
 import {MotionFeature, motionOn} from '../core/motion';
@@ -41,8 +41,17 @@ export function useFocusScale(on: boolean, to: number, feature: MotionFeature = 
 }
 
 /**
+ * True inside a Presence: it already fades the whole popup in and out, so
+ * what's inside only moves (a second opacity on top made Vega compose the
+ * same screen-sized layer off-screen twice per frame).
+ */
+const InPresence = createContext(false);
+
+/**
  * Fades its children in on mount, from `dx`/`dy` away and a touch smaller
- * when `scaleFrom` is set. Starts at 0.01, not 0: a view at opacity 0
+ * when `scaleFrom` is set. `fade={false}` (and anywhere inside a Presence):
+ * the motion only, no opacity — for large views, whose opacity Vega
+ * composes off-screen. Starts at 0.01, not 0: a view at opacity 0
  * isn't reliably focusable on Vega, and what comes in takes the focus.
  */
 export function FadeIn({
@@ -54,8 +63,10 @@ export function FadeIn({
   style,
   pointerEvents,
   feature,
+  fade = true,
 }: {
   feature: MotionFeature;
+  fade?: boolean;
   children: React.ReactNode;
   dx?: number;
   dy?: number;
@@ -76,7 +87,8 @@ export function FadeIn({
     ...(dy ? [{translateY: t.interpolate({inputRange: [0, 1], outputRange: [dy, 0]})}] : []),
     ...(scaleFrom !== 1 ? [{scale: t.interpolate({inputRange: [0, 1], outputRange: [scaleFrom, 1]})}] : []),
   ];
-  const opacity = t.interpolate({inputRange: [0, 1], outputRange: [0.01, 1]});
+  const inPresence = useContext(InPresence);
+  const opacity = fade && !inPresence ? t.interpolate({inputRange: [0, 1], outputRange: [0.01, 1]}) : 1;
   return (
     <Animated.View collapsable={false} pointerEvents={pointerEvents} style={[style, {opacity, transform}]}>
       {children}
@@ -105,7 +117,13 @@ export function useLinger(on: boolean, feature: MotionFeature, ms = EXIT_MS): bo
  * 0 → 1 on mount and back to 0 when `out` turns true (for a view kept by
  * useLinger). Interpolate it for opacity and a slide.
  */
-export function useInOut(leaving: boolean, feature: MotionFeature, inMs = ENTER_MS, outMs = EXIT_MS): Animated.Value {
+export function useInOut(
+  leaving: boolean,
+  feature: MotionFeature,
+  inMs = ENTER_MS,
+  outMs = EXIT_MS,
+  easing: (x: number) => number = out,
+): Animated.Value {
   // inMs 0: already in (no entrance).
   const t = useRef(new Animated.Value(!motionOn(feature) || inMs === 0 ? 1 : 0)).current;
   // A listener makes the native driver report the value each frame while it
@@ -126,12 +144,12 @@ export function useInOut(leaving: boolean, feature: MotionFeature, inMs = ENTER_
       duration: leaving ? outMs : inMs,
       // Out decelerating too: an ease-in exit sits still for its first
       // frames and then whips away, which read as slow and abrupt at once.
-      easing: out,
+      easing,
       useNativeDriver: true,
     });
     a.start();
     return () => a.stop();
-  }, [leaving, inMs, outMs, t, feature]);
+  }, [leaving, inMs, outMs, t, feature, easing]);
   return t;
 }
 
@@ -223,6 +241,62 @@ export function FocusTint({on, style, inset = 0}: {on: boolean; style: StyleProp
   );
 }
 
+/**
+ * True inside a Presence whose child is on its way out (fading after it was
+ * removed): key handlers in it should stand down, or a key pressed during
+ * the fade still acts on — and takes focus into — what is closing.
+ */
+const Leaving = createContext(false);
+export const usePresenceLeaving = () => useContext(Leaving);
+
+/**
+ * Fades its children away while `away` is set, then calls `onDone` (the
+ * owner unmounts them then). Back to full at once if `away` clears. For
+ * panels that stay mounted where they are while they go, so nothing in
+ * them remounts and grabs the focus again (the quick search's keyboard).
+ */
+export function FadeAway({
+  away,
+  onDone,
+  children,
+  duration = POPUP_OUT_MS,
+  style,
+}: {
+  away: boolean;
+  onDone: () => void;
+  children: React.ReactNode;
+  duration?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const v = useRef(new Animated.Value(1)).current;
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    if (!away) {
+      v.stopAnimation();
+      v.setValue(1);
+      return;
+    }
+    const a = Animated.timing(v, {
+      toValue: 0,
+      duration,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true,
+    });
+    a.start(({finished}) => {
+      if (finished) {
+        done.current();
+      }
+    });
+    return () => a.stop();
+  }, [away, v, duration]);
+  return (
+    <Animated.View collapsable={false} style={[style, {opacity: v}]}>
+      {children}
+    </Animated.View>
+  );
+}
+
 /** Popups in and out. */
 export const POPUP_IN_MS = 200;
 export const POPUP_OUT_MS = 150;
@@ -288,7 +362,42 @@ export function Presence({
       collapsable={false}
       pointerEvents={live ? 'box-none' : 'none'}
       style={{position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, opacity}}>
-      {last.current}
+      <InPresence.Provider value={true}>
+        <Leaving.Provider value={!live}>{last.current}</Leaving.Provider>
+      </InPresence.Provider>
     </Animated.View>
   );
 }
+
+// ── Dialogs and pages ─────────────────────────────────────────────────
+
+/** Dialogs and popups coming in (their way out is Presence's fade). */
+export const POP_MS = 200;
+
+/**
+ * A modal's way in: the scrim fades in, the card grows in from a little
+ * smaller. Put the scrim's style (absolute fill, colour, centring) in
+ * `style` and the card as the child.
+ */
+export function PopIn({
+  style,
+  children,
+  feature = 'dialogs',
+  from = 0.94,
+}: {
+  style?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+  feature?: MotionFeature;
+  from?: number;
+}) {
+  return (
+    <FadeIn style={style} duration={POP_MS} feature={feature}>
+      <FadeIn scaleFrom={from} duration={POP_MS + 40} feature={feature} fade={false}>
+        {children}
+      </FadeIn>
+    </FadeIn>
+  );
+}
+
+/** A page inside a screen sliding in: from the right going deeper, from the left coming back. */
+export const PAGE_IN_MS = 240;

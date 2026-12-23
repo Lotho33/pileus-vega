@@ -9,7 +9,7 @@ import {StyleSheet, View} from 'react-native';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {Text} from './Text';
 import {FocusButton} from './FocusButton';
-import {Presence} from './Motion';
+import {PopIn, Presence, usePresenceLeaving} from './Motion';
 import {focusSoon} from '../core/focus';
 import {
   answerRemoteAccess,
@@ -52,9 +52,15 @@ export function RemoteAccessDialog({
     const t = setTimeout(() => answerRef.current(undefined), timeoutMs);
     return () => clearTimeout(t);
   }, [timeoutMs]);
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       answerRef.current(false);
       return true;
     });
@@ -62,7 +68,7 @@ export function RemoteAccessDialog({
   }, [keplerBack]);
 
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <Text style={styles.title}>Telecomando</Text>
         <Text style={styles.message}>{remoteAccessMessage(ask.fromLabel, ask.fromProfileName)}</Text>
@@ -71,7 +77,7 @@ export function RemoteAccessDialog({
           <FocusButton ref={refuse} label="Rifiuta" onPress={() => answer(false)} hasTVPreferredFocus />
         </View>
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 

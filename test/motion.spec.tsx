@@ -64,3 +64,16 @@ describe('motion switches', () => {
     expect(timing).toHaveBeenCalled();
   });
 });
+
+describe('hardware modesto keeps the row glide', () => {
+  afterEach(() => applyLowPower('auto'));
+
+  it('turns the rest off but not carouselGlide', () => {
+    const {motionOn} = require('../src/core/motion');
+    applyLowPower('on');
+    expect(motionOn('carouselGlide')).toBe(true);
+    expect(motionOn('screens')).toBe(false);
+    applyLowPower('off');
+    expect(motionOn('screens')).toBe(true);
+  });
+});

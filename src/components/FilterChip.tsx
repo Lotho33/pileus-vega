@@ -2,32 +2,40 @@
 // FilterChipButton): tinted when selected, accent border when focused.
 
 import React, {forwardRef, useState} from 'react';
-import {Pressable, View} from 'react-native';
+import {Animated, Pressable, View} from 'react-native';
+import {FocusTint, useFocusScale} from './Motion';
 import {Text} from './Text';
 import {Icon} from './Icon';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 
 export const FilterChip = forwardRef<
   View,
   {s: number; label: string; icon?: 'check'; selected: boolean; onPress: () => void}
 >(function FilterChip({s, label, icon, selected, onPress}, ref) {
   const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.05);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.chip,
-        {paddingHorizontal: 22 * s, paddingVertical: 10 * s, borderRadius: 40 * s, marginRight: 10 * s},
-        selected && styles.chipSelected,
-        focused && styles.chipFocused,
-      ]}>
-      {icon ? <Icon name={icon} size={24 * s} color={colors.textHigh} /> : null}
-      <Text style={[styles.chipText, {fontSize: 22 * s}]}>{label}</Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={{marginRight: 10 * s, transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={[
+          styles.chip,
+          {paddingHorizontal: 22 * s, paddingVertical: 10 * s, borderRadius: 40 * s},
+          selected && styles.chipSelected,
+        ]}>
+        <FocusTint on={focused} inset={px(2)} style={[styles.chipFocused, {borderRadius: 40 * s}]} />
+        {icon ? <Icon name={icon} size={24 * s} color={colors.textHigh} /> : null}
+        <Text style={[styles.chipText, {fontSize: 22 * s}]}>{label}</Text>
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -80,6 +88,6 @@ const styles = scaledStyles({
     borderColor: 'transparent',
   },
   chipSelected: {backgroundColor: 'rgba(124,106,247,0.25)', borderColor: colors.primary},
-  chipFocused: {borderColor: colors.primary, backgroundColor: 'rgba(255,255,255,0.14)'},
+  chipFocused: {borderWidth: 2, borderColor: colors.primary, backgroundColor: 'rgba(255,255,255,0.14)'},
   chipText: {color: colors.textHigh, fontWeight: '600'},
 });

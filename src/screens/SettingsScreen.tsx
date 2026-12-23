@@ -15,7 +15,7 @@ import {ServerPage} from '../settings/ServerPage';
 import {PluginPage, PluginsPage} from '../settings/PluginsPage';
 import {PreferencesPage} from '../settings/PreferencesPage';
 import {ProfilePage} from '../settings/ProfilePage';
-import {Page, Row, SectionHeader} from '../settings/ui';
+import {Page, PageSlot, Row, SectionHeader, SettingsGlow} from '../settings/ui';
 import {useAuth} from '../state/auth';
 import {colors, scaledStyles} from '../theme';
 
@@ -70,7 +70,7 @@ function MainPage({
       <Row
         icon="tune"
         label="Preferenze"
-        subtitle="Qualità video, riserva di riproduzione"
+        subtitle="Lingua, sottotitoli, player, hardware modesto"
         nav
         onPress={() => open({kind: 'prefs'})}
       />
@@ -113,9 +113,13 @@ export function SettingsScreen({
   const [focusToken, setFocusToken] = useState(0);
 
   const top = stack[stack.length - 1];
-  // Between its own pages: a plain switch. A dip through the curtain read as
-  // the page opening twice.
-  const push = (p: SettingsPage) => setStack(s => [...s, p]);
+  // Between its own pages: a slide (settings/ui PageSlot). A dip through the
+  // curtain read as the page opening twice.
+  const dir = useRef<-1 | 0 | 1>(0);
+  const push = (p: SettingsPage) => {
+    dir.current = 1;
+    setStack(s => [...s, p]);
+  };
   const fade = useCurtain('settingsFade', colors.bg);
   const fadeClose = fade.close;
 
@@ -126,6 +130,7 @@ export function SettingsScreen({
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       if (depth.current > 1) {
+        dir.current = -1;
         setStack(s => s.slice(0, -1));
         setFocusToken(t => t + 1);
       } else {
@@ -138,22 +143,25 @@ export function SettingsScreen({
 
   return (
     <View style={styles.root}>
+      <SettingsGlow />
       <TVFocusGuideView style={styles.fill} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-        {top.kind === 'main' ? (
-          <MainPage focusToken={focusToken} open={push} onDialog={setDialog} />
-        ) : top.kind === 'profile' ? (
-          <ProfilePage />
-        ) : top.kind === 'prefs' ? (
-          <PreferencesPage />
-        ) : top.kind === 'server' ? (
-          <ServerPage />
-        ) : top.kind === 'downloads' ? (
-          <DownloadsPage onPlay={onPlay} focusToken={refocus} />
-        ) : top.kind === 'plugins' ? (
-          <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
-        ) : (
-          <PluginPage plugin={top.plugin} />
-        )}
+        <PageSlot id={`${stack.length}:${top.kind}`} dir={dir.current}>
+          {top.kind === 'main' ? (
+            <MainPage focusToken={focusToken} open={push} onDialog={setDialog} />
+          ) : top.kind === 'profile' ? (
+            <ProfilePage />
+          ) : top.kind === 'prefs' ? (
+            <PreferencesPage />
+          ) : top.kind === 'server' ? (
+            <ServerPage />
+          ) : top.kind === 'downloads' ? (
+            <DownloadsPage onPlay={onPlay} focusToken={refocus} />
+          ) : top.kind === 'plugins' ? (
+            <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
+          ) : (
+            <PluginPage plugin={top.plugin} />
+          )}
+        </PageSlot>
         <Presence>
           {dialog === 'server' ? (
             <ConfirmDialog

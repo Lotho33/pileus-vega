@@ -12,7 +12,8 @@
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
-import {Presence} from '../components/Motion';
+import {FadeAway, Presence} from '../components/Motion';
+import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -36,6 +37,8 @@ import {SeriesLayout} from './SeriesLayout';
 
 // Focus goes back to the related card once the popup's focus trap is gone.
 const REFOCUS_AFTER_HIDE_MS = 50;
+// The page fading away on Back.
+const LEAVE_MS = 180;
 
 export function DetailsScreen({
   target,
@@ -102,13 +105,28 @@ export function DetailsScreen({
   // take Back first while they're open.
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
+  // Leaving fades the page away over what's under it (it faded in the same
+  // way), then closes it; a second Back meanwhile changes nothing.
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
+  const back = useCallback(() => {
+    if (leavingRef.current) {
+      return;
+    }
+    if (!motionOn('detailsReveal')) {
+      onBackRef.current();
+      return;
+    }
+    leavingRef.current = true;
+    setLeaving(true);
+  }, []);
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      onBackRef.current();
+      back();
       return true;
     });
     return () => sub.remove();
-  }, [keplerBack]);
+  }, [keplerBack, back]);
 
   const closePeek = useCallback(() => {
     setPeek(null);
@@ -122,7 +140,7 @@ export function DetailsScreen({
       parentId={target.mediaId}
       title={title}
       L={L}
-      onBack={onBack}
+      onBack={back}
       onOpen={onOpen}
       onPlay={onPlay}
       refocus={refocus}
@@ -144,7 +162,7 @@ export function DetailsScreen({
         cw={cw}
         refocus={refocus}
         canDownload={canDownload}
-        onBack={onBack}
+        onBack={back}
         onPlay={onPlay}
       />
     );
@@ -155,7 +173,7 @@ export function DetailsScreen({
         <Text style={styles.message}>{error}</Text>
         <View style={styles.actions}>
           <FocusButton ref={retryRef} label="Riprova" primary onPress={load} hasTVPreferredFocus />
-          <FocusButton label="Indietro" onPress={onBack} />
+          <FocusButton label="Indietro" onPress={back} />
         </View>
       </View>
     );
@@ -164,7 +182,7 @@ export function DetailsScreen({
   } else {
     const item = res.item;
     const seasons = res.series?.seasons ?? [];
-    const common = {pluginId: target.pluginId, item, L, refocus, onBack, onPlay};
+    const common = {pluginId: target.pluginId, item, L, refocus, onBack: back, onPlay};
     const layout = {
       ...common,
       cw,
@@ -182,7 +200,7 @@ export function DetailsScreen({
         <LivePopup
           pluginId={target.pluginId}
           item={item}
-          onClose={onBack}
+          onClose={back}
           onPlay={(src, all) =>
             onPlay(
               emptyRequest({
@@ -212,41 +230,43 @@ export function DetailsScreen({
   // Trapped: the home or search underneath stays mounted with its focusables.
   return (
     <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
-      <DetailsReveal>
-        {body}
-        {/* Nothing to wait for: no backdrop of the page's own. */}
-        {target.view === 'browse' ||
-        error ||
-        (res?.item && (res.item.mediaType === 'live' || (res.item.isDir && !(res.series?.seasons ?? []).length))) ? (
-          <RevealOnMount />
-        ) : null}
-      </DetailsReveal>
-      <Presence>
-        {peek ? (
-          // The home's "Dettagli" popup, so both look and work the same.
-          <MediaInfoPopup
-            pluginId={peek.open.pluginId}
-            mediaId={peek.open.mediaId}
-            title={peek.title}
-            poster={peek.image}
-            rating={peek.open.item?.rating}
-            year={peek.open.item?.year}
-            plot={peek.open.item?.extra?.plot}
-            tag={peek.rel ?? ''}
-            W={L.W}
-            H={L.H}
-            open={{
-              label: peek.open.mediaType === 'series' ? 'Episodi' : 'Vai ai dettagli',
-              icon: peek.open.mediaType === 'series' ? 'playlist' : 'info',
-              onPress: () => {
-                setPeek(null);
-                onOpen(peek);
-              },
-            }}
-            onClose={closePeek}
-          />
-        ) : null}
-      </Presence>
+      <FadeAway away={leaving} onDone={() => onBackRef.current()} duration={LEAVE_MS} style={StyleSheet.absoluteFill}>
+        <DetailsReveal>
+          {body}
+          {/* Nothing to wait for: no backdrop of the page's own. */}
+          {target.view === 'browse' ||
+          error ||
+          (res?.item && (res.item.mediaType === 'live' || (res.item.isDir && !(res.series?.seasons ?? []).length))) ? (
+            <RevealOnMount />
+          ) : null}
+        </DetailsReveal>
+        <Presence>
+          {peek ? (
+            // The home's "Dettagli" popup, so both look and work the same.
+            <MediaInfoPopup
+              pluginId={peek.open.pluginId}
+              mediaId={peek.open.mediaId}
+              title={peek.title}
+              poster={peek.image}
+              rating={peek.open.item?.rating}
+              year={peek.open.item?.year}
+              plot={peek.open.item?.extra?.plot}
+              tag={peek.rel ?? ''}
+              W={L.W}
+              H={L.H}
+              open={{
+                label: peek.open.mediaType === 'series' ? 'Episodi' : 'Vai ai dettagli',
+                icon: peek.open.mediaType === 'series' ? 'playlist' : 'info',
+                onPress: () => {
+                  setPeek(null);
+                  onOpen(peek);
+                },
+              }}
+              onClose={closePeek}
+            />
+          ) : null}
+        </Presence>
+      </FadeAway>
     </TVFocusGuideView>
   );
 }

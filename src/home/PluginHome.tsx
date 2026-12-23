@@ -71,8 +71,13 @@ const HERO_DEBOUNCE_MS = 260;
 const HERO_QUICK_MS = 120;
 const HERO_NOW = true;
 // Long enough to skip the cards a quick run of presses passes over, short
-// enough that a single press shows its picture almost at once.
-const BG_SETTLE_MS = 150;
+// enough that a single press shows its picture almost at once (150 read as
+// the backdrop lagging behind the focus).
+const BG_SETTLE_MS = 90;
+// After a held ←/→ the backdrop swaps this far into the row's brake, not at
+// its very end (it read as waiting too long): by then the row is slow and
+// a decode costs it little.
+const SETTLE_INTO_BRAKE = 0.6;
 // ↑/↓ held: the rows are skimmed. Only the row's title moves; the row,
 // its covers and the hero wait for the stop.
 // No ↑/↓ for this long while skimming (or the key let go): settle.
@@ -595,7 +600,11 @@ export function PluginHome({
     [cards, showHero, commitHero, L],
   );
 
-  const onSettle = useCallback((index: number) => showHero(cards[index], 0), [cards, showHero]);
+  // After the row's brake (showHero downloads at once, swaps then).
+  const onSettle = useCallback(
+    (index: number, afterMs: number) => showHero(cards[index], Math.round(afterMs * SETTLE_INTO_BRAKE)),
+    [cards, showHero],
+  );
 
   // ── Skimming rows with ↑/↓ held ───────────────────────────────────
   const [skimming, setSkimming] = useState(false);

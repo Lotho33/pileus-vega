@@ -4,7 +4,7 @@
 
 import React, {forwardRef, useEffect, useRef, useState} from 'react';
 import {Animated, Dimensions, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
-import {FocusTint, useFocusScale} from '../components/Motion';
+import {FadeIn, FocusTint, PAGE_IN_MS, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -125,16 +125,40 @@ export function Page({
   children: React.ReactNode;
 }) {
   useEffect(() => focusSoon(() => first.current), [first, focusToken]);
-  const {width, height} = Dimensions.get('window');
   return (
     <View style={styles.page}>
-      {/* AmbientGlowBackground: a violet glow above the middle. */}
-      <Image source={GLOW} style={[StyleSheet.absoluteFill, {width, height}]} resizeMode="stretch" />
       <View style={styles.header}>
         <Text style={styles.title}>{title}</Text>
       </View>
       <ScrollView contentContainerStyle={styles.list}>{children}</ScrollView>
     </View>
+  );
+}
+
+/**
+ * AmbientGlowBackground, a violet glow above the middle: once behind all the
+ * pages (SettingsScreen), so it stays put while they slide.
+ */
+export function SettingsGlow() {
+  const {width, height} = Dimensions.get('window');
+  return <Image source={GLOW} style={[StyleSheet.absoluteFill, {width, height}]} resizeMode="stretch" />;
+}
+
+/**
+ * The page on top of a settings stack. A new one slides in from the right
+ * (`dir` 1) or, going back, from the left (-1); 0 (the first) just shows,
+ * the screen's own curtain bringing it in. Pass the page's identity as `id`.
+ */
+export function PageSlot({id, dir, children}: {id: string; dir: -1 | 0 | 1; children: React.ReactNode}) {
+  if (dir === 0) {
+    return <View style={styles.page}>{children}</View>;
+  }
+  return (
+    // Motion only: the page's opacity would be a screen-sized layer composed
+    // off-screen on Vega (it flickered).
+    <FadeIn key={id} dx={dir * px(56)} duration={PAGE_IN_MS} feature="pageSwap" fade={false} style={styles.page}>
+      {children}
+    </FadeIn>
   );
 }
 

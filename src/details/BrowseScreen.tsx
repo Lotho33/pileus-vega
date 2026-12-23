@@ -8,6 +8,7 @@
 
 import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
 import {FlatList, Pressable, View} from 'react-native';
+import {FocusTint} from '../components/Motion';
 import {Text} from '../components/Text';
 import {FocusButton} from '../components/FocusButton';
 import {Icon} from '../components/Icon';
@@ -21,7 +22,7 @@ import {catalogCard, CardModel, OpenTarget} from '../home/model';
 import type {EpisodeNav} from '../player/episodes';
 import {emptyRequest, PlayRequest} from '../player/session';
 import {errorText} from '../state/auth';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import {BackButton} from './common';
 import {isAnimeItem, isEpisodeList} from './format';
 import {Spinner} from '../components/Spinner';
@@ -53,7 +54,9 @@ const EpisodeTile = forwardRef<
         setFocused(true);
         onFocus();
       }}
-      onBlur={() => setFocused(false)}
+      onBlur={() => {
+        setFocused(false);
+      }}
       onPress={onPress}
       style={[
         styles.tile,
@@ -62,8 +65,8 @@ const EpisodeTile = forwardRef<
           marginBottom: Math.round(height * 0.07),
           paddingHorizontal: height * 0.26,
         },
-        focused && styles.tileOn,
       ]}>
+      <FocusTint on={focused} inset={px(2)} style={styles.tileOn} />
       <Text style={[styles.tileNum, {width: height * 0.8, fontSize: height * 0.36}, focused && styles.textOn]}>
         {item.episodeNumber > 0 ? item.episodeNumber : '—'}
       </Text>
@@ -316,7 +319,12 @@ const styles = scaledStyles({
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  tileOn: {backgroundColor: 'rgba(255,255,255,0.1)', borderColor: 'rgba(255,255,255,0.54)'},
+  tileOn: {
+    borderRadius: 16,
+    borderWidth: 2,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.54)',
+  },
   tileNum: {color: 'rgba(255,255,255,0.38)', fontWeight: '700'},
   tileTitle: {flex: 1, color: 'rgba(255,255,255,0.7)', fontWeight: '600'},
   textOn: {color: '#fff'},

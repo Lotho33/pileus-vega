@@ -5,8 +5,9 @@
 // home has no "La mia lista" row. The calendar's plugin chips narrow it to
 // one plugin (remembered per profile), in the side menu's order.
 
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
+import {useCurtain} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -91,16 +92,20 @@ export function MyListScreen({
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // In and out through a curtain in the page colour (as settings).
+  const curtain = useCurtain('screens', '#000');
+  const closeCurtain = curtain.close;
+  const leave = useCallback(() => closeCurtain(() => onCloseRef.current()), [closeCurtain]);
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       if (covered) {
         return false;
       }
-      onCloseRef.current();
+      leave();
       return true;
     });
     return () => sub.remove();
-  }, [covered, keplerBack]);
+  }, [covered, keplerBack, leave]);
 
   // Focus: the first title on open, the one that was open when a page on
   // top closes (a removed one falls back to its neighbour).
@@ -141,7 +146,7 @@ export function MyListScreen({
   return (
     <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
       <View style={[styles.header, {paddingHorizontal: hPad, paddingTop: vPad, marginBottom: H * 0.014}]}>
-        <SquareBackButton s={s} onPress={onClose} />
+        <SquareBackButton s={s} onPress={leave} />
         <Text style={[styles.heading, {fontSize: H * 0.026, marginLeft: W * 0.01}]} numberOfLines={1}>
           La mia lista
         </Text>
@@ -162,7 +167,7 @@ export function MyListScreen({
             Tieni premuto OK su un film o una serie, o usa «La mia lista» nella sua pagina, per salvarlo qui.
           </Text>
           <View style={styles.actions}>
-            <FocusButton ref={backRef} label="Indietro" onPress={onClose} />
+            <FocusButton ref={backRef} label="Indietro" onPress={leave} />
           </View>
         </View>
       ) : (
@@ -182,6 +187,7 @@ export function MyListScreen({
           />
         </View>
       )}
+      {curtain.curtain}
     </TVFocusGuideView>
   );
 }

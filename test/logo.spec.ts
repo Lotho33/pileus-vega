@@ -13,7 +13,8 @@ const meta = (m: Partial<LogoMeta>) => LogoMeta.fromPartial({width: 300, height:
 describe('logo halo (smart_logo.dart)', () => {
   it('on the dark theme follows the server hint', () => {
     expect(logoHaloFor('l.png', meta({halo: 'light'})).kind).toBe('light');
-    expect(logoHaloFor('l.png', meta({halo: ''})).kind).toBe('none');
+    // Any other logo: a soft dark shadow, for bright fanart behind it.
+    expect(logoHaloFor('l.png', meta({halo: ''})).kind).toBe('dark');
   });
 
   it('on a light background decides from the luminance', () => {
@@ -29,7 +30,7 @@ describe('logo halo (smart_logo.dart)', () => {
 
   it('without measurements uses the legacy dark flag', () => {
     expect(logoHaloFor('l.png|800|200|1', undefined).kind).toBe('light');
-    expect(logoHaloFor('l.png|800|200|0', undefined).kind).toBe('none');
+    expect(logoHaloFor('l.png|800|200|0', undefined).kind).toBe('dark');
     expect(logoHaloFor('l.png|800|200|1', undefined, 0.9).kind).toBe('none');
     // An all-zero message is "not measured".
     expect(logoHaloFor('l.png|800|200|1', LogoMeta.fromPartial({})).kind).toBe('light');

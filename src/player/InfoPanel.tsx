@@ -6,6 +6,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
+import {FadeIn} from '../components/Motion';
 import {Text} from '../components/Text';
 import {colors, scaledStyles} from '../theme';
 import type {PlayerInfo} from './playerInfo';
@@ -52,7 +53,13 @@ export function InfoPanel({
   });
 
   return (
-    <View style={[styles.panel, {width: width * 0.38}]} pointerEvents="box-none">
+    // Slides in from the right edge (its way out is the player's Presence fade).
+    <FadeIn
+      dx={width * 0.05}
+      duration={240}
+      feature="player"
+      style={[styles.panel, {width: width * 0.38}]}
+      pointerEvents="box-none">
       <ScrollView
         ref={scroll}
         focusable={false}
@@ -84,7 +91,7 @@ export function InfoPanel({
         {loading ? <Text style={styles.hint}>Carico altri dettagli…</Text> : null}
         <Text style={styles.hint}>↑↓ scorri · OK o Indietro per chiudere</Text>
       </ScrollView>
-    </View>
+    </FadeIn>
   );
 }
 

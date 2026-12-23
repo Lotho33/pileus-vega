@@ -165,7 +165,8 @@ const EpisodeRow = memo(
             onBlur();
           }}
           onPress={onPress}
-          style={[styles.ep, {height: height - 6}, rowGap.ep, focused && styles.epFocused]}>
+          style={[styles.ep, {height: height - 6}, rowGap.ep]}>
+          <FocusTint on={focused} inset={px(2)} style={styles.epFocused} />
           <Text
             style={[
               styles.epNum,
@@ -913,7 +914,7 @@ const styles = scaledStyles({
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  epFocused: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.13)'},
+  epFocused: {borderRadius: 10, borderWidth: 2, borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.13)'},
   epNum: {color: colors.textLow, fontWeight: '700'},
   epBody: {flex: 1, marginLeft: 12, justifyContent: 'center'},
   epTitle: {color: 'rgba(242,242,240,0.85)', fontWeight: '600'},

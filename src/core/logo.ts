@@ -40,12 +40,7 @@ function fitLogo(srcW: number, srcH: number, targetW: number, maxH: number, maxW
   return {w, h};
 }
 
-export function logoRenderSize(
-  encoded: string,
-  targetW: number,
-  maxH: number,
-  maxW: number,
-): {w: number; h: number} {
+export function logoRenderSize(encoded: string, targetW: number, maxH: number, maxW: number): {w: number; h: number} {
   const parts = encoded.split('|');
   let srcW = 0;
   let srcH = 0;
@@ -81,6 +76,10 @@ export function logoMeasured(m: LogoMeta | undefined | null): m is LogoMeta {
  * Which halo the logo needs on a background of `backgroundLuminance`. With
  * no measurements the legacy dark flag of the URL decides (it only matters
  * on a dark background).
+ *
+ * On the dark theme every other logo gets a soft dark shadow: what's behind
+ * it is a fanart, not the theme, and a white or coloured logo vanished over
+ * a bright sky or a lit face. A dark logo keeps its light halo.
  */
 export function logoHaloFor(
   encoded: string,
@@ -89,16 +88,15 @@ export function logoHaloFor(
 ): LogoHalo {
   const onLight = backgroundLuminance > 0.5;
   if (!logoMeasured(meta)) {
-    return {kind: !onLight && logoDark(encoded) ? 'light' : 'none', strong: false};
+    if (onLight) {
+      return {kind: 'none', strong: false};
+    }
+    return {kind: logoDark(encoded) ? 'light' : 'dark', strong: false};
   }
-  const kind: HaloKind = onLight
-    ? meta.lumMid > 0.6 || meta.lightShare >= 0.35
-      ? 'dark'
-      : 'none'
-    : meta.halo === 'light'
-    ? 'light'
-    : 'none';
-  return {kind, strong: meta.coverage < 0.2};
+  if (onLight) {
+    return {kind: meta.lumMid > 0.6 || meta.lightShare >= 0.35 ? 'dark' : 'none', strong: meta.coverage < 0.2};
+  }
+  return {kind: meta.halo === 'light' ? 'light' : 'dark', strong: meta.coverage < 0.2};
 }
 
 /** Draw size: the measured proportions, else the URL suffix's, else 3:1. */
@@ -112,6 +110,20 @@ export function logoDisplaySize(
     return fitLogo(meta.width, meta.height, maxW, maxH, maxW);
   }
   return logoRenderSize(encoded, maxW, maxH, maxW);
+}
+
+/**
+ * The halo as a CSS filter (web build): one blurred drop shadow under the
+ * logo's own shape, drawn once by the browser — cheap enough for the 2018
+ * TVs that skip every other effect.
+ */
+export function haloCssFilter(halo: LogoHalo): string | undefined {
+  if (halo.kind === 'none') {
+    return undefined;
+  }
+  return halo.kind === 'light'
+    ? `drop-shadow(0 0 ${halo.strong ? 2 : 3}px rgba(244,244,246,${halo.strong ? 0.95 : 0.85}))`
+    : 'drop-shadow(0 0 4px rgba(0,0,0,0.85))';
 }
 
 /**

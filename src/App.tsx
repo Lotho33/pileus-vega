@@ -1,7 +1,9 @@
 import React, {useState} from 'react';
+import {StyleSheet, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import * as perf from './core/perf';
 import {loadDevicePrefs} from './core/devicePrefs';
+import {loadScreenInset, useScreenInset} from './core/screenInset';
 import {AuthProvider, useAuth} from './state/auth';
 import {ConnectScreen} from './screens/ConnectScreen';
 import {HomeScreen} from './screens/HomeScreen';
@@ -48,12 +50,35 @@ function SafeRoot() {
 
 // "Hardware modesto" is a device setting: read before the home draws.
 loadDevicePrefs().catch(() => {});
+loadScreenInset().catch(() => {});
+
+/**
+ * "Margine schermo" (core/screenInset): the whole app drawn smaller and
+ * centred, so a TV that crops its edges doesn't cut the interface. A scale
+ * of this one view — the layout inside never changes — and none at all at
+ * 0%. Always the same two views, so changing it never remounts the app.
+ */
+function InsetRoot({children}: {children: React.ReactNode}) {
+  const pct = useScreenInset();
+  return (
+    <View style={styles.frame}>
+      <View style={[styles.fill, pct ? {transform: [{scale: 1 - (2 * pct) / 100}]} : null]}>{children}</View>
+    </View>
+  );
+}
 
 export const App = () => (
-  <AuthProvider>
-    <SafeRoot />
-    {/* A phone on another profile asking for the remote: above every screen. */}
-    <RemoteAccessHost />
-    <GlobalErrorPanel />
-  </AuthProvider>
+  <InsetRoot>
+    <AuthProvider>
+      <SafeRoot />
+      {/* A phone on another profile asking for the remote: above every screen. */}
+      <RemoteAccessHost />
+      <GlobalErrorPanel />
+    </AuthProvider>
+  </InsetRoot>
 );
+
+const styles = StyleSheet.create({
+  frame: {flex: 1, backgroundColor: '#000', overflow: 'hidden'},
+  fill: {flex: 1},
+});

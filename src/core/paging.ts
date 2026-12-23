@@ -26,8 +26,14 @@ export interface PageState {
 export const showsMoreSlot = (s: PageState, cap?: number) => s.hasMore && (cap === undefined || s.count < cap);
 
 /** Focus reached card `index`: ask for the next page now? */
-export const shouldLoadMore = (s: PageState, index: number, cap?: number) =>
-  showsMoreSlot(s, cap) && !s.loading && !s.failed && index >= s.count - LOAD_AHEAD_ITEMS;
+export const shouldLoadMore = (s: PageState, index: number, cap?: number, ahead = LOAD_AHEAD_ITEMS) =>
+  showsMoreSlot(s, cap) && !s.loading && !s.failed && index >= s.count - ahead;
+
+/**
+ * With ←/→ held the focus covers ~5 cards a second: ask this far ahead
+ * instead, so a slow page is in before the row reaches its end.
+ */
+export const LOAD_AHEAD_HELD_ITEMS = 2 * LOAD_AHEAD_ITEMS;
 
 /**
  * A row this short shows its loading card from the start: fill it right away

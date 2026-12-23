@@ -4,7 +4,8 @@
 // closes the dialog.
 
 import React, {useEffect, useRef, useState} from 'react';
-import {Pressable, View} from 'react-native';
+import {Animated, Pressable, View} from 'react-native';
+import {FocusTint, PopIn, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -23,24 +24,32 @@ const ReorderRow = React.forwardRef<
   {label: string; index: number; grabbed: boolean; focusable: boolean; onFocus: () => void; onPress: () => void}
 >(function ReorderRow({label, index, grabbed, focusable, onFocus, onPress}, ref) {
   const [focused, setFocused] = useState(false);
+  // Grabbed, the row lifts (eased, not snapped) and takes the grab colour.
+  const zoom = useFocusScale(grabbed, 1.03);
   return (
-    <Pressable
-      ref={ref}
-      focusable={focusable}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.row, focused && styles.rowFocused, grabbed && styles.rowGrabbed]}>
-      <Text style={styles.index}>{index + 1}</Text>
-      <Text style={[styles.label, (focused || grabbed) && styles.labelOn]} numberOfLines={1}>
-        {label}
-      </Text>
-      {grabbed ? <Icon name="arrowUp" size={px(28)} color={GRAB} /> : null}
-      {grabbed ? <Icon name="arrowDown" size={px(28)} color={GRAB} /> : null}
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        focusable={focusable}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={styles.row}>
+        <FocusTint on={focused && !grabbed} inset={px(2)} style={styles.rowFocused} />
+        <FocusTint on={grabbed} inset={px(2)} style={styles.rowGrabbed} />
+        <Text style={styles.index}>{index + 1}</Text>
+        <Text style={[styles.label, (focused || grabbed) && styles.labelOn]} numberOfLines={1}>
+          {label}
+        </Text>
+        {grabbed ? <Icon name="arrowUp" size={px(28)} color={GRAB} /> : null}
+        {grabbed ? <Icon name="arrowDown" size={px(28)} color={GRAB} /> : null}
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -121,7 +130,7 @@ export function ReorderDialog({
   };
 
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <Text style={styles.title}>Riordina plugin</Text>
         <Text style={[styles.hint, grabbed && styles.hintGrabbed]}>
@@ -155,7 +164,7 @@ export function ReorderDialog({
           </View>
         ) : null}
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 
@@ -194,8 +203,8 @@ const styles = scaledStyles({
     borderColor: 'transparent',
     backgroundColor: colors.surface2,
   },
-  rowFocused: {borderColor: colors.primary},
-  rowGrabbed: {borderColor: GRAB, backgroundColor: 'rgba(79,195,247,0.15)', transform: [{scale: 1.03}]},
+  rowFocused: {borderRadius: 12, borderWidth: 2, borderColor: colors.primary},
+  rowGrabbed: {borderRadius: 12, borderWidth: 2, borderColor: GRAB, backgroundColor: 'rgba(79,195,247,0.15)'},
   index: {color: colors.textLow, fontSize: 24, width: 40},
   label: {flex: 1, color: colors.textMid, fontSize: 28},
   labelOn: {color: colors.textHigh, fontWeight: '600'},

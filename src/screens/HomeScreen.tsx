@@ -30,6 +30,7 @@ import {CalendarScreen} from '../home/CalendarScreen';
 import {MyListScreen} from '../home/MyListScreen';
 import {PluginHome} from '../home/PluginHome';
 import type {CardModel, OpenTarget} from '../home/model';
+import {SLIDE} from '../components/SlideIn';
 import {NAV_IN_MS, NAV_OUT_MS, PluginNav, prefetchPluginIcons} from '../home/PluginNav';
 import {QuickSearch} from '../home/QuickSearch';
 import {errorText, useAuth} from '../state/auth';
@@ -820,6 +821,7 @@ const styles = scaledStyles({
 
 /** The nav's scrim, fading with the panel. */
 function NavScrim({leaving, instant}: {leaving: boolean; instant: boolean}) {
-  const t = useInOut(leaving, 'navSlide', instant ? 0 : NAV_IN_MS, NAV_OUT_MS);
+  // Same curve as the panel (SlideIn), so the two move together.
+  const t = useInOut(leaving, 'navSlide', instant ? 0 : NAV_IN_MS, NAV_OUT_MS, SLIDE);
   return <Animated.View collapsable={false} style={[styles.scrim, {opacity: t}]} pointerEvents="none" />;
 }

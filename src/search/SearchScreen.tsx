@@ -5,7 +5,8 @@
 // Opened from quick search's filters button with the query typed so far.
 
 import React, {forwardRef, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Pressable, StyleSheet, useWindowDimensions, View} from 'react-native';
+import {Animated, Pressable, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {FocusTint, Presence, useCurtain, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -59,57 +60,65 @@ const SquareButton = forwardRef<
   }
 >(function SquareButton({icon, size, label, badge, busy, dim, onFocus, onBlur, onPress}, ref) {
   const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.08);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={label}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => {
-        setFocused(false);
-        onBlur?.();
-      }}
-      onPress={onPress}
-      style={[styles.square, {width: size, height: size}, focused && styles.squareFocused, dim && styles.dim]}>
-      {busy ? (
-        <Spinner />
-      ) : (
-        <Icon name={icon} size={size * 0.46} color={focused ? colors.textHigh : 'rgba(242,242,240,0.7)'} />
-      )}
-      {badge ? (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge}</Text>
-        </View>
-      ) : null}
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onBlur?.();
+        }}
+        onPress={onPress}
+        style={[styles.square, {width: size, height: size}, dim && styles.dim]}>
+        <FocusTint on={focused} inset={px(1)} style={styles.squareFocused} />
+        {busy ? (
+          <Spinner />
+        ) : (
+          <Icon name={icon} size={size * 0.46} color={focused ? colors.textHigh : 'rgba(242,242,240,0.7)'} />
+        )}
+        {badge ? (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{badge}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 });
 
 const ActiveChip = forwardRef<View, {label: string; onFocus: () => void; onBlur: () => void; onRemove: () => void}>(
   function ActiveChip({label, onFocus, onBlur, onRemove}, ref) {
     const [focused, setFocused] = useState(false);
+    const zoom = useFocusScale(focused, 1.05);
     return (
       // ↑/↓ are the screen's (view.dart: ↑ filter button, ↓ keyboard); ←/→
       // between chips stay native.
       <TVFocusGuideView trapFocusUp trapFocusDown>
-        <Pressable
-          ref={ref}
-          accessibilityLabel={`Rimuovi ${label}`}
-          onFocus={() => {
-            setFocused(true);
-            onFocus();
-          }}
-          onBlur={() => {
-            setFocused(false);
-            onBlur();
-          }}
-          onPress={onRemove}
-          style={[styles.activeChip, focused && styles.activeChipFocused]}>
-          <Text style={styles.activeChipText}>{label}</Text>
-          <Icon name="close" size={px(20)} color={colors.textMid} />
-        </Pressable>
+        <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+          <Pressable
+            ref={ref}
+            accessibilityLabel={`Rimuovi ${label}`}
+            onFocus={() => {
+              setFocused(true);
+              onFocus();
+            }}
+            onBlur={() => {
+              setFocused(false);
+              onBlur();
+            }}
+            onPress={onRemove}
+            style={styles.activeChip}>
+            <FocusTint on={focused} inset={px(2)} style={styles.activeChipFocused} />
+            <Text style={styles.activeChipText}>{label}</Text>
+            <Icon name="close" size={px(20)} color={colors.textMid} />
+          </Pressable>
+        </Animated.View>
       </TVFocusGuideView>
     );
   },
@@ -309,6 +318,12 @@ export function SearchScreen({
     }
   };
 
+  // In and out through a curtain in the page colour (as settings).
+  const curtain = useCurtain('screens', '#0D0D1A');
+  const closeCurtain = curtain.close;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const leave = useCallback(() => closeCurtain(() => onCloseRef.current()), [closeCurtain]);
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       if (covered) {
@@ -317,12 +332,12 @@ export function SearchScreen({
       if (panelOpen) {
         closePanel();
       } else {
-        onClose();
+        leave();
       }
       return true;
     });
     return () => sub.remove();
-  }, [covered, panelOpen, closePanel, onClose, keplerBack]);
+  }, [covered, panelOpen, closePanel, leave, keplerBack]);
 
   const gate = useFocusGate(panelOpen || covered);
 
@@ -404,7 +419,7 @@ export function SearchScreen({
           },
         ]}>
         <View style={[styles.headerRow, {gap: W * 0.006}]}>
-          <SquareButton icon="back" size={barH} label="Indietro" onFocus={onHeaderFocus} onPress={onClose} />
+          <SquareButton icon="back" size={barH} label="Indietro" onFocus={onHeaderFocus} onPress={leave} />
           <View style={[styles.bar, {height: barH, paddingHorizontal: barH * 0.22}]}>
             <Icon name="search" size={barH * 0.4} color="rgba(255,255,255,0.4)" />
             <Text
@@ -543,16 +558,19 @@ export function SearchScreen({
         )}
       </View>
 
-      {panelOpen ? (
-        <FilterPanel
-          filters={filters}
-          active={active}
-          width={Math.min(560, Math.max(360, W * 0.32))}
-          onApply={(id, v) => setActive(a => setFilter(a, id, v))}
-          onReset={() => setActive({})}
-          onClose={closePanel}
-        />
-      ) : null}
+      <Presence feature="dialogs">
+        {panelOpen ? (
+          <FilterPanel
+            filters={filters}
+            active={active}
+            width={Math.min(560, Math.max(360, W * 0.32))}
+            onApply={(id, v) => setActive(a => setFilter(a, id, v))}
+            onReset={() => setActive({})}
+            onClose={closePanel}
+          />
+        ) : null}
+      </Presence>
+      {curtain.curtain}
     </View>
   );
 }
@@ -581,7 +599,7 @@ const styles = scaledStyles({
     borderColor: 'rgba(242,242,240,0.12)',
     backgroundColor: '#1E1E2E',
   },
-  squareFocused: {borderColor: colors.primary, borderWidth: 2},
+  squareFocused: {borderRadius: 10, borderColor: colors.primary, borderWidth: 2},
   dim: {opacity: 0.45},
   badge: {
     position: 'absolute',
@@ -609,7 +627,7 @@ const styles = scaledStyles({
     borderColor: 'rgba(124,106,247,0.6)',
     backgroundColor: 'rgba(124,106,247,0.2)',
   },
-  activeChipFocused: {borderColor: colors.textHigh},
+  activeChipFocused: {borderRadius: 20, borderWidth: 2, borderColor: colors.textHigh},
   activeChipText: {color: colors.textHigh, fontSize: 18},
   results: {flex: 1},
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12},

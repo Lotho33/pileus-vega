@@ -7,6 +7,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FocusTint, PopIn} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import {Gradient} from '../components/Gradient';
@@ -18,7 +19,7 @@ import {episodeKindLabel} from '../core/episodeKind';
 import {backdropSrc} from '../core/images';
 import {MetaWithKind} from '../components/MetaWithKind';
 import type {ContinueWatchingItem, EpisodeDetails, EpisodeInfo} from '../gen/media';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import {DownloadChip, SourceButtons, useSources} from './Sources';
 
 function fmtDate(d: string): string {
@@ -110,7 +111,7 @@ export function EpisodePopup({
   );
 
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, {width: maxW, maxHeight: maxH, borderRadius: 16 * u}]}
         trapFocusLeft
@@ -194,15 +195,12 @@ export function EpisodePopup({
           onFocus={() => setCloseFocused(true)}
           onBlur={() => setCloseFocused(false)}
           onPress={onClose}
-          style={[
-            styles.close,
-            {top: 12 * u, right: 12 * u, width: closeD, height: closeD, borderRadius: closeD / 2},
-            closeFocused && styles.closeFocused,
-          ]}>
+          style={[styles.close, {top: 12 * u, right: 12 * u, width: closeD, height: closeD, borderRadius: closeD / 2}]}>
+          <FocusTint on={closeFocused} inset={px(2)} style={[styles.closeFocused, {borderRadius: closeD / 2}]} />
           <Icon name="close" size={closeD * 0.55} color={closeFocused ? colors.textHigh : colors.textMid} />
         </Pressable>
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 
@@ -235,5 +233,5 @@ const styles = scaledStyles({
     borderColor: 'transparent',
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
-  closeFocused: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.35)'},
+  closeFocused: {borderWidth: 2, borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.35)'},
 });

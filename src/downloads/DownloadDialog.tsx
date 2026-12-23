@@ -8,6 +8,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {ScrollView, View} from 'react-native';
+import {PopIn, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -44,6 +45,9 @@ export function DownloadDialog({
   batch?: BatchGroup[];
   onClose: (message?: string) => void;
 }) {
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   const first = useRef<View>(null);
   const [srcIdx, setSrcIdx] = useState(0);
@@ -63,6 +67,9 @@ export function DownloadDialog({
   closeRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       closeRef.current();
       return true;
     });
@@ -214,7 +221,7 @@ export function DownloadDialog({
   };
 
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <Text style={styles.title} numberOfLines={1}>
           Scarica · {meta.seriesTitle ? `${meta.seriesTitle} · ${meta.title}` : meta.title}
@@ -304,7 +311,7 @@ export function DownloadDialog({
           ) : null}
         </View>
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 

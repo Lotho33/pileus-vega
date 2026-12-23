@@ -5,6 +5,7 @@
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {View} from 'react-native';
+import {PopIn} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -45,7 +46,7 @@ function ActionDialog({
     return () => sub.remove();
   }, [keplerBack, onClose]);
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <Text style={styles.title} numberOfLines={2}>
           {info.seriesTitle ? `${info.seriesTitle} · ${info.title}` : info.title}
@@ -62,7 +63,7 @@ function ActionDialog({
           <FocusButton label="Chiudi" onPress={onClose} />
         </View>
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 

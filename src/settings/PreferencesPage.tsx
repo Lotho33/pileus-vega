@@ -18,6 +18,7 @@ import {
 } from '../core/devicePrefs';
 import {mycelium} from '../core/api';
 import {autoLowPower, LowPowerSetting} from '../core/lowPower';
+import {INSET_OPTIONS, InsetSetting, insetLabel, saveScreenInset, screenInsetSetting} from '../core/screenInset';
 import {
   argbToCss,
   parseSubtitleStyle,
@@ -111,6 +112,14 @@ export function PreferencesPage() {
   useEffect(() => {
     loadDevicePrefs().then(setPrefs);
   }, []);
+
+  const [inset, setInset] = useState<InsetSetting>(screenInsetSetting);
+  const stepInset = (dir: -1 | 1) => {
+    const n = INSET_OPTIONS.length;
+    const next = INSET_OPTIONS[(INSET_OPTIONS.indexOf(inset) + dir + n) % n];
+    setInset(next);
+    saveScreenInset(next);
+  };
 
   const update = (p: DevicePrefs) => {
     setPrefs(p);
@@ -206,6 +215,13 @@ export function PreferencesPage() {
             }}
           />
           <Note text="Automatico lo attiva sui televisori più lenti. Vale per questo dispositivo, subito." />
+          <StepperRow
+            label="Margine schermo"
+            subtitle="Rimpicciolisce l'interfaccia se il televisore ne taglia i bordi"
+            value={insetLabel(inset)}
+            onStep={stepInset}
+          />
+          <Note text="Automatico lascia un margine con l'uscita 4K, dove molti televisori tagliano i bordi. Vale per questo dispositivo, subito." />
         </>
       ) : null}
     </Page>

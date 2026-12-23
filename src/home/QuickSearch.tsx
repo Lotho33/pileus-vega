@@ -7,7 +7,7 @@
 
 import {attachRemoteText, detachRemoteText} from '../core/remote';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {FlatList, Pressable, View} from 'react-native';
+import {Animated, FlatList, Pressable, View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -15,11 +15,12 @@ import {OnScreenKeyboard} from '../components/OnScreenKeyboard';
 import {mycelium} from '../core/api';
 import {RecentSearchRecorder, recentSearches} from '../core/recentSearches';
 import type {PluginInfo} from '../gen/media';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import {LandscapeCard, PosterCard} from './Cards';
 import type {HomeLayout} from './layout';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
-import {FadeIn} from '../components/Motion';
+import {FadeAway, FadeIn, FocusTint, useFocusScale} from '../components/Motion';
+import {motionOn} from '../core/motion';
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
@@ -40,15 +41,23 @@ function SquareButton({
   onPress: () => void;
 }) {
   const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.08);
   return (
-    <Pressable
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.square, {width: size, height: size}, focused && styles.squareFocused]}>
-      <Icon name={icon} size={size * 0.44} color="rgba(242,242,240,0.7)" />
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={[styles.square, {width: size, height: size}]}>
+        <FocusTint on={focused} inset={px(1)} style={styles.squareFocused} />
+        <Icon name={icon} size={size * 0.44} color="rgba(242,242,240,0.7)" />
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -56,16 +65,24 @@ function SquareButton({
 function SeeAllButton({label, fontSize, onPress}: {label: string; fontSize: number; onPress: () => void}) {
   const [focused, setFocused] = useState(false);
   const color = focused ? colors.textHigh : 'rgba(242,242,240,0.6)';
+  const zoom = useFocusScale(focused, 1.05);
   return (
-    <Pressable
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.seeAll, focused && styles.seeAllOn]}>
-      <Icon name="grid" size={fontSize * 1.2} color={focused ? colors.textHigh : 'rgba(255,255,255,0.54)'} />
-      <Text style={{fontSize, color}}>{label}</Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={{alignSelf: 'center', transform: [{scale: zoom}]}}>
+      <Pressable
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={styles.seeAll}>
+        <FocusTint on={focused} inset={px(2)} style={styles.seeAllOn} />
+        <Icon name="grid" size={fontSize * 1.2} color={focused ? colors.textHigh : 'rgba(255,255,255,0.54)'} />
+        <Text style={{fontSize, color}}>{label}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -157,24 +174,31 @@ function RecentChip({
   onPress: () => void;
 }) {
   const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.05);
   return (
-    <Pressable
-      accessibilityLabel={label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.chip,
-        {paddingHorizontal: fontSize * 0.8, paddingVertical: fontSize * 0.4, gap: fontSize * 0.4},
-        focused && styles.chipOn,
-      ]}>
-      <Icon name={icon} size={fontSize * 1.2} color={focused ? colors.textHigh : 'rgba(255,255,255,0.54)'} />
-      <Text
-        style={{fontSize, color: focused ? colors.textHigh : dim ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.8)'}}
-        numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        accessibilityLabel={label}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={[
+          styles.chip,
+          {paddingHorizontal: fontSize * 0.8, paddingVertical: fontSize * 0.4, gap: fontSize * 0.4},
+        ]}>
+        <FocusTint on={focused} inset={px(2)} style={styles.chipOn} />
+        <Icon name={icon} size={fontSize * 1.2} color={focused ? colors.textHigh : 'rgba(255,255,255,0.54)'} />
+        <Text
+          style={{fontSize, color: focused ? colors.textHigh : dim ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.8)'}}
+          numberOfLines={1}>
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -223,6 +247,13 @@ export function QuickSearch({
   onRemoteOpen?: () => void;
 }) {
   const [query, setQuery] = useState('');
+  // Closing: the panel still on screen, fading away (see FadeAway).
+  const [leaving, setLeaving] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    setLeaving(!open && motionOn('quickSearch'));
+  }
   // Text typed on a phone (core/remote.ts): it replaces the query and opens
   // the search, as if typed on the on-screen keyboard.
   const remoteOpen = useRef(onRemoteOpen);
@@ -259,15 +290,16 @@ export function QuickSearch({
   const expandedW = Math.round(Math.min(Math.min(1200, Math.max(700, L.W * 0.6)), L.W - L.hPad * 2));
   const innerW = expandedW - pad * 2;
 
-  // Closing forgets the query, like _dismiss() in the Flutter app.
+  // Closing forgets the query, like _dismiss() in the Flutter app — once
+  // the panel has faded away, so it doesn't empty while still in view.
   useEffect(() => {
-    if (!open) {
+    if (!open && !leaving) {
       seq.current++;
       setQuery('');
       setResults(null);
       setPending(false);
     }
-  }, [open]);
+  }, [open, leaving]);
 
   useEffect(() => {
     const q = query.trim();
@@ -325,19 +357,19 @@ export function QuickSearch({
   // The outline is a fill one pixel larger behind the bar, not a border:
   // Vega drew a border inset from the background, whose corners then poked
   // out past the rounded outline.
-  const bar = (
-    <View style={[styles.barOutline, open && styles.barOutlineOpen]}>
-      <View style={[styles.bar, open && styles.barOpen, {height: barH - 2, paddingHorizontal: barH * 0.28}]}>
-        <Icon name="search" size={barH * 0.42} color={open ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.85)'} />
+  const barView = (isOpen: boolean) => (
+    <View style={[styles.barOutline, isOpen && styles.barOutlineOpen]}>
+      <View style={[styles.bar, isOpen && styles.barOpen, {height: barH - 2, paddingHorizontal: barH * 0.28}]}>
+        <Icon name="search" size={barH * 0.42} color={isOpen ? 'rgba(242,242,240,0.5)' : 'rgba(242,242,240,0.85)'} />
         <Text
           style={[
             styles.barText,
-            !query && (open ? styles.barPlaceholder : styles.barPlaceholderClosed),
+            !query && (isOpen ? styles.barPlaceholder : styles.barPlaceholderClosed),
             {fontSize: barH * 0.32, marginLeft: barH * 0.2},
           ]}
           numberOfLines={1}>
           {query || `Cerca in ${label}…`}
-          {open ? <Text style={styles.caret}>|</Text> : null}
+          {isOpen ? <Text style={styles.caret}>|</Text> : null}
         </Text>
       </View>
     </View>
@@ -345,78 +377,89 @@ export function QuickSearch({
 
   return (
     <View style={[styles.anchor, {top: L.H * (22 / 1080)}]} pointerEvents="box-none">
-      {!open ? (
-        <View style={{width: collapsedW}}>{bar}</View>
-      ) : (
-        // Opens out of the bar: a short fade, dropping in a touch.
-        <FadeIn dy={-L.H * 0.012} scaleFrom={0.97} duration={200} feature="quickSearch">
-          <TVFocusGuideView
-            style={[styles.panel, {width: expandedW, padding: pad}]}
-            trapFocusLeft
-            trapFocusRight
-            trapFocusUp
-            trapFocusDown>
-            <View style={[styles.barRow, {gap: barH * 0.16}]}>
-              <View style={styles.flex}>{bar}</View>
-              <SquareButton icon="tune" label="Ricerca completa" size={barH} onPress={openFull} />
-              <SquareButton icon="close" label="Chiudi ricerca" size={barH} onPress={onClose} />
-            </View>
-            <View style={{marginTop: L.H * (15 / 1080)}}>
-              <OnScreenKeyboard
-                value={query}
-                onChange={setQuery}
-                layout="search"
-                showEnter={false}
-                maxLength={80}
-                width={innerW}
-                keyHeight={L.H * (46 / 1080)}
-                takeFocus
-                focusToken={kbFocus}
-              />
-            </View>
-            <View style={{marginTop: L.H * (19.4 / 1080)}}>
-              {/* No spinner: while a new query runs the previous results stay,
-                  slightly dimmed, and are replaced when the new ones land. */}
-              {pending && !(results && results.length) ? null : results && results.length ? (
-                <View style={pending ? styles.stale : null}>
-                  <Results cards={results} variant={variant} width={innerW} maxCardH={L.H * 0.3} onOpen={openItem} />
-                  {/* ←/→ stay put here (they used to jump back up into the row). */}
-                  <TVFocusGuideView trapFocusLeft trapFocusRight>
-                    <SeeAllButton
-                      label={more > 0 ? `Vedi tutti i risultati (+${more})` : 'Vedi tutti i risultati'}
-                      fontSize={L.H * (30 / 1080)}
-                      onPress={openFull}
-                    />
-                  </TVFocusGuideView>
-                </View>
-              ) : results ? (
-                <Text style={[styles.empty, {fontSize: L.H * 0.02}]}>Nessun risultato per “{query.trim()}”</Text>
-              ) : !query && recent.length ? (
-                <RecentRow
-                  queries={recent}
-                  fontSize={L.H * (15 / 1080)}
-                  onPick={q => {
-                    // Keyboard first: the chip is about to unmount.
-                    setKbFocus(n => n + 1);
-                    setQuery(q);
-                  }}
-                  onClear={() => {
-                    setKbFocus(n => n + 1);
-                    recentSearches.clear(plugin.pluginId);
-                    setRecent([]);
-                  }}
+      {!open ? <View style={{width: collapsedW}}>{barView(false)}</View> : null}
+      {open || leaving ? (
+        // Opens out of the bar: a short fade, dropping in a touch. Closing,
+        // it fades away over the bar, which is back under it already. Same
+        // place in the tree open or leaving, so nothing remounts (the
+        // keyboard would take the focus again).
+        <FadeIn
+          dy={-L.H * 0.012}
+          scaleFrom={0.97}
+          duration={200}
+          feature="quickSearch"
+          pointerEvents={leaving ? 'none' : 'box-none'}
+          style={leaving ? [styles.leaving, {left: Math.round((L.W - expandedW) / 2)}] : undefined}>
+          <FadeAway away={leaving} onDone={() => setLeaving(false)}>
+            <TVFocusGuideView
+              style={[styles.panel, {width: expandedW, padding: pad}]}
+              trapFocusLeft
+              trapFocusRight
+              trapFocusUp
+              trapFocusDown>
+              <View style={[styles.barRow, {gap: barH * 0.16}]}>
+                <View style={styles.flex}>{barView(true)}</View>
+                <SquareButton icon="tune" label="Ricerca completa" size={barH} onPress={openFull} />
+                <SquareButton icon="close" label="Chiudi ricerca" size={barH} onPress={onClose} />
+              </View>
+              <View style={{marginTop: L.H * (15 / 1080)}}>
+                <OnScreenKeyboard
+                  value={query}
+                  onChange={setQuery}
+                  layout="search"
+                  showEnter={false}
+                  maxLength={80}
+                  width={innerW}
+                  keyHeight={L.H * (46 / 1080)}
+                  takeFocus
+                  focusToken={kbFocus}
                 />
-              ) : null}
-            </View>
-          </TVFocusGuideView>
+              </View>
+              <View style={{marginTop: L.H * (19.4 / 1080)}}>
+                {/* No spinner: while a new query runs the previous results stay,
+                  slightly dimmed, and are replaced when the new ones land. */}
+                {pending && !(results && results.length) ? null : results && results.length ? (
+                  <View style={pending ? styles.stale : null}>
+                    <Results cards={results} variant={variant} width={innerW} maxCardH={L.H * 0.3} onOpen={openItem} />
+                    {/* ←/→ stay put here (they used to jump back up into the row). */}
+                    <TVFocusGuideView trapFocusLeft trapFocusRight>
+                      <SeeAllButton
+                        label={more > 0 ? `Vedi tutti i risultati (+${more})` : 'Vedi tutti i risultati'}
+                        fontSize={L.H * (30 / 1080)}
+                        onPress={openFull}
+                      />
+                    </TVFocusGuideView>
+                  </View>
+                ) : results ? (
+                  <Text style={[styles.empty, {fontSize: L.H * 0.02}]}>Nessun risultato per “{query.trim()}”</Text>
+                ) : !query && recent.length ? (
+                  <RecentRow
+                    queries={recent}
+                    fontSize={L.H * (15 / 1080)}
+                    onPick={q => {
+                      // Keyboard first: the chip is about to unmount.
+                      setKbFocus(n => n + 1);
+                      setQuery(q);
+                    }}
+                    onClear={() => {
+                      setKbFocus(n => n + 1);
+                      recentSearches.clear(plugin.pluginId);
+                      setRecent([]);
+                    }}
+                  />
+                ) : null}
+              </View>
+            </TVFocusGuideView>
+          </FadeAway>
         </FadeIn>
-      )}
+      ) : null}
     </View>
   );
 }
 
 const styles = scaledStyles({
   anchor: {position: 'absolute', left: 0, right: 0, alignItems: 'center'},
+  leaving: {position: 'absolute', top: 0},
   panel: {borderRadius: 16, backgroundColor: 'rgba(16,16,24,0.95)'},
   stale: {opacity: 0.55},
   barRow: {flexDirection: 'row', alignItems: 'center'},
@@ -449,14 +492,13 @@ const styles = scaledStyles({
     borderColor: 'rgba(242,242,240,0.12)',
     backgroundColor: '#1E1E2E',
   },
-  squareFocused: {borderColor: colors.primary, borderWidth: 2},
+  squareFocused: {borderRadius: 10, borderColor: colors.primary, borderWidth: 2},
   resultTitle: {color: '#fff', fontWeight: '700', textAlign: 'center', marginBottom: 12},
   cell: {justifyContent: 'center'},
   empty: {color: colors.textMid, textAlign: 'center', marginVertical: 12},
   seeAll: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'center',
     gap: 12,
     marginTop: 22,
     paddingHorizontal: 20,
@@ -465,7 +507,7 @@ const styles = scaledStyles({
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  seeAllOn: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.18)'},
+  seeAllOn: {borderRadius: 16, borderWidth: 2, borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.18)'},
   recent: {alignItems: 'center'},
   recentTitle: {color: colors.textLow, fontWeight: '700', letterSpacing: 1.2},
   recentWrap: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center'},
@@ -477,5 +519,5 @@ const styles = scaledStyles({
     borderColor: 'transparent',
     backgroundColor: 'rgba(255,255,255,0.06)',
   },
-  chipOn: {borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.18)'},
+  chipOn: {borderRadius: 999, borderWidth: 2, borderColor: colors.primary, backgroundColor: 'rgba(124,106,247,0.18)'},
 });

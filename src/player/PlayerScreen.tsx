@@ -23,7 +23,7 @@
 // position).
 
 import React, {forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
+import {Animated, Image, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {Text} from '../components/Text';
 import {MetaWithKind} from '../components/MetaWithKind';
 import {
@@ -51,7 +51,7 @@ import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
 import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
 import {backdropSrc} from '../core/images';
-import {Presence} from '../components/Motion';
+import {FadeIn, FocusTint, PopIn, Presence, useFocusScale} from '../components/Motion';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
 import {useAuth} from '../state/auth';
 import {colors, px, scaledStyles} from '../theme';
@@ -130,20 +130,27 @@ interface PanelItem {
 const ControlButton = forwardRef<View, {icon?: IconName; label?: string; onPress: () => void; onFocus?: () => void}>(
   function ControlButton({icon, label, onPress, onFocus}, ref) {
     const [focused, setFocused] = useState(false);
+    // The fill switches with the icon's colour (a fading fill under an icon
+    // that had already turned dark showed a grey blot); the growth eases.
+    const zoom = useFocusScale(focused, 1.08);
     return (
-      <Pressable
-        ref={ref}
-        accessibilityLabel={label ?? icon}
-        onFocus={() => {
-          setFocused(true);
-          onFocus?.();
-        }}
-        onBlur={() => setFocused(false)}
-        onPress={onPress}
-        style={[styles.ctrl, label ? styles.ctrlWide : null, focused && styles.ctrlFocused]}>
-        {icon ? <Icon name={icon} size={px(36)} color={focused ? colors.bg : colors.textHigh} /> : null}
-        {label ? <Text style={[styles.ctrlText, focused && styles.ctrlTextFocused]}>{label}</Text> : null}
-      </Pressable>
+      <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+        <Pressable
+          ref={ref}
+          accessibilityLabel={label ?? icon}
+          onFocus={() => {
+            setFocused(true);
+            onFocus?.();
+          }}
+          onBlur={() => {
+            setFocused(false);
+          }}
+          onPress={onPress}
+          style={[styles.ctrl, label ? styles.ctrlWide : null, focused && styles.ctrlFocused]}>
+          {icon ? <Icon name={icon} size={px(36)} color={focused ? colors.bg : colors.textHigh} /> : null}
+          {label ? <Text style={[styles.ctrlText, focused && styles.ctrlTextFocused]}>{label}</Text> : null}
+        </Pressable>
+      </Animated.View>
     );
   },
 );
@@ -152,34 +159,41 @@ const ControlButton = forwardRef<View, {icon?: IconName; label?: string; onPress
 const PromptButton = forwardRef<View, {icon: IconName; label?: string; primary?: boolean; onPress: () => void}>(
   function PromptButton({icon, label, primary, onPress}, ref) {
     const [focused, setFocused] = useState(false);
+    const zoom = useFocusScale(focused, 1.05);
     return (
-      <Pressable
-        ref={ref}
-        accessibilityLabel={label ?? 'Chiudi'}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onPress={onPress}
-        style={[
-          label ? styles.prompt : styles.promptClose,
-          primary && styles.promptPrimary,
-          focused && styles.promptFocused,
-        ]}>
-        <Icon
-          name={icon}
-          size={px(label ? (primary ? 36 : 44) : 32)}
-          color={primary && !focused ? colors.bg : label || focused ? colors.textHigh : colors.textMid}
-        />
-        {label ? (
-          <Text
-            style={[
-              styles.promptText,
-              primary && styles.promptTextPrimary,
-              primary && !focused && styles.promptTextDark,
-            ]}>
-            {label}
-          </Text>
-        ) : null}
-      </Pressable>
+      <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+        <Pressable
+          ref={ref}
+          accessibilityLabel={label ?? 'Chiudi'}
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onBlur={() => {
+            setFocused(false);
+          }}
+          onPress={onPress}
+          style={[
+            label ? styles.prompt : styles.promptClose,
+            primary && styles.promptPrimary,
+            focused && styles.promptFocused,
+          ]}>
+          <Icon
+            name={icon}
+            size={px(label ? (primary ? 36 : 44) : 32)}
+            color={primary && !focused ? colors.bg : label || focused ? colors.textHigh : colors.textMid}
+          />
+          {label ? (
+            <Text
+              style={[
+                styles.promptText,
+                primary && styles.promptTextPrimary,
+                primary && !focused && styles.promptTextDark,
+              ]}>
+              {label}
+            </Text>
+          ) : null}
+        </Pressable>
+      </Animated.View>
     );
   },
 );
@@ -201,27 +215,35 @@ function PanelRow({
   const [focused, setFocused] = useState(false);
   const ref = useRef<View>(null);
   useEffect(() => (first ? focusSoon(() => ref.current) : undefined), [first]);
+  const zoom = useFocusScale(focused, 1.02);
   return (
-    <Pressable
-      ref={ref}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.row, focused && styles.rowFocused]}>
-      <Text style={[styles.rowText, (focused || active) && styles.rowTextOn]} numberOfLines={1}>
-        {label}
-      </Text>
-      {value !== undefined ? (
-        <>
-          <Text style={styles.rowValue} numberOfLines={1}>
-            {value}
-          </Text>
-          <Icon name="chevronRight" size={px(28)} color={focused ? colors.textHigh : colors.textLow} />
-        </>
-      ) : active ? (
-        <Text style={styles.check}>✓</Text>
-      ) : null}
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={styles.row}>
+        <FocusTint on={focused} inset={px(2)} style={styles.rowFocused} />
+        <Text style={[styles.rowText, (focused || active) && styles.rowTextOn]} numberOfLines={1}>
+          {label}
+        </Text>
+        {value !== undefined ? (
+          <>
+            <Text style={styles.rowValue} numberOfLines={1}>
+              {value}
+            </Text>
+            <Icon name="chevronRight" size={px(28)} color={focused ? colors.textHigh : colors.textLow} />
+          </>
+        ) : active ? (
+          <Text style={styles.check}>✓</Text>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -1610,7 +1632,7 @@ export function PlayerScreen({
       <Presence feature="player">
         {phase.kind === 'playing' && overlay && !info ? (
           <TVFocusGuideView style={StyleSheet.absoluteFill} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
-            <View style={styles.top}>
+            <FadeIn dy={-px(28)} duration={260} feature="player" style={styles.top}>
               <Gradient name="playerTop" direction="toBottom" />
               <Text style={styles.title} numberOfLines={1}>
                 {heading}
@@ -1620,8 +1642,8 @@ export function PlayerScreen({
                   {sub}
                 </Text>
               ) : null}
-            </View>
-            <View style={styles.bottom}>
+            </FadeIn>
+            <FadeIn dy={px(36)} duration={260} feature="player" style={styles.bottom}>
               {/* Only the top had a scrim: on a bright live (no letterbox
                 bars) the unfocused buttons vanished into the picture. */}
               <Gradient name="playerBottom" direction="toBottom" />
@@ -1701,7 +1723,7 @@ export function PlayerScreen({
                 <ControlButton icon="info" onPress={openInfo} onFocus={bumpOverlay} />
                 <ControlButton icon="settings" onPress={() => setPanel('master')} onFocus={bumpOverlay} />
               </View>
-            </View>
+            </FadeIn>
           </TVFocusGuideView>
         ) : null}
       </Presence>
@@ -1770,13 +1792,15 @@ export function PlayerScreen({
         ) : null}
       </Presence>
 
-      {phase.kind === 'playing' && !overlay && preview !== null ? (
-        <View style={styles.previewChip} pointerEvents="none">
-          <Text style={styles.previewText}>
-            {fmtClock(preview)} / {fmtClock(duration)}
-          </Text>
-        </View>
-      ) : null}
+      <Presence feature="player">
+        {phase.kind === 'playing' && !overlay && preview !== null ? (
+          <View style={styles.previewChip} pointerEvents="none">
+            <Text style={styles.previewText}>
+              {fmtClock(preview)} / {fmtClock(duration)}
+            </Text>
+          </View>
+        ) : null}
+      </Presence>
 
       <Presence feature="player">
         {info ? (
@@ -1792,33 +1816,37 @@ export function PlayerScreen({
       </Presence>
       <Presence feature="player">
         {panel ? (
-          <TVFocusGuideView style={styles.panel} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
-            <Text style={styles.panelTitle}>{panelTitle}</Text>
-            <ScrollView key={panel}>
-              {panelItems.map(it =>
-                it.heading ? (
-                  <Text key={it.key} style={styles.panelHeading}>
-                    {it.label}
-                  </Text>
-                ) : (
-                  <PanelRow
-                    key={it.key}
-                    label={it.label}
-                    value={(it as PanelItem & {value?: string}).value}
-                    active={it.active}
-                    first={it.key === firstKey}
-                    onPress={() => it.onPress?.()}
-                  />
-                ),
-              )}
-            </ScrollView>
-          </TVFocusGuideView>
+          <FadeIn dx={px(80)} duration={240} feature="player" style={styles.panelWrap}>
+            <TVFocusGuideView style={styles.panel} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+              <Text style={styles.panelTitle}>{panelTitle}</Text>
+              {/* Room for a focused row's zoom: the scroll view clipped
+                  its sides. */}
+              <ScrollView key={panel} style={styles.panelScroll} contentContainerStyle={styles.panelList}>
+                {panelItems.map(it =>
+                  it.heading ? (
+                    <Text key={it.key} style={styles.panelHeading}>
+                      {it.label}
+                    </Text>
+                  ) : (
+                    <PanelRow
+                      key={it.key}
+                      label={it.label}
+                      value={(it as PanelItem & {value?: string}).value}
+                      active={it.active}
+                      first={it.key === firstKey}
+                      onPress={() => it.onPress?.()}
+                    />
+                  ),
+                )}
+              </ScrollView>
+            </TVFocusGuideView>
+          </FadeIn>
         ) : null}
       </Presence>
 
       <Presence feature="player">
         {asking ? (
-          <View style={styles.dialogScrim}>
+          <PopIn style={styles.dialogScrim} feature="player">
             <View style={styles.dialog}>
               <Text style={styles.dialogTitle}>{stillWatchingMessage(req.showTitle)}</Text>
               <View style={styles.dialogActions}>
@@ -1834,13 +1862,13 @@ export function PlayerScreen({
                 <FocusButton label="Esci" onPress={onExit} />
               </View>
             </View>
-          </View>
+          </PopIn>
         ) : null}
       </Presence>
 
       <Presence feature="player">
         {phase.kind === 'error' || phase.kind === 'elsewhere' ? (
-          <View style={styles.dialogScrim}>
+          <PopIn style={styles.dialogScrim} feature="player">
             <View style={styles.dialog}>
               <Text style={styles.dialogTitle}>
                 {phase.kind === 'elsewhere' ? 'Profilo in uso su un altro dispositivo' : 'Impossibile riprodurre'}
@@ -1885,7 +1913,7 @@ export function PlayerScreen({
                 <Text style={styles.dialogHint}>Se continua, prova un'altra sorgente dalla scheda.</Text>
               ) : null}
             </View>
-          </View>
+          </PopIn>
         ) : null}
       </Presence>
     </TVFocusGuideView>
@@ -2060,7 +2088,7 @@ const styles = scaledStyles({
     backgroundColor: 'rgba(16,16,24,0.62)',
   },
   ctrlWide: {paddingHorizontal: 28},
-  ctrlFocused: {backgroundColor: colors.textHigh, transform: [{scale: 1.08}]},
+  ctrlFocused: {backgroundColor: colors.textHigh},
   ctrlText: {color: colors.textHigh, fontSize: 22, fontWeight: '600'},
   ctrlTextFocused: {color: colors.bg},
   previewChip: {
@@ -2107,7 +2135,6 @@ const styles = scaledStyles({
   promptFocused: {
     borderColor: colors.primary,
     backgroundColor: colors.primary,
-    transform: [{scale: 1.05}],
   },
   promptText: {color: colors.textHigh, fontSize: 34, fontWeight: '600'},
   promptTextPrimary: {fontSize: 28, fontWeight: '700'},
@@ -2141,12 +2168,11 @@ const styles = scaledStyles({
     gap: 20,
     marginTop: 28,
   },
+  panelWrap: {position: 'absolute', top: 0, bottom: 0, right: 0, width: 520},
+  panelScroll: {marginHorizontal: -8},
+  panelList: {paddingHorizontal: 8, paddingVertical: 4},
   panel: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    right: 0,
-    width: 520,
+    flex: 1,
     paddingTop: 48,
     paddingHorizontal: 24,
     backgroundColor: 'rgba(20,20,40,0.96)',
@@ -2171,6 +2197,8 @@ const styles = scaledStyles({
     marginBottom: 6,
   },
   rowFocused: {
+    borderRadius: 10,
+    borderWidth: 2,
     borderColor: colors.primary,
     backgroundColor: 'rgba(124,106,247,0.16)',
   },

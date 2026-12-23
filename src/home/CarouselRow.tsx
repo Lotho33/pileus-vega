@@ -22,12 +22,15 @@
 
 import React, {forwardRef, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {Animated, Easing, Image, Pressable, View} from 'react-native';
+import {RowStrip, useRowGlide} from './rowGlide';
 import {motionOn} from '../core/motion';
+import {lowPowerUi} from '../core/lowPower';
+import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
 import {focusSoon, requestFocus, SETTLE_MS} from '../core/focus';
-import {fillsAtOnce, shouldLoadMore} from '../core/paging';
+import {fillsAtOnce, LOAD_AHEAD_HELD_ITEMS, LOAD_AHEAD_ITEMS, shouldLoadMore} from '../core/paging';
 import {RANK_IMAGE_WIDTH, rankedSlotWidth} from '../core/ranking';
 import * as perf from '../core/perf';
 import {LandscapeCard, LiveCard, PosterCard} from './Cards';
@@ -64,7 +67,8 @@ interface Props {
   /** `slid`: the row is gliding to show it (heavy work best waits). */
   onFocusCard: (index: number, held: boolean, slid: boolean) => void;
   /** ←/→ released after holding: focus rests on `index`. */
-  onSettle?: (index: number) => void;
+  /** `afterMs`: the row is still moving for this long (its brake). */
+  onSettle?: (index: number, afterMs: number) => void;
   /**
    * A fresh ← on the first card (not one that just got there, not a held
    * one): the host's side nav. Decided here, where the press is known:
@@ -136,39 +140,44 @@ const LoadMoreCard = forwardRef<
   const [focused, setFocused] = useState(false);
   const glyph = width * 0.32;
   const tint = focused ? '#fff' : 'rgba(255,255,255,0.6)';
+  // Grows and lights up like a card (eased), instead of snapping.
+  const zoom = useFocusScale(focused, 1.07);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={failed ? 'Riprova' : 'Caricamento'}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => {
-        setFocused(false);
-        onBlur();
-      }}
-      onPress={() => failed && onPress()}
-      style={[styles.more, {width, height}, !failed && styles.morePending, focused && styles.moreFocused]}>
-      {failed ? (
-        <>
-          <Icon name="refresh" size={glyph} color={tint} />
-          <Text
-            style={[
-              styles.moreText,
-              {
-                fontSize: Math.min(px(40), Math.max(px(22), width * 0.11)),
-                marginTop: width * 0.08,
-                color: tint,
-              },
-            ]}>
-            Riprova
-          </Text>
-        </>
-      ) : (
-        <Spinner />
-      )}
-    </Pressable>
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={failed ? 'Riprova' : 'Caricamento'}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onBlur();
+        }}
+        onPress={() => failed && onPress()}
+        style={[styles.more, {width, height}, !failed && styles.morePending]}>
+        <FocusTint on={focused} inset={px(3)} style={styles.moreFocused} />
+        {failed ? (
+          <>
+            <Icon name="refresh" size={glyph} color={tint} />
+            <Text
+              style={[
+                styles.moreText,
+                {
+                  fontSize: Math.min(px(40), Math.max(px(22), width * 0.11)),
+                  marginTop: width * 0.08,
+                  color: tint,
+                },
+              ]}>
+              Riprova
+            </Text>
+          </>
+        ) : (
+          <Spinner />
+        )}
+      </Pressable>
+    </Animated.View>
   );
 });
 
@@ -189,6 +198,8 @@ const HOLD_STOP_MAX_MS = 520;
 const HOLD_STOP_MIN = 0.33;
 /** A row held to its end eases out over this last part of a card. */
 const HOLD_END_EASE = 0.6;
+/** A held glide from rest speeds up over this part of a card. */
+const HOLD_START_EASE = 0.5;
 /** One step's glide (fixed_carousel.dart: 260 ms, easeOutCubic). */
 const GLIDE_MS = 260;
 /** Rows mounting this close together are being skipped through. */
@@ -227,81 +238,20 @@ export function CarouselRow(p: Props) {
   // landed on different frames and the row flickered by a card; a scroll
   // view also clipped the card leaving the screen and the focus zoom.
   const offset = useRef(0);
-  const pos = useRef(new Animated.Value(0)).current;
-  // The stop after a held ←/→ runs on its own value, on a view inside the
-  // strip: braking on `pos` meant interrupting its glide, and Vega then
-  // redraws the strip a moment later where that glide stopped — while the
-  // brake has already moved it on (a jerk back). Stopped instead of
-  // redirected, `pos` sits exactly where Vega redraws it. The row is at
-  // pos + brakeVal.
-  const brake = useRef(new Animated.Value(0)).current;
-  const brakeVal = useRef(0);
-  // While held, `pos` reports its native value each frame (a listener): the
-  // release brakes from where the row really is. Estimated from the clock,
-  // it was off by a few frames (the native glide starts late) and the row
-  // stopped beside the card, then nudged across.
-  const posSeen = useRef<{value: number; t: number} | null>(null);
-  const posListen = useRef<string | null>(null);
-  const listenPos = (on: boolean) => {
-    if (on && posListen.current === null) {
-      posListen.current = pos.addListener(({value}) => {
-        posSeen.current = {value, t: Date.now()};
-      });
-    } else if (!on && posListen.current !== null) {
-      pos.removeListener(posListen.current);
-      posListen.current = null;
-      posSeen.current = null;
-    }
-  };
-  useEffect(() => () => listenPos(false), []); // eslint-disable-line react-hooks/exhaustive-deps
-  /** The held glide's position now: the last reported frame, carried on. */
-  const holdNow = (): number => {
-    const g = glide.current;
-    const seen = posSeen.current;
-    if (!g || !g.linear || !seen || Date.now() - seen.t > 100) {
-      return glideNow();
-    }
-    const v = g.v ?? (g.to - g.from) / g.ms;
-    const x = seen.value + v * (Date.now() - seen.t);
-    return g.to < g.from ? Math.max(g.to, x) : Math.min(g.to, x);
-  };
-  const braking = useRef<{target: number} | null>(null);
-  /** A brake still running when something else moves the row: end it now. */
-  const settleBrake = () => {
-    const b = braking.current;
-    if (!b) {
-      return;
-    }
-    braking.current = null;
-    brake.stopAnimation();
-    brake.setValue(b.target);
-    brakeVal.current = b.target;
-  };
+  // The strip's motion (rowGlide.tsx: Animated on the native driver).
+  const glider = useRowGlide({
+    behindMax: HOLD_BEHIND_MAX,
+    aheadMax: HOLD_AHEAD_MAX,
+    endEase: stride * HOLD_END_EASE,
+    startEase: stride * HOLD_START_EASE,
+    stopMinMs: 120,
+    stopMaxMs: HOLD_STOP_MAX_MS,
+  });
   // A single press while the row is still gliding doesn't start a second
   // glide over the first (two overlapping slides looked broken): it waits
   // for the glide to end. Only the latest one is kept. A held key isn't
   // affected (its steps jump).
   const gliding = useRef(false);
-  // The glide under way (linear while held): where the row is now, without
-  // asking the native driver.
-  const glide = useRef<{
-    from: number;
-    to: number;
-    t0: number;
-    ms: number;
-    linear: boolean;
-    dir?: number;
-    /** Held: the glide's speed (px/ms, signed). */
-    v?: number;
-  } | null>(null);
-  const glideNow = (): number => {
-    const g = glide.current;
-    if (!g) {
-      return -offset.current - brakeVal.current;
-    }
-    const k = Math.min(1, (Date.now() - g.t0) / g.ms);
-    return g.linear ? g.from + (g.to - g.from) * k : g.to;
-  };
   const queued = useRef<(() => void) | null>(null);
   // The cells drawn (first index of the window): a store read only by
   // RowCells, not this component's state — re-rendering the sliding strip
@@ -328,7 +278,9 @@ export function CarouselRow(p: Props) {
     quick.current = Date.now() - lastRowMount < RAPID_ROWS_MS;
     lastRowMount = Date.now();
   }
-  const reveals = motionOn('rowReveal') && !quick.current;
+  // Hardware modesto too (it costs nothing): the row still waits for its
+  // covers, then shows at once instead of fading in.
+  const reveals = (motionOn('rowReveal') || lowPowerUi()) && !quick.current;
   // ↑/↓ until the new row is on screen (rendered and committed).
   useEffect(() => perf.end('row build'), []);
   // A new row mounts only the cards in view; the ones off to the right
@@ -354,7 +306,7 @@ export function CarouselRow(p: Props) {
       return;
     }
     revealed.current = true;
-    if (Date.now() - born.current < INSTANT_REVEAL_MS) {
+    if (Date.now() - born.current < INSTANT_REVEAL_MS || !motionOn('rowReveal')) {
       shown.setValue(1);
       return;
     }
@@ -373,131 +325,40 @@ export function CarouselRow(p: Props) {
     const t = setTimeout(revealRow, REVEAL_CAP_MS);
     return () => clearTimeout(t);
   }, [revealRow]);
-  // ── Held ←/→: one continuous glide ───────────────────────────────────
-  // Restarting a native animation at every step (one per key repeat) made
-  // the row jerk back now and then on Vega: a stopped animation reports
-  // where it stopped a moment later, when the next one is already moving,
-  // and that stale value is drawn for a frame. So while held the row runs
-  // ONE linear animation towards the row's end at the steps' pace; the
-  // steps only move focus. It's restarted only when row and focus drift
-  // too far apart, and on release it eases to the next card boundary.
-  /** px per ms of the running held glide. */
-  const holdSpeed = useRef(0);
-  const runHold = (from: number, dir: number, v: number) => {
-    settleBrake();
-    const end = (dir > 0 ? -stride * Math.max(0, slots - fit) : 0) - brakeVal.current;
-    const dist = Math.abs(end - from);
-    pos.stopAnimation();
-    if (dist < 1) {
-      glide.current = null;
-      gliding.current = false;
-      return;
-    }
-    // Linear at the hold's speed, easing out over the last stretch so a
-    // row held to its end doesn't stop dead there (ease-out quad from speed
-    // v over `tail` px takes 2·tail/v).
-    const tail = Math.min(dist, stride * HOLD_END_EASE);
-    const tLin = (dist - tail) / v;
-    const ms = tLin + (2 * tail) / v;
-    const easing = (x: number) => {
-      const t = x * ms;
-      if (t <= tLin) {
-        return (v * t) / dist;
-      }
-      const u = Math.min(1, (t - tLin) / ((2 * tail) / v));
-      return (dist - tail + tail * (1 - (1 - u) * (1 - u))) / dist;
-    };
-    holdSpeed.current = v;
-    listenPos(true);
-    glide.current = {from, to: end, t0: Date.now(), ms, linear: true, dir, v: ((end - from) / dist) * v};
-    gliding.current = true;
-    Animated.timing(pos, {toValue: end, duration: ms, easing, useNativeDriver: true}).start(({finished}) => {
-      if (finished) {
-        glide.current = null;
+  // ── Held ←/→ ─────────────────────────────────────────────────────────
+  // While held the row runs on its own towards its end at the steps' pace
+  // (rowGlide: re-paced only if it drifts from the focus); the steps only
+  // move focus. On release it brakes from where it really is, at its own
+  // speed, to a card boundary.
+  const rowEnd = (dir: number) => (dir > 0 ? -stride * Math.max(0, slots - fit) : 0);
+  /** Released: the brake's length in ms (0: already still), or -1 if not gliding. */
+  const holdRelease = (): number => {
+    let brake = -1;
+    glider.release(
+      {
+        stride,
+        fit,
+        margin: Math.min(EDGE_MARGIN, Math.floor((fit - 1) / 2)),
+        slots,
+        focus: current.current,
+        minAhead: HOLD_STOP_MIN,
+      },
+      (f, ms) => {
+        offset.current = stride * f;
+        gliding.current = true;
+        brake = ms;
+      },
+      () => {
         gliding.current = false;
-      }
-    });
-  };
-  const holdGlide = (f: number, to: number, pace: number) => {
-    const dir = to > offset.current ? 1 : -1;
-    offset.current = to;
-    // One new cell per step (three every third step stalled the JS thread
-    // ~230 ms on the Fire TV).
-    if (f !== winRef.current) {
-      setWin(f);
-    }
-    const v = stride / pace;
-    const g = glide.current;
-    const at = holdNow();
-    // How far the row is ahead of where focus wants it (in px, + = ahead).
-    const ahead = (-(at + brakeVal.current) - to) * dir;
-    if (g && g.linear && g.dir === dir) {
-      if (ahead > -HOLD_BEHIND_MAX * stride && ahead < HOLD_AHEAD_MAX * stride) {
-        return;
-      }
-      // Drifted: same direction, speed nudged to close the gap.
-      runHold(at, dir, holdSpeed.current * Math.max(0.6, Math.min(1.5, 1 - ahead / (2 * stride))));
-      return;
-    }
-    runHold(at, dir, v);
-  };
-  /** Released: from where the row is, ease on to the next card boundary. */
-  const holdRelease = (): boolean => {
-    const g = glide.current;
-    if (!g || !g.linear || !g.dir || !motionOn('carouselGlide')) {
-      listenPos(false);
-      return false;
-    }
-    const at = holdNow();
-    listenPos(false);
-    const atOff = -(at + brakeVal.current);
-    const margin = Math.min(EDGE_MARGIN, Math.floor((fit - 1) / 2));
-    // The next card boundary at least HOLD_STOP_MIN cards ahead: closer than
-    // that, the brake would be a jolt.
-    let f = g.dir > 0 ? Math.ceil(atOff / stride + HOLD_STOP_MIN) : Math.floor(atOff / stride - HOLD_STOP_MIN);
-    const i = current.current;
-    if (i > f + fit - 1 - margin) {
-      f = i - fit + 1 + margin;
-    } else if (i < f + margin) {
-      f = i - margin;
-    }
-    f = Math.max(0, Math.min(f, slots - fit));
-    const to = stride * f;
-    offset.current = to;
-    const v = holdSpeed.current || stride / HOLD_PACE_MAX_MS;
-    // Ease-out (quad) starting at the glide's own speed: its initial speed
-    // is 2·distance/duration, so duration = 2·distance/v.
-    const ms = Math.max(120, Math.min(HOLD_STOP_MAX_MS, (2 * Math.abs(to - atOff)) / v));
-    // `pos` stops where it is (its real value comes back for the final
-    // touch-up); the brake covers the rest on its own value.
-    pos.stopAnimation();
-    glide.current = {from: at, to: at, t0: Date.now(), ms: 1, linear: false};
-    gliding.current = true;
-    const target = -to - at;
-    braking.current = {target};
-    Animated.timing(brake, {
-      toValue: target,
-      duration: ms,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    }).start(({finished}) => {
-      if (!finished || braking.current?.target !== target) {
-        return;
-      }
-      braking.current = null;
-      brakeVal.current = target;
-      // `pos` really stopped a hair from the estimate: left as is (a few
-      // px, invisible); the next glide aims at absolute targets again.
-      glide.current = null;
-      gliding.current = false;
-      setWin(f);
-      const q = queued.current;
-      queued.current = null;
-      if (q) {
-        q();
-      }
-    });
-    return true;
+        setWin(Math.round(offset.current / stride));
+        const q = queued.current;
+        queued.current = null;
+        if (q) {
+          q();
+        }
+      },
+    );
+    return brake;
   };
 
   const slideTo = (i: number, animated: boolean, ms = GLIDE_MS, held = false): boolean => {
@@ -516,21 +377,26 @@ export function CarouselRow(p: Props) {
     if (to === offset.current) {
       return gliding.current;
     }
-    if (!held) {
-      settleBrake();
-    }
-    const from = glideNow();
     if (held && animated && motionOn('carouselGlide')) {
-      holdGlide(f, to, ms);
+      const dir = to > offset.current ? 1 : -1;
+      offset.current = to;
+      // One new cell per step (three every third step stalled the JS
+      // thread ~230 ms on the Fire TV).
+      if (f !== winRef.current) {
+        setWin(f);
+      }
+      gliding.current = true;
+      // ms: the steps' pace, the time one card takes.
+      glider.hold(dir, rowEnd(dir), stride / ms, -to, stride, () => {
+        gliding.current = false;
+      });
       return true;
     }
     offset.current = to;
-    pos.stopAnimation();
     if (!animated || !motionOn('carouselGlide')) {
-      glide.current = null;
       gliding.current = false;
       setWin(f);
-      pos.setValue(-to - brakeVal.current);
+      glider.jump(-to);
       return false;
     }
     // The cells already drawn cover a step either way (WINDOW_BUFFER):
@@ -540,18 +406,7 @@ export function CarouselRow(p: Props) {
       setWin(f);
     }
     gliding.current = true;
-    glide.current = {from, to: -to - brakeVal.current, t0: Date.now(), ms, linear: false};
-    Animated.timing(pos, {
-      toValue: -to - brakeVal.current,
-      duration: ms,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(({finished}) => {
-      // Cut short by the next glide: that one carries on from here.
-      if (!finished) {
-        return;
-      }
-      glide.current = null;
+    glider.slide(-to, ms, () => {
       gliding.current = false;
       // Held, the cells catch up on release (or when the buffer runs out),
       // not after every step.
@@ -635,7 +490,19 @@ export function CarouselRow(p: Props) {
     prevLen.current = p.cards.length;
     if (p.cards.length > old && onTrailing.current) {
       onTrailing.current = false;
-      slideTo(old, false);
+      // Still held: the row was waiting at its end; it glides on (speeding
+      // up from rest) as the next steps go. Not held: one slide to the
+      // first new card. Moving it in one jump was the hitch of a page
+      // that came in late.
+      if (isHeld() && inRow.current && !p.isInactive()) {
+        const h = holding.current;
+        if (h) {
+          h.last = Date.now();
+        }
+        stepTo(old, true, HOLD_PACE_TYPICAL_MS, true);
+        return;
+      }
+      slideTo(old, inRow.current && !p.isInactive());
       aimAt(old);
       return focusSoon(() => refs.current.get(old));
     }
@@ -690,13 +557,15 @@ export function CarouselRow(p: Props) {
       // Released mid-glide: the rest of the way eases out to a card
       // boundary instead of the linear run stopping dead.
       if (h && h.steps > 1) {
-        holdRelease();
-      }
-      if (h && h.steps > 1 && !gliding.current) {
-        setWin(Math.round(offset.current / stride));
-      }
-      if (h && h.steps > 1 && inRow.current) {
-        p.onSettle?.(current.current);
+        const brake = holdRelease();
+        if (!gliding.current) {
+          setWin(Math.round(offset.current / stride));
+        }
+        // The hero swaps once the row is still: its render and image
+        // decode during the brake cost the brake frames.
+        if (inRow.current) {
+          p.onSettle?.(current.current, Math.max(0, brake));
+        }
       }
       return;
     }
@@ -781,6 +650,8 @@ export function CarouselRow(p: Props) {
           failed: m.failed,
         },
         index,
+        undefined,
+        isHeld() ? LOAD_AHEAD_HELD_ITEMS : LOAD_AHEAD_ITEMS,
       )
     ) {
       m.onLoad();
@@ -936,15 +807,10 @@ export function CarouselRow(p: Props) {
     <View style={[styles.wrap, {height: rowH}]}>
       <Animated.View
         collapsable={false}
-        style={[
-          styles.strip,
-          {height: rowH, width: hPad * 2 + slots * stride, opacity: shown, transform: [{translateX: pos}]},
-        ]}>
-        <Animated.View
-          collapsable={false}
-          style={[styles.strip, {height: rowH, width: hPad * 2 + slots * stride, transform: [{translateX: brake}]}]}>
+        style={[styles.strip, {height: rowH, width: hPad * 2 + slots * stride, opacity: shown}]}>
+        <RowStrip glide={glider} style={[styles.strip, {height: rowH, width: hPad * 2 + slots * stride}]}>
           <RowCells store={winStore} render={renderCells} />
-        </Animated.View>
+        </RowStrip>
       </Animated.View>
     </View>
   );
@@ -1113,6 +979,6 @@ const styles = scaledStyles({
     backgroundColor: 'rgba(255,255,255,0.04)',
     borderColor: 'transparent',
   },
-  moreFocused: {borderColor: colors.primary, transform: [{scale: 1.07}]},
+  moreFocused: {borderRadius: 8, borderWidth: 3, borderColor: colors.primary},
   moreText: {fontWeight: '600', textAlign: 'center'},
 });

@@ -3,6 +3,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
+import {PopIn} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -61,7 +62,7 @@ export function TextDialog({
   const narrow = layout === 'digits';
   const width = px(narrow ? 420 : 900);
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, {width: width + px(space.l * 2)}]}
         trapFocusLeft
@@ -70,7 +71,13 @@ export function TextDialog({
         trapFocusDown>
         <Text style={styles.title}>{title}</Text>
         {message ? <Text style={styles.message}>{message}</Text> : null}
-        <TextField value={value} placeholder={placeholder} secure={secure} center={narrow} style={[styles.field, {width}]} />
+        <TextField
+          value={value}
+          placeholder={placeholder}
+          secure={secure}
+          center={narrow}
+          style={[styles.field, {width}]}
+        />
         <OnScreenKeyboard
           value={value}
           onChange={setValue}
@@ -91,7 +98,7 @@ export function TextDialog({
           <FocusButton label={confirmLabel} primary busy={busy} onPress={submit} style={narrow && styles.half} />
         </View>
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 

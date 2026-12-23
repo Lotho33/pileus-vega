@@ -8,7 +8,8 @@
 // on a 1080p Fire TV (u = H/540).
 
 import React, {useEffect, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
+import {Animated, Image, Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {Bands, Gradient} from '../components/Gradient';
@@ -16,7 +17,7 @@ import {Icon} from '../components/Icon';
 import {focusSoon} from '../core/focus';
 import {backdropSrc} from '../core/images';
 import type {CatalogItem, StreamSource} from '../gen/media';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import {
   isLiveNow,
   livePlotWithoutStatus,
@@ -27,6 +28,9 @@ import {
 } from './live';
 import {useSources} from './Sources';
 import {Spinner} from '../components/Spinner';
+
+// Room (×u) for a focused source row's 1.02 zoom inside the scroll view.
+const ZOOM_ROOM = 8;
 
 function SourceRow({
   src,
@@ -48,28 +52,37 @@ function SourceRow({
   const [focused, setFocused] = useState(false);
   const ref = useRef<View>(null);
   useEffect(() => (first ? focusSoon(() => ref.current) : undefined), [first]);
+  const zoom = useFocusScale(focused, 1.02);
   return (
-    <Pressable
-      ref={ref}
-      accessibilityLabel={src.label}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.row,
-        {paddingHorizontal: 14 * u, paddingVertical: 11 * u, marginBottom: 7 * u, gap: 10 * u, borderRadius: 10 * u},
-        focused ? {backgroundColor: `${accent}38`, borderColor: `${accent}A6`} : null,
-      ]}>
-      <Icon name="play" size={20 * k} color={focused ? '#fff' : 'rgba(255,255,255,0.54)'} />
-      <Text style={[styles.rowText, {fontSize: 20 * k}, focused && styles.rowTextOn]} numberOfLines={1}>
-        {src.label || 'Sorgente'}
-      </Text>
-      {best ? (
-        <View style={[styles.best, {backgroundColor: `${accent}40`, paddingHorizontal: 6 * u, paddingVertical: 2 * u}]}>
-          <Text style={[styles.bestText, {fontSize: 18 * k}]}>MIGLIORE</Text>
-        </View>
-      ) : null}
-    </Pressable>
+    <Animated.View collapsable={false} style={{marginBottom: 7 * u, transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={src.label}
+        onFocus={() => {
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onPress={onPress}
+        style={[styles.row, {paddingHorizontal: 14 * u, paddingVertical: 11 * u, gap: 10 * u, borderRadius: 10 * u}]}>
+        <FocusTint
+          on={focused}
+          inset={px(2)}
+          style={{borderRadius: 10 * u, borderWidth: px(2), backgroundColor: `${accent}38`, borderColor: `${accent}A6`}}
+        />
+        <Icon name="play" size={20 * k} color={focused ? '#fff' : 'rgba(255,255,255,0.54)'} />
+        <Text style={[styles.rowText, {fontSize: 20 * k}, focused && styles.rowTextOn]} numberOfLines={1}>
+          {src.label || 'Sorgente'}
+        </Text>
+        {best ? (
+          <View
+            style={[styles.best, {backgroundColor: `${accent}40`, paddingHorizontal: 6 * u, paddingVertical: 2 * u}]}>
+            <Text style={[styles.bestText, {fontSize: 18 * k}]}>MIGLIORE</Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -84,6 +97,9 @@ export function LivePopup({
   onPlay: (src: StreamSource, all: StreamSource[]) => void;
   onClose: () => void;
 }) {
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   const {height: H} = useWindowDimensions();
   const k = H / 1080;
@@ -111,6 +127,9 @@ export function LivePopup({
 
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       onClose();
       return true;
     });
@@ -124,7 +143,7 @@ export function LivePopup({
   }, [sources.loading, sources.sources.length, sources.error]);
 
   return (
-    <View style={styles.scrim}>
+    <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, {width, maxHeight: H - 96 * k, borderRadius: 14 * u, borderColor: `${accent}4D`}]}
         trapFocusLeft
@@ -168,11 +187,8 @@ export function LivePopup({
             onFocus={() => setCloseFocused(true)}
             onBlur={() => setCloseFocused(false)}
             onPress={onClose}
-            style={[
-              styles.close,
-              {top: 8 * u, right: 8 * u, width: 34 * u, height: 34 * u, borderRadius: 17 * u},
-              closeFocused && styles.closeFocused,
-            ]}>
+            style={[styles.close, {top: 8 * u, right: 8 * u, width: 34 * u, height: 34 * u, borderRadius: 17 * u}]}>
+            <FocusTint on={closeFocused} inset={px(1)} style={[styles.closeFocused, {borderRadius: 17 * u}]} />
             <Icon name="close" size={18 * k} color="#fff" />
           </Pressable>
         </View>
@@ -233,7 +249,14 @@ export function LivePopup({
             ) : (
               <>
                 <Text style={[styles.header, {fontSize: 17 * k, marginBottom: 8 * u}]}>SORGENTI</Text>
-                <ScrollView style={{maxHeight: 5 * (14 * k * 1.3 + 22 * u + 7 * u)}}>
+                {/* Room around the rows for the focused one's zoom: the
+                    scroll view clipped its border at the sides and top. */}
+                <ScrollView
+                  style={{
+                    maxHeight: 5 * (14 * k * 1.3 + 22 * u + 7 * u) + ZOOM_ROOM * u,
+                    marginHorizontal: -ZOOM_ROOM * u,
+                  }}
+                  contentContainerStyle={{paddingHorizontal: ZOOM_ROOM * u, paddingVertical: (ZOOM_ROOM / 2) * u}}>
                   {sources.sources.map((src, i) => (
                     <SourceRow
                       key={src.id}
@@ -252,7 +275,7 @@ export function LivePopup({
           </View>
         </View>
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }
 
@@ -276,7 +299,7 @@ const styles = scaledStyles({
     borderColor: 'rgba(255,255,255,0.24)',
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  closeFocused: {borderColor: 'rgba(255,255,255,0.7)', backgroundColor: 'rgba(255,255,255,0.25)'},
+  closeFocused: {borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)', backgroundColor: 'rgba(255,255,255,0.25)'},
   chips: {flexDirection: 'row', alignItems: 'center'},
   sport: {borderWidth: 1},
   sportText: {fontWeight: '700', letterSpacing: 1},

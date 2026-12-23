@@ -6,6 +6,7 @@
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {FocusTint, useCurtain} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
@@ -36,7 +37,7 @@ import {pluginChoices} from '../core/pluginFilter';
 import {SquareBackButton} from '../components/SquareBackButton';
 import type {CalendarEntry, CalendarResponse} from '../gen/media';
 import {errorText} from '../state/auth';
-import {colors, scaledStyles} from '../theme';
+import {colors, px, scaledStyles} from '../theme';
 import type {HomeLayout} from './layout';
 import {CardModel, catalogCard} from './model';
 import {Spinner} from '../components/Spinner';
@@ -144,16 +145,20 @@ export function CalendarScreen({
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // In and out through a curtain in the page colour (as settings).
+  const curtain = useCurtain('screens', colors.bg);
+  const closeCurtain = curtain.close;
+  const leave = useCallback(() => closeCurtain(() => onCloseRef.current()), [closeCurtain]);
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       if (covered) {
         return false;
       }
-      onCloseRef.current();
+      leave();
       return true;
     });
     return () => sub.remove();
-  }, [covered, keplerBack]);
+  }, [covered, keplerBack, leave]);
 
   const name = (id: string) => pluginNames[id] || id;
   const all = useMemo(() => (data?.entries ?? []).filter(e => !hiddenPlugins.has(e.pluginId)), [data, hiddenPlugins]);
@@ -208,7 +213,7 @@ export function CalendarScreen({
   return (
     <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
       <View style={[styles.header, {paddingHorizontal: hPad, paddingTop: vPad}]}>
-        <SquareBackButton s={s} onPress={onClose} />
+        <SquareBackButton s={s} onPress={leave} />
         <Text style={[styles.heading, {fontSize: H * 0.026, marginLeft: W * 0.01}]} numberOfLines={1}>
           Calendario
         </Text>
@@ -280,6 +285,7 @@ export function CalendarScreen({
           ) : null}
         </ScrollView>
       )}
+      {curtain.curtain}
     </TVFocusGuideView>
   );
 }
@@ -298,74 +304,77 @@ const Row = React.forwardRef<View, {s: number; entry: CalendarEntry; pluginName:
     const sub = [time ? '' : 'In giornata', calendarSubtitle(e), pluginName].filter(Boolean).join('  ·  ');
     const poster = calendarThumbUrl(e);
     return (
-      <Pressable
-        ref={ref}
-        accessibilityLabel={calendarTitle(e)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onPress={onPress}
-        style={[
-          styles.row,
-          {padding: 10 * s, borderRadius: 12 * s, marginBottom: 10 * s},
-          focused && styles.rowFocused,
-        ]}>
-        {/* No announced hour: "--:--", dimmed, in the hour's place. */}
-        <Text style={[styles.time, !time && styles.noTime, {width: 110 * s, fontSize: 24 * s}]} numberOfLines={1}>
-          {time || '--:--'}
-        </Text>
-        <View style={[styles.thumb, {width: thumbW, height: thumbH, borderRadius: 8 * s}]}>
-          {poster ? (
-            <Image
-              source={{uri: posterSrc(poster, Math.round(thumbW), true)}}
-              style={[StyleSheet.absoluteFill, {width: thumbW, height: thumbH}, dim && styles.dim]}
-              resizeMode="cover"
-            />
-          ) : null}
-        </View>
-        <View style={[styles.text, {marginLeft: 18 * s}]}>
-          <View style={styles.titleRow}>
-            {e.followed ? <Icon name="bookmark" size={24 * s} color={colors.primary} /> : null}
-            <Text style={[styles.title, {fontSize: 26 * s}]} numberOfLines={1}>
-              {calendarTitle(e)}
-            </Text>
-            {/* Which version comes out: sub and dub of the same title are
-                separate releases (often minutes or episodes apart). */}
-            {languageBadges(e.item?.extra?.lang).map(b => (
-              <Text
-                key={b.label}
-                style={[
-                  styles.langPill,
-                  {
-                    backgroundColor: b.color,
-                    fontSize: 16 * s,
-                    paddingHorizontal: 10 * s,
-                    paddingVertical: 3 * s,
-                    borderRadius: 6 * s,
-                    marginLeft: 4 * s,
-                  },
-                ]}>
-                {b.label}
-              </Text>
-            ))}
-          </View>
-          {sub ? (
-            <Text style={[styles.sub, {fontSize: 21 * s, marginTop: 4 * s}]} numberOfLines={1}>
-              {sub}
-            </Text>
-          ) : null}
-        </View>
-        {dim || liveNow ? (
-          // On air: "In diretta" in the live cards' red, where "Previsto" goes.
-          <Text
-            style={[
-              styles.previsto,
-              liveNow && styles.onAir,
-              {fontSize: 19 * s, paddingHorizontal: 14 * s, paddingVertical: 6 * s, borderRadius: 20 * s},
-            ]}>
-            {liveNow ? 'In diretta' : 'Previsto'}
+      <View style={{marginBottom: 10 * s}}>
+        <Pressable
+          ref={ref}
+          accessibilityLabel={calendarTitle(e)}
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onBlur={() => {
+            setFocused(false);
+          }}
+          onPress={onPress}
+          style={[styles.row, {padding: 10 * s, borderRadius: 12 * s}]}>
+          <FocusTint on={focused} inset={px(2)} style={[styles.rowFocused, {borderRadius: 12 * s}]} />
+          {/* No announced hour: "--:--", dimmed, in the hour's place. */}
+          <Text style={[styles.time, !time && styles.noTime, {width: 110 * s, fontSize: 24 * s}]} numberOfLines={1}>
+            {time || '--:--'}
           </Text>
-        ) : null}
-      </Pressable>
+          <View style={[styles.thumb, {width: thumbW, height: thumbH, borderRadius: 8 * s}]}>
+            {poster ? (
+              <Image
+                source={{uri: posterSrc(poster, Math.round(thumbW), true)}}
+                style={[StyleSheet.absoluteFill, {width: thumbW, height: thumbH}, dim && styles.dim]}
+                resizeMode="cover"
+              />
+            ) : null}
+          </View>
+          <View style={[styles.text, {marginLeft: 18 * s}]}>
+            <View style={styles.titleRow}>
+              {e.followed ? <Icon name="bookmark" size={24 * s} color={colors.primary} /> : null}
+              <Text style={[styles.title, {fontSize: 26 * s}]} numberOfLines={1}>
+                {calendarTitle(e)}
+              </Text>
+              {/* Which version comes out: sub and dub of the same title are
+                separate releases (often minutes or episodes apart). */}
+              {languageBadges(e.item?.extra?.lang).map(b => (
+                <Text
+                  key={b.label}
+                  style={[
+                    styles.langPill,
+                    {
+                      backgroundColor: b.color,
+                      fontSize: 16 * s,
+                      paddingHorizontal: 10 * s,
+                      paddingVertical: 3 * s,
+                      borderRadius: 6 * s,
+                      marginLeft: 4 * s,
+                    },
+                  ]}>
+                  {b.label}
+                </Text>
+              ))}
+            </View>
+            {sub ? (
+              <Text style={[styles.sub, {fontSize: 21 * s, marginTop: 4 * s}]} numberOfLines={1}>
+                {sub}
+              </Text>
+            ) : null}
+          </View>
+          {dim || liveNow ? (
+            // On air: "In diretta" in the live cards' red, where "Previsto" goes.
+            <Text
+              style={[
+                styles.previsto,
+                liveNow && styles.onAir,
+                {fontSize: 19 * s, paddingHorizontal: 14 * s, paddingVertical: 6 * s, borderRadius: 20 * s},
+              ]}>
+              {liveNow ? 'In diretta' : 'Previsto'}
+            </Text>
+          ) : null}
+        </Pressable>
+      </View>
     );
   },
 );
@@ -386,7 +395,7 @@ const styles = scaledStyles({
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  rowFocused: {backgroundColor: 'rgba(255,255,255,0.10)', borderColor: colors.primary},
+  rowFocused: {borderWidth: 2, backgroundColor: 'rgba(255,255,255,0.10)', borderColor: colors.primary},
   time: {color: colors.textMid, fontWeight: '600', textAlign: 'center'},
   noTime: {color: colors.textLow},
   thumb: {overflow: 'hidden', backgroundColor: colors.surface2},

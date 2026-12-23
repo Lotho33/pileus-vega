@@ -11,7 +11,8 @@ other platform.
 
 ## 1. What you need
 
-- A computer on the TV's network with **Node.js 20+** and
+- A computer on the TV's network with **Node.js 20+** (on the PATH, or in
+  the default `toolbox` on Fedora Atomic) and
   **[Tizen Studio](https://developer.tizen.org/development/tizen-studio/download)**
   (the CLI is enough: `tizen` and `sdb` from `tizen-studio/tools`), with the
   *TV Extensions* and *Samsung Certificate Extension* from its Package Manager.
@@ -41,10 +42,13 @@ signing certificate on the first run (a Tizen certificate, kept in
 again to update: keep `~/.pileus-tizen/`, because updates must be signed with
 the same certificate.
 
+If something is off (wrong IP, developer mode off or set to another
+computer's IP, a stale `sdb`), the script says which and what to do.
+
 If the TV refuses the signature, the script says what to do. Usually:
 
-- **Pileus already installed with another certificate**: uninstall it from
-  the TV, then run the script again.
+- **Pileus already installed with another certificate**: the script offers
+  to uninstall it first (the app then needs pairing with the server again).
 - **The TV wants a Samsung certificate**: 2018 TVs take the Tizen
   certificate (and refuse Samsung-issued ones with error `118012`); newer
   ones may ask for a Samsung certificate. Samsung doesn't offer a command

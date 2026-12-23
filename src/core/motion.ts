@@ -1,7 +1,7 @@
 // Every animation of the app by name, so each can be switched off on its
 // own. For now the switches are fixed here while we find which ones are
 // worth keeping; later they become (device) settings. Hardware modesto
-// (core/lowPower) turns them all off, as before.
+// (core/lowPower) turns them off, except the few in LOW_POWER_KEEP.
 
 import {lowPowerUi} from './lowPower';
 
@@ -37,7 +37,11 @@ export type MotionFeature =
   /** The season pills strip scrolling. */
   | 'pillsScroll'
   /** The player's controls, panels, prompts and dialogs fading in and out. */
-  | 'player';
+  | 'player'
+  /** A page inside a screen (settings, details' browse) sliding in. */
+  | 'pageSwap'
+  /** Full screens (search, my list, calendar) coming in and going. */
+  | 'screens';
 
 const ON: Record<MotionFeature, boolean> = {
   carouselGlide: true,
@@ -56,9 +60,21 @@ const ON: Record<MotionFeature, boolean> = {
   episodeGlide: true,
   pillsScroll: true,
   player: true,
+  pageSwap: true,
+  screens: true,
+};
+
+/**
+ * Kept on with Hardware modesto too, as on Android TV's: the row gliding
+ * when focus reaches its edge. Without it the whole row jumped by a card
+ * at once. It is one transform on the strip, with no new layout and no new
+ * cells while it moves.
+ */
+const LOW_POWER_KEEP: Partial<Record<MotionFeature, true>> = {
+  carouselGlide: true,
 };
 
 /** Whether this animation runs now. */
 export function motionOn(f: MotionFeature): boolean {
-  return ON[f] && !lowPowerUi();
+  return ON[f] && (!lowPowerUi() || LOW_POWER_KEEP[f] === true);
 }

@@ -7,6 +7,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
+import {PopIn, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {CloseBar, popupFs, popupStyles as ps, Section} from './MediaInfoPopup';
@@ -58,11 +59,17 @@ export function PlotDialog({
   onClose: () => void;
 }) {
   const {width: W, height: H} = useWindowDimensions();
+  // Fading out after it closed (Presence): Back is for what's under it.
+  const leaving = useRef(false);
+  leaving.current = usePresenceLeaving();
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      if (leaving.current) {
+        return false;
+      }
       onCloseRef.current();
       return true;
     });
@@ -88,7 +95,7 @@ export function PlotDialog({
   const bodyFs = popupFs(H, 15, 22);
   const factFs = popupFs(H, 14, 20);
   return (
-    <View style={ps.scrim}>
+    <PopIn style={ps.scrim}>
       <TVFocusGuideView
         style={[ps.card, {width: W * 0.62, maxHeight: H - 2 * H * (40 / 1080)}]}
         trapFocusLeft
@@ -127,6 +134,6 @@ export function PlotDialog({
         </ScrollView>
         <CloseBar onClose={onClose} hint={scrollable} />
       </TVFocusGuideView>
-    </View>
+    </PopIn>
   );
 }

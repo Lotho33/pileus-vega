@@ -2,14 +2,14 @@
 // half of _StandardHomeShell (shell.dart) and HomeHeroBackground.
 
 import React, {memo, useEffect, useRef, useState, useSyncExternalStore} from 'react';
-import {Animated, Easing, Image, StyleSheet, View} from 'react-native';
+import {Animated, Easing, Image, Platform, StyleSheet, View} from 'react-native';
 import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {Icon} from '../components/Icon';
 import {Gradient} from '../components/Gradient';
 import {lowPowerUi, useLowPower} from '../core/lowPower';
 import {backdropSrc, posterSrc} from '../core/images';
-import {haloOffsets, logoDisplaySize, logoHaloFor, logoUrlOnly} from '../core/logo';
+import {haloCssFilter, haloOffsets, logoDisplaySize, logoHaloFor, logoUrlOnly} from '../core/logo';
 import * as perf from '../core/perf';
 import {colors, scaledStyles} from '../theme';
 import type {HomeLayout} from './layout';
@@ -20,10 +20,13 @@ import type {HeroItem} from './model';
 const logoSrc = (logo: string, L: HomeLayout) => posterSrc(logoUrlOnly(logo), L.metaW * 0.65);
 
 /** URLs the hero will display for `item`, so callers can prefetch them. */
-export function heroImageUrls(item: HeroItem, L: HomeLayout): string[] {
+export function heroImageUrls(item: HeroItem, full: HomeLayout): string[] {
+  // The same sizes the hero asks for (hardware modesto: the box's).
+  const box = lowPowerUi() ? heroBox(full) : null;
+  const L = box ? {...full, metaW: box.metaW} : full;
   const out: string[] = [];
   if (item.background) {
-    out.push(backdropSrc(item.background, L.W, true));
+    out.push(backdropSrc(item.background, box ? Math.max(box.width, (box.height * 16) / 9) : L.W, true));
   }
   if (item.logo) {
     out.push(logoSrc(item.logo, L));
@@ -41,7 +44,8 @@ export function heroImageUrls(item: HeroItem, L: HomeLayout): string[] {
 function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
   const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading');
   const t0 = useRef(Date.now());
-  // Hardware modesto: no halo (four more copies of the picture).
+  // Hardware modesto: no copies (four more pictures) — on the web build a
+  // CSS drop shadow instead, cheap even there.
   const light = useLowPower();
   if (state === 'failed') {
     return <HeroTitle item={item} L={L} />;
@@ -50,9 +54,10 @@ function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
   const uri = logoSrc(item.logo, L);
   const halo = logoHaloFor(item.logo, item.logoMeta);
   const tint = halo.kind === 'light' ? colors.textHigh : '#000';
+  const css = Platform.OS === 'web' ? haloCssFilter(halo) : undefined;
   return (
     <View style={[{width: size.w, height: size.h}, state !== 'ok' && styles.hidden]}>
-      {state === 'ok' && !light
+      {state === 'ok' && !light && !css
         ? haloOffsets(halo).map(o => (
             <Image
               key={`${o.x},${o.y}`}
@@ -68,7 +73,8 @@ function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
         : null}
       <Image
         source={{uri}}
-        style={StyleSheet.absoluteFill}
+        // react-native-web passes `filter` to CSS; not a React Native style.
+        style={css ? [StyleSheet.absoluteFill, {filter: css} as object] : StyleSheet.absoluteFill}
         resizeMode="contain"
         onLoad={() => {
           perf.sample('hero logo', Date.now() - t0.current);
@@ -138,7 +144,25 @@ interface Layer {
  * it drops its download), so moving on quickly never leaves a queue of
  * fanart the last card has to wait behind.
  */
-const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W: number; H: number}) {
+const HeroBackground = memo(function HeroBackground({
+  url,
+  W,
+  H,
+  boxed = false,
+}: {
+  url: string;
+  W: number;
+  H: number;
+  /** In the hardware-modesto box: 16:9 picture anchored at its top. */
+  boxed?: boolean;
+}) {
+  // Boxed, the frame is wider than the 16:9 backdrop (~2.4:1): the picture
+  // fills its width and what doesn't fit goes off the bottom only, so heads
+  // and titles at the top stay whole (pileus-player's confined hero, the
+  // same). Full screen: the frame itself, as before.
+  const imgW = boxed ? Math.max(W, (H * 16) / 9) : W;
+  const imgH = boxed ? (imgW * 9) / 16 : H;
+  const imgLeft = boxed ? (W - imgW) / 2 : 0;
   const [layers, setLayers] = useState<Layer[]>([]);
 
   useEffect(() => {
@@ -194,10 +218,10 @@ const HeroBackground = memo(function HeroBackground({url, W, H}: {url: string; W
           key={layer.url}
           style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}>
           <Image
-            source={{uri: backdropSrc(layer.url, W, true)}}
+            source={{uri: backdropSrc(layer.url, imgW, true)}}
             // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
             // than the screen at its own size, a framed picture top right.
-            style={{width: W, height: H}}
+            style={{width: imgW, height: imgH, marginLeft: imgLeft}}
             resizeMode="cover"
             onLoad={() => onLoad(layer)}
             onError={() => setLayers(ls => ls.filter(l => l !== layer))}
@@ -281,13 +305,39 @@ function useMetaIn(key: string, fade: boolean): {opacity: Animated.AnimatedInter
   return {opacity: v.interpolate({inputRange: [0, 1], outputRange: [0.5, 1]})};
 }
 
-export const Hero = memo(function Hero({item, L}: {item: HeroItem | null; L: HomeLayout}) {
+/**
+ * Hardware modesto (pileus-player's "performance" hero, shell.dart): a flat
+ * background, no full-screen scrims, and the fanart in a rounded box top
+ * right, beside a slightly narrower metadata column — a fraction of the
+ * pixels to fetch, decode and composite.
+ */
+function heroBox(L: HomeLayout) {
+  const metaW = L.W * 0.38;
+  const left = L.hPad + metaW + L.W * 0.025;
+  const top = L.metaTop + L.H * 0.022;
+  // Dips about 30% into the carousel title's top padding, never its text.
+  const bottom = Math.min(L.H, Math.max(0, L.carouselTop + L.headerH * 0.3));
+  return {metaW, left, top, width: L.W - L.hPad - left, height: Math.max(0, bottom - top)};
+}
+
+export const Hero = memo(function Hero({item, L: full}: {item: HeroItem | null; L: HomeLayout}) {
+  const light = useLowPower();
+  const box = light ? heroBox(full) : null;
+  const L = box ? {...full, metaW: box.metaW} : full;
   const left = L.hPad;
   const metaIn = useMetaIn(item?.key ?? '', !!item?.metaFade);
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <HeroBackground url={item?.background ?? ''} W={L.W} H={L.H} />
-      <HeroScrims W={L.W} />
+    <View style={[StyleSheet.absoluteFill, box && styles.lightBg]} pointerEvents="none">
+      {box ? (
+        <View style={[styles.box, {left: box.left, top: box.top, width: box.width, height: box.height}]}>
+          <HeroBackground url={item?.background ?? ''} W={box.width} H={box.height} boxed />
+        </View>
+      ) : (
+        <>
+          <HeroBackground url={item?.background ?? ''} W={L.W} H={L.H} />
+          <HeroScrims W={L.W} />
+        </>
+      )}
       {item ? (
         // Only as big as the text (not the screen): what fades is composed
         // off-screen, and the smaller the cheaper.
@@ -338,6 +388,10 @@ export const Hero = memo(function Hero({item, L}: {item: HeroItem | null; L: Hom
 
 const styles = scaledStyles({
   abs: {position: 'absolute', justifyContent: 'center'},
+  // A touch lighter than colors.bg (shell.dart's 0xFF181528): near-black
+  // made a dark logo, with no halo here, hard to read.
+  lightBg: {backgroundColor: '#181528'},
+  box: {position: 'absolute', borderRadius: 16, overflow: 'hidden'},
   hidden: {opacity: 0},
   haloStrong: {opacity: 0.9},
   haloSoft: {opacity: 0.6},
