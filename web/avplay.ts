@@ -71,10 +71,32 @@ function info(t: any): any {
 }
 
 const SEEK_TIMEOUT_MS = 8000;
+// A request or a callback that never answers (a proxy that takes the
+// connection and stays silent, firmware that skips prepareAsync's callback)
+// would keep open() pending for ever: the screen stays on the opening spinner
+// and engine.web has no reject to fall back on.
+const OPEN_TIMEOUT_MS = 15000;
 // Buffering this long on a variant above the measured CDN cap → reopen under
 // it; not more often than CAP_REOPEN_GAP_MS.
 const STALL_REOPEN_MS = 2500;
 const CAP_REOPEN_GAP_MS = 60000;
+
+/** `p`, or a reject naming `what` after `ms`: no await of open() may hang. */
+function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what}: timeout`)), ms);
+    p.then(
+      v => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      e => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
 
 export class AvplayEngine {
   lastError = '';
@@ -162,7 +184,7 @@ export class AvplayEngine {
     this.renditions = [];
     if (/\.m3u8($|\?)|\/playlist\//i.test(url)) {
       try {
-        const res = await fetch(url, {headers: opts.headers});
+        const res = await withDeadline(fetch(url, {headers: opts.headers}), OPEN_TIMEOUT_MS, 'playlist');
         if (res.ok) {
           const text = await res.text();
           this.variants = parseVariants(text);
@@ -256,12 +278,22 @@ export class AvplayEngine {
       ondrmevent: () => {},
     });
     this.placePlane();
-    await new Promise<void>((resolve, reject) =>
-      av.prepareAsync(resolve, (e: unknown) => reject(new Error(`Lettore TV: ${String(e)}`))),
+    await withDeadline(
+      new Promise<void>((resolve, reject) =>
+        av.prepareAsync(resolve, (e: unknown) => reject(new Error(`Lettore TV: ${String(e)}`))),
+      ),
+      OPEN_TIMEOUT_MS,
+      'prepare',
     );
     this.prepared = true;
     if (!this.live && opts.startAt && opts.startAt > 0) {
-      await new Promise<void>(resolve => av.seekTo(Math.round(opts.startAt! * 1000), resolve, () => resolve()));
+      // A seek whose callback never comes is not worth losing the picture:
+      // AVPlay lands where it lands (runSeek guards the same way).
+      await withDeadline(
+        new Promise<void>(resolve => av.seekTo(Math.round(opts.startAt! * 1000), resolve, () => resolve())),
+        SEEK_TIMEOUT_MS,
+        'seek',
+      ).catch(() => {});
     }
     // Subtitles start off, as with Shaka (the screen turns the chosen one on).
     try {
