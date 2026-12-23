@@ -106,17 +106,31 @@ export const RETRY_DELAYS_MS = [2000, 5000, 10000];
 export const LIVE_RESOLVE_TIMEOUT_MS = 20000;
 const LIVE_ATTEMPTS = 2;
 
+/**
+ * A VOD resolve gets a third of the 90 s core/api.ts waits: the screen just
+ * shows "risoluzione…" with no failover, so four hangs at 90 s would keep the
+ * user stuck for over six minutes before any error appears.
+ */
+export const VOD_RESOLVE_TIMEOUT_MS = 30000;
+
 export type ResolveFailure =
   | {kind: 'elsewhere'; message: string}
   | {kind: 'fatal'; message: string}
   | {kind: 'retry'; message: string};
 
-/** How a resolve error should be handled (same split as playback_bloc.dart). */
-export function classifyResolveError(e: unknown): ResolveFailure {
+/**
+ * How a resolve error should be handled (same split as playback_bloc.dart).
+ * `attempt` is the 0-based try that failed: a timeout that already happened
+ * once is the node being dead, not a hiccup worth the whole ladder.
+ */
+export function classifyResolveError(e: unknown, attempt = 0): ResolveFailure {
   const message = e instanceof Error ? e.message : String(e);
   if (e instanceof GrpcError) {
     if (e.code === GrpcStatus.ABORTED) {
       return {kind: 'elsewhere', message};
+    }
+    if (e.code === GrpcStatus.DEADLINE_EXCEEDED && attempt > 0) {
+      return {kind: 'fatal', message};
     }
     if (
       e.code === GrpcStatus.FAILED_PRECONDITION ||
@@ -160,14 +174,14 @@ export async function resolveWithRetry(
           startPositionSec: req.isLive ? 0 : req.startAt,
           takeOver: !!opts.takeOver,
         },
-        req.isLive ? {timeoutMs: LIVE_RESOLVE_TIMEOUT_MS} : {},
+        req.isLive ? {timeoutMs: LIVE_RESOLVE_TIMEOUT_MS} : {timeoutMs: VOD_RESOLVE_TIMEOUT_MS},
       );
       if (!r.resolvedUrl) {
         throw new GrpcError(GrpcStatus.FAILED_PRECONDITION, 'Stream non disponibile: URL non risolto.');
       }
       return r;
     } catch (e) {
-      if (classifyResolveError(e).kind !== 'retry') {
+      if (classifyResolveError(e, attempt).kind !== 'retry') {
         throw e;
       }
       last = e;
