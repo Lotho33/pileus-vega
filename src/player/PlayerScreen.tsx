@@ -780,8 +780,12 @@ export function PlayerScreen({
             episodeNumber: next.episodeNumber,
           }),
         )
-        .catch(() => {})
-        .finally(() => deleteProgress(r.pluginId, r.streamId));
+        // The old row goes only once the new one exists: a refusal that is not
+        // "server unreachable" (a 5xx, a token expired mid-session) rethrows,
+        // and dropping the row then would take the series out of «Continua»
+        // for good — progressCleared stops every later save.
+        .then(() => deleteProgress(r.pluginId, r.streamId))
+        .catch(() => {});
     } else if (!next && frac >= CW_DROP) {
       progressCleared.current = true;
       if (isEpisodeOfSeries(req.parentId, req.streamId)) {
