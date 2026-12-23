@@ -121,13 +121,21 @@ export function CalendarScreen({
       return next.size === prev.size ? prev : next;
     });
   }, []);
+  // A filter change sends a second GetCalendar while the first is still open,
+  // and the server answers in no guaranteed order: only the last request's
+  // answer belongs on screen (as QuickSearch's seq).
+  const seq = useRef(0);
   const load = useCallback(
     async (followed: boolean) => {
+      const mine = ++seq.current;
       setLoading(true);
       setError(null);
       try {
         const {from, to} = calendarRange();
         const r = await mycelium.getCalendar(from, to, followed);
+        if (mine !== seq.current) {
+          return;
+        }
         setData(r);
         addSeen(r);
         // Opened on "Solo le mie": which plugins the whole calendar has, for
@@ -137,9 +145,14 @@ export function CalendarScreen({
           mycelium.getCalendar(from, to, false).then(addSeen, () => {});
         }
       } catch (e) {
+        if (mine !== seq.current) {
+          return;
+        }
         setError(e);
       } finally {
-        setLoading(false);
+        if (mine === seq.current) {
+          setLoading(false);
+        }
       }
     },
     [addSeen],
