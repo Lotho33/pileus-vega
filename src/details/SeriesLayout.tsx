@@ -1,8 +1,9 @@
 // Series / anime details (series_page_layout/page.dart): season poster,
 // info column, season pills and a 5-row episode window on the right,
-// related titles in a footer. All episodes stay mounted; the window only
-// translates, so the native focus engine can always reach the next one and
-// the window follows focus (episodeWindow).
+// related titles in a footer. The window mounts its rows and a margin around
+// them, each at its own absolute place, so the native focus engine can always
+// reach the next one, the window follows focus (episodeWindow), and a season
+// of 100+ episodes mounts 3 windows worth of rows instead of all of them.
 
 import {languageBadges} from '../core/language';
 import {episodeKindLabel} from '../core/episodeKind';
@@ -54,6 +55,8 @@ import {Spinner} from '../components/Spinner';
 import {EpisodeNumbering} from '../gen/media';
 
 const PAGE = 5;
+/** Rows kept mounted around the window: ↓ needs the next one to exist. */
+const BUFFER = PAGE;
 /** A ↓/→ this soon after an episode got focus is the press that moved it. */
 const ENTRY_KEY_MS = 150;
 /** ↓/↑ this soon after the previous one is the remote repeating a held key. */
@@ -134,13 +137,15 @@ const EpisodeRow = memo(
       /** The height the text is sized for (≤ height). */
       textH: number;
       index: number;
+      /** Where the row sits in the window: only the window's rows mount. */
+      top: number;
       /** Same object on every render (see epApi): a step redraws no row. */
       api: EpisodeApi;
     }
   >(
-    // Every row stays drawn: the window glides over them and its clip cuts
-    // the ones at its edges, so the row leaving is seen going.
-    function EpisodeRow({ep, height, textH, s, index, api}, ref) {
+    // The rows around the window stay drawn: the window glides over them and
+    // its clip cuts the ones at its edges, so the row leaving is seen going.
+    function EpisodeRow({ep, height, textH, s, index, top, api}, ref) {
       const [focused, setFocused] = useState(false);
       const onFocus = () => api.focus(index);
       const onBlur = () => api.blur();
@@ -165,7 +170,7 @@ const EpisodeRow = memo(
             onBlur();
           }}
           onPress={onPress}
-          style={[styles.ep, {height: height - 6}, rowGap.ep]}>
+          style={[styles.ep, {top: top, height: height - 6}, rowGap.ep]}>
           <FocusTint on={focused} inset={px(2)} style={styles.epFocused} />
           <Text
             style={[
@@ -565,6 +570,8 @@ export function SeriesLayout({
     Math.round(Math.max(Math.min(tileMax, 40 * k), Math.min(tileMax, availWithPills / PAGE))),
   );
   const winEnd = Math.min(start + PAGE, episodes.length);
+  // Only these rows mount: the window plus BUFFER on each side.
+  const winStart = Math.max(0, start - BUFFER);
   // The list glides to the window (eased, native driver); a held ↓ keeps
   // retargeting it, so the motion stays continuous instead of hopping.
   const glide = useRef(new Animated.Value(0)).current;
@@ -722,16 +729,17 @@ export function SeriesLayout({
             trapFocusRight={hasRelated}>
             {episodes.length ? (
               <Animated.View collapsable={false} style={{transform: [{translateY: glide}]}}>
-                {episodes.map((ep, i) => (
+                {episodes.slice(winStart, winEnd + BUFFER).map((ep, k) => (
                   <EpisodeRow
-                    key={ep.id || i}
-                    ref={epRefSetters(i)}
-                    index={i}
+                    key={ep.id || winStart + k}
+                    ref={epRefSetters(winStart + k)}
+                    index={winStart + k}
                     api={epApi}
                     ep={ep}
                     height={tileH}
                     textH={textH}
                     s={s}
+                    top={(winStart + k) * tileH}
                   />
                 ))}
               </Animated.View>
@@ -907,6 +915,11 @@ const styles = scaledStyles({
   window: {overflow: 'hidden'},
   dim: {opacity: 0.45},
   ep: {
+    // Absolute at its own index: mounting the row that comes in next must not
+    // shift the ones the glide is animating.
+    position: 'absolute',
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
