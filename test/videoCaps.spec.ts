@@ -17,7 +17,7 @@ describe('x-client-caps', () => {
       webapis: {avinfo: {isHdrTvSupport: () => true}, productinfo: {isUdPanelSupported: () => true}},
     };
     await initVideoCaps();
-    expect(videoCapsHeader()).toBe('hdr=1;hevc=1;h=2160');
+    expect(videoCapsHeader()).toBe('hdr=1;hevc=1;h=2160;a=aac,ac3,eac3,mp3');
   });
 
   it('Full HD Samsung TV without HDR', async () => {
@@ -25,7 +25,7 @@ describe('x-client-caps', () => {
       webapis: {avinfo: {isHdrTvSupport: () => false}, productinfo: {isUdPanelSupported: () => false}},
     };
     await initVideoCaps();
-    expect(videoCapsHeader()).toBe('hdr=0;hevc=1;h=1080');
+    expect(videoCapsHeader()).toBe('hdr=0;hevc=1;h=1080;a=aac,ac3,eac3,mp3');
   });
 
   it('desktop browser: screen and MediaSource', async () => {
@@ -33,9 +33,9 @@ describe('x-client-caps', () => {
       screen: {width: 2560, height: 1440},
       devicePixelRatio: 1,
       matchMedia: () => ({matches: false}),
-      MediaSource: {isTypeSupported: () => false},
+      MediaSource: {isTypeSupported: (t: string) => t.includes('mp4a')},
     };
     await initVideoCaps();
-    expect(videoCapsHeader()).toBe('hdr=0;hevc=0;h=1440');
+    expect(videoCapsHeader()).toBe('hdr=0;hevc=0;h=1440;a=aac');
   });
 });

@@ -4,16 +4,19 @@
 // only where it can be shown, and a tailored transcode elsewhere — see
 // docs/pileus-contract.md in mycelium.
 
-export type VideoCaps = {hdr: boolean; hevc: boolean; maxHeight: number};
+export type VideoCaps = {hdr: boolean; hevc: boolean; maxHeight: number; audio?: string[]};
 
 let header: string | undefined;
 
-/** "hdr=1;hevc=0;h=2160"; a height the system didn't give is left out. */
+/** "hdr=1;hevc=0;h=2160;a=aac,ac3"; what the system didn't give is left out. */
 export function formatVideoCaps(c: VideoCaps): string {
   const b = (v: boolean) => (v ? '1' : '0');
   const parts = [`hdr=${b(c.hdr)}`, `hevc=${b(c.hevc)}`];
   if (c.maxHeight > 0) {
     parts.push(`h=${Math.round(c.maxHeight)}`);
+  }
+  if (c.audio && c.audio.length > 0) {
+    parts.push(`a=${c.audio.join(',')}`);
   }
   return parts.join(';');
 }
