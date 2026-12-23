@@ -3,6 +3,7 @@
 // episode_nav.dart, source_continuity.dart and models/skip_interval.dart.
 
 import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
 import type {BrowseResponse, ResolveResponse, StreamSource} from '../gen/media';
 import {episodeKindLabel} from '../core/episodeKind';
 import {MAX_SEASON_WALK, matchEpisode} from './cwAdvance';
@@ -88,7 +89,7 @@ export async function stepEpisode(pluginId: string, nav: EpisodeNav, wanted: num
   if (seasonIndex < 0 || seasonIndex >= nav.seasonIds.length) {
     return null;
   }
-  const episodes = episodesOf(await mycelium.browse(pluginId, nav.seasonIds[seasonIndex]));
+  const episodes = episodesOf(await browseAll(pluginId, nav.seasonIds[seasonIndex]));
   if (!episodes.length) {
     return null;
   }
@@ -286,7 +287,7 @@ export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav
   const lists = new Map<number, EpisodeEntry[]>();
   const list = async (i: number) => {
     if (!lists.has(i)) {
-      lists.set(i, episodesOf(await mycelium.browse(req.pluginId, dirs[i])));
+      lists.set(i, episodesOf(await browseAll(req.pluginId, dirs[i])));
     }
     return lists.get(i) as EpisodeEntry[];
   };

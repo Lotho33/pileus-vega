@@ -16,6 +16,7 @@ import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
 import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
 import {useMyList} from '../core/myList';
 import {focusSoon, useFocusGate} from '../core/focus';
 import {batchGroups, DownloadMeta} from '../downloads/batch';
@@ -354,7 +355,7 @@ export function SeriesLayout({
       setSeasonIdx(idx);
       setLoading(true);
       try {
-        const r = await mycelium.browse(pluginId, season.directoryId);
+        const r = await browseAll(pluginId, season.directoryId);
         if (id !== token.current) {
           return;
         }
