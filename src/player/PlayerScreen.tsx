@@ -1218,6 +1218,19 @@ export function PlayerScreen({
       }
       return;
     }
+    // ⏮/⏭ the previous/next episode, like the media controls' next/previous
+    // do on Vega. Tizen only: with no system media session nothing took
+    // them (web/remote.ts maps 10232/10233), so they did nothing at all.
+    if (Platform.OS === 'web' && (media === 'skip_backward' || media === 'skip_forward')) {
+      if (evt.eventKeyAction !== 1) {
+        if (media === 'skip_backward') {
+          mediaKeys.current.previous();
+        } else {
+          mediaKeys.current.next();
+        }
+      }
+      return;
+    }
     if (overlay && !seekKey) {
       bumpOverlay();
       return;
