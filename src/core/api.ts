@@ -121,16 +121,16 @@ export class Mycelium {
     });
   }
 
-  refreshToken() {
-    return this.rpc.unary(A + 'RefreshToken', auth.RefreshTokenRequest, auth.AuthorizeDeviceResponse, {});
+  refreshToken(opts: CallOptions = {}) {
+    return this.rpc.unary(A + 'RefreshToken', auth.RefreshTokenRequest, auth.AuthorizeDeviceResponse, {}, opts);
   }
 
   unpairSelf() {
     return this.rpc.unary(A + 'UnpairSelf', auth.UnpairSelfRequest, auth.UnpairSelfResponse, {}, {timeoutMs: 5000});
   }
 
-  async listProfiles() {
-    const r = await this.rpc.unary(A + 'ListProfiles', auth.ListProfilesRequest, auth.ListProfilesResponse, {});
+  async listProfiles(opts: CallOptions = {}) {
+    const r = await this.rpc.unary(A + 'ListProfiles', auth.ListProfilesRequest, auth.ListProfilesResponse, {}, opts);
     return r.profiles;
   }
 
