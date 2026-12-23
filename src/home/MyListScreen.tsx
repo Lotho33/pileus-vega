@@ -14,7 +14,7 @@ import {FocusButton} from '../components/FocusButton';
 import {PluginChips} from '../components/FilterChip';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
-import {myListCatalogItem, useMyList} from '../core/myList';
+import {myList, myListCatalogItem, useMyList} from '../core/myList';
 import * as perf from '../core/perf';
 import {pluginChoices, readMyListFilter, saveMyListFilter} from '../core/pluginFilter';
 import {SquareBackButton} from '../components/SquareBackButton';
@@ -53,8 +53,15 @@ export function MyListScreen({
   const {W, H} = L;
   const keplerBack = useKeplerBackHandler();
   const s = H / 1080;
-  const {items} = useMyList();
+  const {items, failed} = useMyList();
   const profileId = mycelium.creds.profileId;
+  // Opening the page loads again: only the profile change used to, so a load
+  // that failed once (the server still booting) left the list empty all session.
+  useEffect(() => {
+    if (profileId) {
+      myList.refresh();
+    }
+  }, [profileId]);
   const [chosen, setChosen] = useState('');
   useEffect(() => {
     let alive = true;
@@ -120,12 +127,18 @@ export function MyListScreen({
 
   const backRef = useRef<View>(null);
   const chipRef = useRef<View>(null);
+  const retryRef = useRef<View>(null);
   const isEmpty = cards.length === 0;
   // A plugin with nothing saved: focus stays on its chip.
   const filteredEmpty = isEmpty && !!plugin;
+  // Nothing could be loaded: Riprova is the way out of the empty page.
+  const loadFailed = failed && isEmpty;
   useEffect(
-    () => (isEmpty && !covered ? focusSoon(() => (filteredEmpty ? chipRef.current : backRef.current)) : undefined),
-    [isEmpty, filteredEmpty, covered, token],
+    () =>
+      isEmpty && !covered
+        ? focusSoon(() => (loadFailed ? retryRef.current : filteredEmpty ? chipRef.current : backRef.current))
+        : undefined,
+    [isEmpty, filteredEmpty, loadFailed, covered, token],
   );
   // A new choice: the grid from its first title.
   const firstChoice = useRef(true);
@@ -156,7 +169,16 @@ export function MyListScreen({
           <PluginChips s={s} plugin={plugin} choices={choices} name={name} onPlugin={choose} selectedRef={chipRef} />
         </View>
       ) : null}
-      {filteredEmpty ? (
+      {loadFailed ? (
+        <View style={styles.center}>
+          <Text style={styles.title}>Non riesco a caricare La mia lista</Text>
+          <Text style={styles.message}>Il server non ha risposto: la lista non è vuota. Riprova.</Text>
+          <View style={styles.actions}>
+            <FocusButton ref={retryRef} label="Riprova" onPress={() => myList.refresh()} primary />
+            <FocusButton label="Indietro" onPress={leave} />
+          </View>
+        </View>
+      ) : filteredEmpty ? (
         <View style={styles.center}>
           <Text style={styles.message}>Nessun titolo salvato da {name(plugin)}.</Text>
         </View>

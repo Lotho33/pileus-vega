@@ -4,7 +4,9 @@
 // app-wide store; screens read it with useMyList().
 //
 // Changes are optimistic: the UI flips at once and rolls back if the server
-// refuses. A server without the RPCs (UNIMPLEMENTED) hides the feature.
+// refuses. A server without the RPCs (UNIMPLEMENTED) hides the feature. A
+// load that fails for any other reason reports it (snapshot.failed) instead
+// of leaving a list that looks empty.
 // The list belongs to the profile it was loaded for: it never shows on
 // another one, and a load still in flight for the profile just left can't
 // stand in for the new one's.
@@ -22,6 +24,8 @@ export interface MyListApi {
 export interface MyListSnapshot {
   items: MyListItem[];
   supported: boolean;
+  /** The last load failed for a temporary reason: the list may be missing. */
+  failed: boolean;
 }
 
 const unimplemented = (e: unknown) => e instanceof GrpcError && e.code === GrpcStatus.UNIMPLEMENTED;
@@ -30,10 +34,11 @@ export class MyListStore {
   private items: MyListItem[] = [];
   private owner: string | null = null;
   private supported = true;
+  private failed = false;
   private loading: Promise<void> | null = null;
   private loadingFor: string | null = null;
   private listeners = new Set<() => void>();
-  private snap: MyListSnapshot = {items: [], supported: true};
+  private snap: MyListSnapshot = {items: [], supported: true, failed: false};
 
   constructor(private readonly api: MyListApi, private readonly profile: () => string) {}
 
@@ -42,7 +47,7 @@ export class MyListStore {
   }
 
   private notify() {
-    this.snap = {items: this.current() ? this.items : [], supported: this.supported};
+    this.snap = {items: this.current() ? this.items : [], supported: this.supported, failed: this.failed};
     this.listeners.forEach(l => l());
   }
 
@@ -57,7 +62,7 @@ export class MyListStore {
   snapshot = (): MyListSnapshot => {
     // A profile switch alone doesn't notify: never hand out another's list.
     if (this.snap.items.length && !this.current()) {
-      this.snap = {items: [], supported: this.supported};
+      this.snap = {items: [], supported: this.supported, failed: false};
     }
     return this.snap;
   };
@@ -95,13 +100,21 @@ export class MyListStore {
       this.owner = profile;
       this.supported = true;
     } catch (e) {
-      if (!unimplemented(e) || profile !== (this.profile() || null)) {
+      if (profile !== (this.profile() || null)) {
+        return;
+      }
+      if (!unimplemented(e)) {
+        // A temporary failure (the server still booting, the network down):
+        // say so, or the list looks empty and stays that way all session.
+        this.failed = true;
+        this.notify();
         return;
       }
       this.supported = false;
       this.items = [];
       this.owner = profile;
     }
+    this.failed = false;
     this.notify();
   }
 
