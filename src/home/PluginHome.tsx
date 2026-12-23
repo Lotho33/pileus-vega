@@ -376,8 +376,14 @@ export function PluginHome({
   // Live rows reload silently every minute while this page is in front
   // (live_rows_refresher.dart): events go on air, start times move. Cards
   // already shown stay until the new page lands; a failure keeps them.
+  // Keyed on the ids and not on the array's identity: the shell re-renders on
+  // every nav/player/details change and hands an equal-but-new `catalogs`
+  // each time, which used to clear this interval and restart it before its
+  // first tick — a live row then reloaded only while the page sat still.
+  const liveKey = catalogs.map(c => c.id).join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const live = useMemo(() => catalogs.filter(c => c.type === 'live'), [liveKey]);
   useEffect(() => {
-    const live = catalogs.filter(c => c.type === 'live');
     if (inactive || !live.length) {
       return;
     }
@@ -412,7 +418,7 @@ export function PluginHome({
       }
     }, LIVE_REFRESH_MS);
     return () => clearInterval(t);
-  }, [catalogs, inactive, plugin.pluginId]);
+  }, [live, inactive, plugin.pluginId]);
 
   // Load the active row and pre-load the next one.
   useEffect(() => {
