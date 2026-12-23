@@ -360,6 +360,10 @@ export function SeriesLayout({
       }
       const known = seasonCache.current.get(season.directoryId);
       if (known) {
+        // This press supersedes any season still in flight: without the bump
+        // its answer lands on top of the list served here.
+        ++token.current;
+        setLoading(false);
         setSeasonIdx(idx);
         setEpisodes(known);
         setStart(0);
