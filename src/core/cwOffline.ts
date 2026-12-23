@@ -33,6 +33,11 @@ const sameRow = (op: CwQueuedOp, pluginId: string, mediaId: string) =>
     ? op.r.pluginId === pluginId && op.r.mediaId === mediaId
     : op.k === 'd' && op.p === pluginId && op.m === mediaId;
 
+// The server keeps one row per series: a write for an episode is about that
+// series' row, not about the episode's own id.
+const sameSeries = (op: CwQueuedOp, pluginId: string, parentId: string) =>
+  !!parentId && op.k === 'u' && op.r.pluginId === pluginId && op.r.parentId === parentId;
+
 const obsoleteAdvance = (op: CwQueuedOp, pluginId: string, seriesId: string) =>
   !!seriesId && op.k === 'a' && op.r.pluginId === pluginId && op.r.seriesId === seriesId;
 
@@ -40,8 +45,11 @@ const capped = (ops: CwQueuedOp[]) => (ops.length > MAX_OPS ? ops.slice(ops.leng
 
 export function withUpdate(ops: CwQueuedOp[], r: Partial<ProgressRequest>): CwQueuedOp[] {
   const pid = r.pluginId ?? '';
+  const series = r.parentId ?? '';
   return capped([
-    ...ops.filter(op => !sameRow(op, pid, r.mediaId ?? '') && !obsoleteAdvance(op, pid, r.parentId ?? '')),
+    ...ops.filter(
+      op => !sameRow(op, pid, r.mediaId ?? '') && !sameSeries(op, pid, series) && !obsoleteAdvance(op, pid, series),
+    ),
     {k: 'u', r},
   ]);
 }
@@ -61,7 +69,12 @@ export function withoutSuperseded(
   mediaId: string,
   parentId: string,
 ): CwQueuedOp[] {
-  return ops.filter(op => !sameRow(op, pluginId, mediaId) && !obsoleteAdvance(op, pluginId, parentId));
+  return ops.filter(
+    op =>
+      !sameRow(op, pluginId, mediaId) &&
+      !sameSeries(op, pluginId, parentId) &&
+      !obsoleteAdvance(op, pluginId, parentId),
+  );
 }
 
 export function opId(op: CwQueuedOp): string {
