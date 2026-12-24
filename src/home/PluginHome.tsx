@@ -190,15 +190,17 @@ export function PluginHome({
     return out;
   }, [catalogs, cwCards.length, state]);
 
-  // Every catalog came back empty: one focus point, "Nessun contenuto"
-  // (OK retries, ←/Back open the nav — HomeScreen handles Back).
+  // Every catalog came back empty — or the profile hides them all, which
+  // leaves `catalogs` with nothing in it: one focus point, "Nessun contenuto"
+  // (OK retries, ←/Back open the nav — HomeScreen handles Back). Without this
+  // the page fell through to the skeleton row and stayed "caricando" forever.
   const empty =
-    catalogs.length > 0 &&
     rows.length === 0 &&
-    catalogs.every(c => {
-      const st = state[c.id];
-      return st && !st.loading && !st.failed;
-    });
+    (catalogs.length === 0 ||
+      catalogs.every(c => {
+        const st = state[c.id];
+        return st && !st.loading && !st.failed;
+      }));
   useEffect(() => onEmptyChange?.(empty), [empty, onEmptyChange]);
 
   const [rowId, setRowId] = useState<string>(() => (cwCards.length ? 'cw' : catalogs[0]?.id ?? ''));
