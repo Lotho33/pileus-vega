@@ -212,9 +212,25 @@ export function HomeScreen() {
     load();
   }, [load]);
 
+  // What is over the row when a deferred refocus lands, same list as the
+  // `inactive` flag handed to PluginHome. It is read inside the timeout, not
+  // at call time: the press that closes a panel can open something over the
+  // row in the same tick (a Live result in the quick search, "Riproduci" in
+  // the card menu once getStreams answers), so it is only known once this
+  // tick is over.
+  const coveredRef = useRef(false);
+  coveredRef.current =
+    stack.length > 0 || !!fullSearch || pageOpen || settingsOpen || navOpen || !!player || !!live || !!menu || !!info;
+
   const refocusRow = useCallback((restore: boolean, hide: () => void) => {
     hide();
-    setTimeout(() => setRefocus(r => ({token: r.token + 1, restore})), REFOCUS_AFTER_HIDE_MS);
+    setTimeout(() => {
+      // With something above, that view takes the focus: the row must not ask
+      // for it on a card it is covering (as closePlayer / closeLive do).
+      if (!coveredRef.current) {
+        setRefocus(r => ({token: r.token + 1, restore}));
+      }
+    }, REFOCUS_AFTER_HIDE_MS);
   }, []);
 
   const closeNav = useCallback(() => refocusRow(false, () => setNavOpen(false)), [refocusRow]);
@@ -222,11 +238,6 @@ export function HomeScreen() {
   // Back and the X can both fire for one close.
   const searchOpenRef = useRef(false);
   searchOpenRef.current = searchOpen;
-  // What is over the row when a deferred refocus lands: a result pressed in
-  // the search panel opens its page in the same press, after the close, so
-  // it is only known once this tick is over.
-  const coveredRef = useRef(false);
-  coveredRef.current = stack.length > 0 || !!fullSearch || pageOpen;
   const closeSearch = useCallback(() => {
     if (!searchOpenRef.current) {
       return;
