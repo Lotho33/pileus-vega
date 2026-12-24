@@ -74,11 +74,11 @@ describe('live resolve wait', () => {
     }
   });
 
-  test('a VOD resolve gives up in under two minutes', async () => {
+  test('a VOD resolve keeps its 90 s, then one short last try', async () => {
     // See test/vodResolveWait.fix.test.ts: the ladder used to hold the screen
     // for 4 × 90 s + 17 s ≈ 6.5 min on a node that never answers.
     const {elapsed} = await run({isLive: false});
-    expect(calls.length).toBeLessThanOrEqual(2);
-    expect(elapsed).toBeLessThan(120000);
+    expect(calls.map(c => c.opts?.timeoutMs)).toEqual([undefined, 30000]);
+    expect(elapsed).toBeLessThanOrEqual(130000);
   });
 });
