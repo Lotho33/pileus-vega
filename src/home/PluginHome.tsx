@@ -557,14 +557,20 @@ export function PluginHome({
       commitHero(cards[0]);
     }
   }, [cards, commitHero]);
-  // The card the hero shows left the row (removed from Continua a guardare):
-  // show the one that took its place — focus stays on the same slot, so no
-  // focus event would ever refresh the background, logo and details.
+  // The card the hero shows is no longer the one the focus rests on: either
+  // it left the row (removed from Continua a guardare) or the row reloaded
+  // under it (a live row keeps its row, so a new event on top moves every card
+  // a slot down). Show the card on the focused slot: the slot itself did not
+  // move, so no focus event would ever refresh the background, logo and
+  // details.
   useEffect(() => {
-    if (!heroCard.current || !cards.length || cards.some(c => c.key === heroCard.current)) {
+    if (!heroCard.current || !cards.length) {
       return;
     }
     const index = Math.min(focusedIndex.current, cards.length - 1);
+    if (cards[index].key === heroCard.current) {
+      return;
+    }
     focusedIndex.current = index;
     if (mirror.current) {
       mirror.current.current = focusedIndex.current;
