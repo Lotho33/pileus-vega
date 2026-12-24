@@ -15,7 +15,6 @@ import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
-import {mycelium} from '../core/api';
 import {browseAll} from '../core/browseAll';
 import {useMyList} from '../core/myList';
 import {focusSoon, useFocusGate} from '../core/focus';
