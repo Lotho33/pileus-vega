@@ -59,6 +59,8 @@ jest.mock('../src/core/remote', () => ({
   __esModule: true,
   setRemoteEnabled: () => {},
   setRemotePlayHandler: () => {},
+  // No phone asking for the remote: the shell leaves the keys to itself.
+  remoteAccessAsking: () => false,
 }));
 jest.mock('../src/core/myList', () => ({
   __esModule: true,

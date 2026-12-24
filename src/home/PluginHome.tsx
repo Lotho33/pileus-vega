@@ -11,6 +11,7 @@ import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-
 import {FocusButton} from '../components/FocusButton';
 import {RowSkeleton} from '../components/Skeleton';
 import {mycelium} from '../core/api';
+import {remoteAccessAsking} from '../core/remote';
 import {logoPending} from '../core/logo';
 import {HOME_ROW_MAX_ITEMS, showsMoreSlot} from '../core/paging';
 import * as perf from '../core/perf';
@@ -772,7 +773,9 @@ export function PluginHome({
         return;
       }
     }
-    if (inactive || evt.eventKeyAction === 1) {
+    // A phone's request is on screen (components/RemoteAccessDialog): its
+    // buttons take the keys, the row must not open anything behind it.
+    if (inactive || remoteAccessAsking() || evt.eventKeyAction === 1) {
       return;
     }
     // "Nessun contenuto" is the page's only focus point: only ← leaves it.

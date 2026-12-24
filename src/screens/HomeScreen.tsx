@@ -13,7 +13,7 @@ import {LivePopup} from '../details/LivePopup';
 import {pluginSupportsDownload} from '../downloads/format';
 import {PlayerScreen} from '../player/PlayerScreen';
 import {ErrorBoundary} from '../components/ErrorBoundary';
-import {setRemoteEnabled, setRemotePlayHandler} from '../core/remote';
+import {remoteAccessAsking, setRemoteEnabled, setRemotePlayHandler} from '../core/remote';
 import {emptyRequest, PlayRequest, progressSettled, requestFromCw} from '../player/session';
 import {ContextMenu, MenuAction} from '../components/ContextMenu';
 import {FocusButton} from '../components/FocusButton';
@@ -556,6 +556,12 @@ export function HomeScreen() {
   // newer, so it steps aside while they're up).
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      // A phone's request is on screen (components/RemoteAccessDialog), whose
+      // Back is Rifiuta: this listener may be newer than its own, so it steps
+      // aside or two presses would leave the app instead of refusing.
+      if (remoteAccessAsking()) {
+        return false;
+      }
       if (settingsOpen || fullSearch || pageOpen || stack.length || player || live || menu || info) {
         return false;
       }
@@ -616,8 +622,21 @@ export function HomeScreen() {
   }, [toast]);
 
   // → closes the nav; ← at its edge does nothing (focus is trapped in it).
+  // Whatever is over the home takes the keys instead (a phone's request, the
+  // player, a popup…): → there must not close the nav behind them.
   useTVEventHandler(evt => {
-    if (!canCloseNav || settingsOpen || pageOpen || evt.eventKeyAction === 1) {
+    if (
+      !canCloseNav ||
+      settingsOpen ||
+      pageOpen ||
+      remoteAccessAsking() ||
+      stack.length > 0 ||
+      player ||
+      live ||
+      menu ||
+      info ||
+      evt.eventKeyAction === 1
+    ) {
       return;
     }
     if (evt.eventType === 'right') {
