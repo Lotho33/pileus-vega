@@ -127,8 +127,10 @@ export function PosterGrid({
       // counts rows from index 0, so on its own it mounted (initialLine + 3) * cols
       // cards on the first frame of a folder reopened deep in (getItemLayout is
       // already there, as in the episode list).
-      initialNumToRender={12}
-      initialScrollIndex={initialLine > 0 ? Math.min(initialLine, rows.length - 1) : undefined}
+      // Four rows fill the screen; from the row above the remembered one, which
+      // stays in view (scrollTo leaves the focused row a third of the way down).
+      initialNumToRender={4}
+      initialScrollIndex={initialLine > 1 ? Math.min(initialLine, rows.length) - 1 : undefined}
       contentContainerStyle={[styles.content, {paddingHorizontal: hPad, paddingTop: g.cardH * 0.08}]}
       maxToRenderPerBatch={3}
       updateCellsBatchingPeriod={50}

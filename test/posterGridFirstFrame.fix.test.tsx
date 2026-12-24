@@ -90,6 +90,8 @@ describe('il primo frame della griglia dei poster costa un finestra, non la list
   it('una griglia aperta in cima monta una finestra di card', () => {
     const n = firstFrame(0);
     expect(n).toBeGreaterThan(0);
+    // Il caso di tutti i giorni: le 4 righe di sempre, non di piu'.
+    expect(n).toBeLessThanOrEqual(4 * g.cols);
   });
 
   it('riaprire la cartella in profondita non monta la lista intera', () => {
