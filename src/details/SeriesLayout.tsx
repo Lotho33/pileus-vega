@@ -48,6 +48,7 @@ import {
   Poster,
 } from './common';
 import {MyListChip, PlotChip, TrailerChip} from './DetailActions';
+import {FocusButton} from '../components/FocusButton';
 import {infoFacts, PlotDialog} from './PlotDialog';
 import {EpisodePopup} from './EpisodePopup';
 import {episodeWindow, fmtAirDate, fmtStatus, relatedLists, seasonLabel} from './format';
@@ -330,6 +331,8 @@ export function SeriesLayout({
   const [seasonIdx, setSeasonIdx] = useState(0);
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
   const [loading, setLoading] = useState(false);
+  /** The season on screen failed its Browse: not an empty season, retryable. */
+  const [seasonError, setSeasonError] = useState(false);
   const [start, setStart] = useState(0);
   const [popup, setPopup] = useState<EpisodeInfo | null>(null);
   const [plotOpen, setPlotOpen] = useState(false);
@@ -364,6 +367,7 @@ export function SeriesLayout({
         // its answer lands on top of the list served here.
         ++token.current;
         setLoading(false);
+        setSeasonError(false);
         setSeasonIdx(idx);
         setEpisodes(known);
         setStart(0);
@@ -373,6 +377,7 @@ export function SeriesLayout({
       const id = ++token.current;
       setSeasonIdx(idx);
       setLoading(true);
+      setSeasonError(false);
       try {
         const r = await browseAll(pluginId, season.directoryId);
         if (id !== token.current) {
@@ -400,8 +405,10 @@ export function SeriesLayout({
         setStart(0);
         focusSoon(() => epRefs.current.get(0));
       } catch {
+        // The list of the season that is there stays on screen: emptying it
+        // turned a failed read into "this series has no episodes".
         if (id === token.current) {
-          setEpisodes([]);
+          setSeasonError(true);
         }
       } finally {
         if (id === token.current) {
@@ -786,8 +793,18 @@ export function SeriesLayout({
                   />
                 ))}
               </Animated.View>
-            ) : !loading ? (
+            ) : !loading && !seasonError ? (
               <Text style={[styles.low, {fontSize: 16 * s}]}>Nessun episodio disponibile.</Text>
+            ) : null}
+            {/* A season that failed to load is not a season without episodes:
+                it says so, and "Riprova" reads it again (nothing else on the
+                page would — the load runs on `seasons` changing). Over the rows
+                of the season that is there, as the note bar is over the page. */}
+            {seasonError && !loading ? (
+              <View style={styles.errBar}>
+                <Text style={[styles.errText, {fontSize: 16 * s}]}>Episodi non disponibili.</Text>
+                <FocusButton label="Riprova" onPress={() => loadSeason(seasonIdx)} style={styles.errButton} />
+              </View>
             ) : null}
           </TVFocusGuideView>
         </View>
@@ -912,6 +929,11 @@ const styles = scaledStyles({
   title: {color: colors.textHigh, fontWeight: '800', letterSpacing: -0.5},
   seasonLine: {color: colors.primary, fontWeight: '600'},
   low: {color: colors.textLow},
+  // The failed season's notice: over the window, the rows it did not replace.
+  errBar: {position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', gap: 10, paddingBottom: 8},
+  errText: {color: colors.textLow},
+  // Smaller than the screen-level "Riprova": it sits inside the episode window.
+  errButton: {minWidth: 0, height: 44, paddingHorizontal: 24, borderRadius: 22},
   chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 10},
   infoChip: {flexDirection: 'row', alignItems: 'center', gap: 5},
   infoChipText: {color: 'rgba(255,255,255,0.54)', fontSize: 16},
