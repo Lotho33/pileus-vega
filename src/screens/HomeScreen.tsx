@@ -773,6 +773,7 @@ export function HomeScreen() {
         <SettingsScreen
           onPlay={setPlayer}
           refocus={settingsRefocus}
+          covered={!!player}
           onClose={() => {
             setBackTo(SETTINGS);
             setSettingsOpen(false);

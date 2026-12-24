@@ -67,7 +67,16 @@ function ActionDialog({
   );
 }
 
-export function DownloadsPage({onPlay, focusToken}: {onPlay: (req: PlayRequest) => void; focusToken: number}) {
+export function DownloadsPage({
+  onPlay,
+  focusToken,
+  // The player opened on top of settings: no polling under it.
+  covered = false,
+}: {
+  onPlay: (req: PlayRequest) => void;
+  focusToken: number;
+  covered?: boolean;
+}) {
   const first = useRef<View>(null);
   const [data, setData] = useState<ListDownloadsResponse | null>(null);
   const [error, setError] = useState('');
@@ -79,12 +88,19 @@ export function DownloadsPage({onPlay, focusToken}: {onPlay: (req: PlayRequest) 
   const [closed, setClosed] = useState<string | null>(null);
   const keplerBack = useKeplerBackHandler();
 
+  // A read still in flight: on a server slower than REFRESH_MS every tick
+  // would add another request behind the previous one.
+  const flight = useRef(false);
+
   const load = useCallback(async () => {
+    flight.current = true;
     try {
       setData(await mycelium.listDownloads());
       setError('');
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      flight.current = false;
     }
   }, []);
 
@@ -95,12 +111,18 @@ export function DownloadsPage({onPlay, focusToken}: {onPlay: (req: PlayRequest) 
   // While something is still being prepared, keep the list fresh.
   const active = data?.downloads.some(isCancellable) ?? false;
   useEffect(() => {
-    if (!active) {
+    if (!active || covered) {
       return;
     }
-    const t = setInterval(load, REFRESH_MS);
+    // The reloads asked for after a cancel or a delete are not skipped: they
+    // would leave the list as it was before the action.
+    const t = setInterval(() => {
+      if (!flight.current) {
+        load();
+      }
+    }, REFRESH_MS);
     return () => clearInterval(t);
-  }, [active, load]);
+  }, [active, covered, load]);
 
   const close = () => {
     setOpen(null);

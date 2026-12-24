@@ -184,11 +184,13 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
   const [focusToken, setFocusToken] = useState(0);
   const id = plugin.pluginId;
 
+  // A failed read must not land on the empty state: [] would say the plugin
+  // has no settings for this profile, and there is no way to tell the two.
   const loadFields = useCallback(() => {
     mycelium
       .getPluginSettings(id)
       .then(setFields)
-      .catch(() => setFields([]));
+      .catch(e => setError(errorText(e)));
   }, [id]);
 
   useEffect(() => {
@@ -263,8 +265,9 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
           />
         ))}
         <SectionHeader title="Configurazione" />
-        {fields === null ? <Spinner /> : null}
-        {fields && !fields.length ? <Note text="Questo plugin non ha impostazioni per il profilo." /> : null}
+        {fields === null && !error ? <Spinner /> : null}
+        {error ? <Note text={`Impossibile caricare le impostazioni: ${error}`} /> : null}
+        {fields !== null && !fields.length ? <Note text="Questo plugin non ha impostazioni per il profilo." /> : null}
         {fields?.map(f => (
           <Row
             key={f.id}

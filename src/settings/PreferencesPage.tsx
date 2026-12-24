@@ -54,6 +54,9 @@ export function PreferencesPage() {
   const [sub, setSub] = useState<SubtitleStyle>(() =>
     parseSubtitleStyle(profile?.preferencesJson ?? '', session.deviceId),
   );
+  // The style the server holds, like the language row below: a write that
+  // never landed must not stay on screen as the choice.
+  const savedSub = useRef(sub);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const [subNote, setSubNote] = useState('');
@@ -88,8 +91,14 @@ export function PreferencesPage() {
         return;
       }
       saveBlob(json => writeSubtitleStyle(json, next, session.deviceId))
-        .then(() => setSubNote(''))
-        .catch(() => setSubNote('Impossibile salvare lo stile dei sottotitoli.'));
+        .then(() => {
+          setSubNote('');
+          savedSub.current = next;
+        })
+        .catch(() => {
+          setSub(savedSub.current);
+          setSubNote('Impossibile salvare lo stile dei sottotitoli.');
+        });
     };
     saveTimer.current = setTimeout(pending.current, SAVE_AFTER_MS);
   };

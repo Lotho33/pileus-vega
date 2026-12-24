@@ -98,12 +98,15 @@ export function SettingsScreen({
   onClose,
   onPlay,
   refocus = 0,
+  covered = false,
 }: {
   onClose: () => void;
   /** Plays a finished download (the player opens on top of settings). */
   onPlay: (req: PlayRequest) => void;
   /** Bumped when the player on top closes. */
   refocus?: number;
+  /** True while the player is on top: the pages behind it stay idle. */
+  covered?: boolean;
 }) {
   const {changeServer} = useAuth();
   const keplerBack = useKeplerBackHandler();
@@ -155,7 +158,7 @@ export function SettingsScreen({
           ) : top.kind === 'server' ? (
             <ServerPage />
           ) : top.kind === 'downloads' ? (
-            <DownloadsPage onPlay={onPlay} focusToken={refocus} />
+            <DownloadsPage onPlay={onPlay} focusToken={refocus} covered={covered} />
           ) : top.kind === 'plugins' ? (
             <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
           ) : (
