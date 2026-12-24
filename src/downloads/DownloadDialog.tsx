@@ -187,23 +187,36 @@ export function DownloadDialog({
   };
 
   // Each other episode on the source with this one's label; an episode
-  // without sources (or whose lookup fails) is left out.
+  // without sources (or whose lookup fails) is left out. The lookups run a
+  // chunk at a time: a season is dozens of episodes, and one GetStreams after
+  // another leaves the dialog on its busy button for the whole serial wait.
   const startBatch = async (g: BatchGroup): Promise<number> => {
-    const items = [];
-    for (const ep of g.episodes) {
-      let streamId = '';
-      if (ep.mediaId === meta.mediaId) {
-        streamId = source.id;
-      } else {
-        try {
-          streamId = pickSourceByLabel(await mycelium.getStreams(pluginId, ep.mediaId), source.label)?.id ?? '';
-        } catch {
-          streamId = '';
+    const items: (DownloadMeta & {streamId: string})[] = [];
+    // Enough to keep the round-trips off the critical path without opening
+    // dozens of GetStreams on the server at once.
+    const chunk = 6;
+    for (let i = 0; i < g.episodes.length; i += chunk) {
+      const part = g.episodes.slice(i, i + chunk);
+      const found = await Promise.all(
+        part.map(async ep => {
+          let streamId = '';
+          if (ep.mediaId === meta.mediaId) {
+            streamId = source.id;
+          } else {
+            try {
+              streamId = pickSourceByLabel(await mycelium.getStreams(pluginId, ep.mediaId), source.label)?.id ?? '';
+            } catch {
+              streamId = '';
+            }
+          }
+          return streamId;
+        }),
+      );
+      part.forEach((ep, k) => {
+        if (found[k]) {
+          items.push({...ep, streamId: found[k]});
         }
-      }
-      if (streamId) {
-        items.push({...ep, streamId});
-      }
+      });
     }
     if (!items.length) {
       return 0;
