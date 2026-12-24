@@ -114,6 +114,9 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   // over the whole home, settings page closed on any profile change.
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  // The profile the user is in *now*: forgetDevice reads it after its await,
+  // which can land long after he cancelled and picked another one.
+  const profileRef = useRef('');
 
   const save = useCallback(async (s: DeviceSession) => {
     setSession(s);
@@ -176,6 +179,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         if (p && (!p.pinProtected || p.unlocked)) {
           mycelium.setProfile(p.profileId);
           setLanguageProfile(p.profileId);
+          profileRef.current = p.profileId;
           setProfile(p);
           setPhase('home');
           return;
@@ -225,6 +229,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     (p: ProfileResponse) => {
       mycelium.setProfile(p.profileId);
       setLanguageProfile(p.profileId);
+      profileRef.current = p.profileId;
       setProfile(p);
       save({...session, lastProfileId: p.profileId});
       setPhase('home');
@@ -234,6 +239,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
 
   const exitProfile = useCallback(() => {
     mycelium.setProfile('');
+    profileRef.current = '';
     setLanguageProfile('');
     setProfile(null);
     setPhase('profiles');
@@ -259,7 +265,11 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         // Ignored on purpose — see above.
       }
       await clearDefaultIf(profileId);
-      exitProfile();
+      // The RPC can outlive the dialog: if the user cancelled it and is in
+      // another profile (or already left), don't expel him from that one.
+      if (profileRef.current === profileId) {
+        exitProfile();
+      }
     },
     [clearDefaultIf, exitProfile],
   );
@@ -290,6 +300,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     }
     mycelium.creds.jwt = '';
     mycelium.setProfile('');
+    profileRef.current = '';
     setLanguageProfile('');
     setProfile(null);
     await save({...emptySession(), deviceId: session.deviceId});
@@ -300,6 +311,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     const cur = sessionRef.current;
     mycelium.creds.jwt = '';
     mycelium.setProfile('');
+    profileRef.current = '';
     setLanguageProfile('');
     clearRemoteAccess(); // the dialog sits above the pairing screen and holds the focus
     setProfile(null);

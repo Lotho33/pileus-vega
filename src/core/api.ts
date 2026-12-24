@@ -169,10 +169,18 @@ export class Mycelium {
 
   /** forgetDevice drops "Ricorda dispositivo": the PIN is asked again here. */
   lockProfile(profileId: string, forgetDevice: boolean) {
-    return this.rpc.unary(A + 'LockProfile', auth.LockProfileRequest, auth.LockProfileResponse, {
-      profileId,
-      forgetDevice,
-    });
+    return this.rpc.unary(
+      A + 'LockProfile',
+      auth.LockProfileRequest,
+      auth.LockProfileResponse,
+      {
+        profileId,
+        forgetDevice,
+      },
+      // Best-effort from forgetDevice: the 20 s unary default (plus the client's
+      // 3 s guard) would freeze the settings screen on a dead server.
+      {timeoutMs: 5000},
+    );
   }
 
   getDownloadOptions(pluginId: string, streamId: string) {
