@@ -96,6 +96,9 @@ export function HomeScreen() {
   const cwRef = useRef(cw);
   cwRef.current = cw;
   const [error, setError] = useState('');
+  /** Bumped by a failed silent re-read: nothing else changes there, and the
+   * poll below is keyed on it to try again. */
+  const [retryTick, setRetryTick] = useState(0);
   // By id: reordering or hiding plugins keeps the one on screen.
   const [selectedId, setSelectedId] = useState('');
   const [navOpen, setNavOpen] = useState(false);
@@ -185,6 +188,15 @@ export function HomeScreen() {
         // The device's token is no longer valid: re-pair, "Riprova" can't help.
         if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
           sessionExpired();
+          return;
+        }
+        // A silent re-read must not tear down what is on screen: an empty
+        // list is the "no plugin" page, and that unmounts the settings page,
+        // the player, the details, La mia lista and Calendario over the home.
+        // What is up stays as it is, and the tick re-arms the poll below,
+        // since nothing else changed here.
+        if (keepList) {
+          setRetryTick(n => n + 1);
           return;
         }
         setError(errorText(e));
@@ -515,15 +527,17 @@ export function HomeScreen() {
   const canCloseNav = navOpen;
 
   // The server may still be syncing the plugin on screen and finish seconds
-  // after the list was read: re-read it while that plugin is not ready, or
-  // "Sincronizzazione in corso…" would stay up for good.
+  // after the list was read: re-read it while that plugin is syncing, or
+  // "Sincronizzazione in corso…" would stay up for good. A plugin to
+  // configure or in error does not come back on its own: polling it reads the
+  // same list every 15 s for as long as the app is open.
   useEffect(() => {
-    if (!plugin || ready) {
+    if (!plugin || plugin.statusLabel !== 'syncing') {
       return;
     }
     const t = setTimeout(() => load(true), PLUGIN_SYNC_MS);
     return () => clearTimeout(t);
-  }, [plugin, ready, load]);
+  }, [plugin, retryTick, load]);
 
   // Back closes search or the nav when open; otherwise the first press only shows
   // "Premi di nuovo per uscire" and a second one within the window exits.
