@@ -653,11 +653,26 @@ export function HomeScreen() {
   }
 
   if (!plugins.length) {
+    // The profile's prefs can hide every plugin, from this TV or from another
+    // device of the profile: the empty state must still reach Settings, or
+    // hiding the last plugin leaves no way to bring it back.
+    if (settingsOpen) {
+      return <SettingsScreen onPlay={setPlayer} refocus={settingsRefocus} onClose={() => setSettingsOpen(false)} />;
+    }
+    // The server answered with plugins the prefs hide: "Riprova" would fetch
+    // the same list, so the way out is the settings page.
+    const hiddenByPrefs = !!rawPlugins?.length;
+    const message =
+      error || (hiddenByPrefs ? 'Tutti i plugin sono nascosti.' : 'Nessun plugin disponibile su questo server.');
     return (
       <View style={styles.center}>
-        <Text style={styles.message}>{error || 'Nessun plugin disponibile su questo server.'}</Text>
+        <Text style={styles.message}>{message}</Text>
         <View style={styles.actions}>
-          <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />
+          {hiddenByPrefs ? (
+            <FocusButton label="Impostazioni" primary onPress={() => setSettingsOpen(true)} hasTVPreferredFocus />
+          ) : (
+            <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />
+          )}
           <FocusButton label="Cambia profilo" onPress={exitProfile} />
         </View>
       </View>
