@@ -323,6 +323,9 @@ export function PlayerScreen({
   const stallStrikes = useRef(0);
   // Kept to hand them to a rebuilt engine ("Riavvia").
   const surfaceHandle = useRef<string | null>(null);
+  // The poll waiting for the engine: it stops with the screen, not on the
+  // 60 s guard, so an open/back while the stream resolves leaks no timer.
+  const pendingSurfaceStop = useRef<(() => void) | null>(null);
   const captionsHandle = useRef<string | null>(null);
   const errorGrace = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Audio track remembered per series (audio_lang_pref.dart), and the live
@@ -698,6 +701,8 @@ export function PlayerScreen({
     }
     return () => {
       alive.current = false;
+      pendingSurfaceStop.current?.();
+      pendingSurfaceStop.current = null;
       if (errorGrace.current) {
         clearTimeout(errorGrace.current);
       }
@@ -1591,7 +1596,8 @@ export function PlayerScreen({
     if (engine.current) {
       engine.current.setSurface(h);
     } else {
-      pendingSurface(engine, h);
+      pendingSurfaceStop.current?.();
+      pendingSurfaceStop.current = pendingSurface(engine, h);
     }
   }, []);
   const onSurfaceDestroyed = useCallback((h: string) => {
@@ -2018,7 +2024,11 @@ function pendingSurface(engine: React.MutableRefObject<PlayerEngine | null>, han
       clearInterval(t);
     }
   }, 100);
-  setTimeout(() => clearInterval(t), 60000);
+  const guard = setTimeout(() => clearInterval(t), 60000);
+  return () => {
+    clearInterval(t);
+    clearTimeout(guard);
+  };
 }
 
 const styles = scaledStyles({
