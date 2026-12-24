@@ -205,6 +205,11 @@ export function SearchScreen({
   const [focused, setFocused] = useState(0);
   const filterBtn = useRef<View>(null);
   const seq = useRef(0);
+  // Whose focus a new answer may take back: the row's, and only while the
+  // keyboard or the filter panel is not holding it. Read by runSearch, whose
+  // deps stay plugin-only.
+  const rowHoldsFocus = useRef(false);
+  rowHoldsFocus.current = !keyboardVisible && !panelOpen && !covered;
 
   const loadFilters = useCallback(async () => {
     setFiltersStatus('loading');
@@ -272,6 +277,12 @@ export function SearchScreen({
         });
         if (page === 1) {
           setFocused(0);
+          // The new first card replaces the cell the focus sits on: ask for
+          // it back on the row, or the native engine drops it wherever it
+          // lands (a card off to the right, the header).
+          if (rowHoldsFocus.current) {
+            setRefocus(t => t + 1);
+          }
         }
       } catch (e) {
         if (id !== seq.current) {
@@ -543,8 +554,11 @@ export function SearchScreen({
                 the row instead of replacing it. */}
             {error ? <Text style={styles.errorBar}>{error}</Text> : null}
             {loading ? <Spinner style={[styles.refreshing, {right: hPad}]} /> : null}
+            {/* Keyed on the card shape alone: keying it on the first card too
+                rebuilt every cell on each new query (covers reloaded, the row
+                back to its short window, the cell under the focus gone). */}
             <CarouselRow
-              key={`${results?.variant}:${cards[0].key}`}
+              key={results?.variant ?? 'poster'}
               cards={cards}
               variant={results?.variant ?? 'poster'}
               L={L}
