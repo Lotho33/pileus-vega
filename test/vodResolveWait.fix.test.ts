@@ -61,9 +61,8 @@ describe('vod resolve wait', () => {
     expect(calls.length).toBeLessThanOrEqual(2);
   });
 
-  // mycelium goes on with a resolve whose caller gave up and gives its result
-  // to the next one (resolve_flight.go).
-  test.each([20, 45, 75, 85, 100])('a source ready after %i s still plays', async secs => {
+  // mycelium lets a plugin work up to 90 s on a resolve.
+  test.each([20, 45, 75, 85])('a source ready after %i s still plays', async secs => {
     const end = Date.now() + secs * 1000;
     jest.spyOn(mycelium, 'resolveStream').mockImplementation(async (_req, opts) => {
       const limit = opts?.timeoutMs ?? HANG_MS;

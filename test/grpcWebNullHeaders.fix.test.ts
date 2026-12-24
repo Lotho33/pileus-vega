@@ -57,7 +57,7 @@ class NullHeadersXHR {
   abort() {
     this.onabort?.();
   }
-  send(b: ArrayBuffer) {
+  send(_b: ArrayBuffer) {
     NullHeadersXHR.last = this;
     this.status = NullHeadersXHR.next.status;
     this.response = NullHeadersXHR.next.body.slice().buffer;

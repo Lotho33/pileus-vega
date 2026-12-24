@@ -109,9 +109,9 @@ const LIVE_ATTEMPTS = 2;
 /**
  * A VOD resolve keeps the 90 s of core/api.ts: that is how long mycelium lets
  * a plugin work on one, and slow sources do use it. A timeout is followed by
- * one last, shorter try — mycelium carries on with a resolve whose caller gave
- * up and hands its result to the next one — so a node that never answers costs
- * two minutes, not the whole ladder at 90 s a try (over six).
+ * one last, shorter try, for a hiccup: mycelium cancels a resolve nobody waits
+ * for any more, so that try starts over. A node that never answers costs two
+ * minutes, not the whole ladder at 90 s a try (over six).
  */
 export const VOD_LAST_TRY_TIMEOUT_MS = 30000;
 
