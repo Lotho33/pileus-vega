@@ -14,8 +14,19 @@ import {mycelium} from './api';
 /** A season or folder never gets this long: it only bounds a plugin inventing new ids forever. */
 const MAX_PAGES = 40;
 
-/** Every page of Browse(parentId), both channels, each item once. */
-export async function browseAll(pluginId: string, parentId: string): Promise<BrowseResponse> {
+/**
+ * Every page of Browse(parentId), both channels, each item once.
+ *
+ * A page after the first that fails ends the walk with what came before it and
+ * `hasMore` true: a list on screen is better cut than gone. `complete` throws
+ * instead, for who draws a conclusion from the end of the list (Continue
+ * Watching would take a cut season for a finished one and drop its row).
+ */
+export async function browseAll(
+  pluginId: string,
+  parentId: string,
+  {complete = false}: {complete?: boolean} = {},
+): Promise<BrowseResponse> {
   const seen = new Set<string>();
   const items: CatalogItem[] = [];
   const episodes: EpisodeInfo[] = [];
@@ -30,14 +41,23 @@ export async function browseAll(pluginId: string, parentId: string): Promise<Bro
     }
     return n;
   };
+  let cut = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
     // Page 1 as every caller asks for it, the others with the number.
-    const r =
-      page === 1 ? await mycelium.browse(pluginId, parentId) : await mycelium.browse(pluginId, parentId, '', page);
+    let r: BrowseResponse;
+    try {
+      r = page === 1 ? await mycelium.browse(pluginId, parentId) : await mycelium.browse(pluginId, parentId, '', page);
+    } catch (e) {
+      if (page === 1 || complete) {
+        throw e;
+      }
+      cut = true;
+      break;
+    }
     const fresh = take(items, r.items) + take(episodes, r.episodes);
     if (!r.hasMore || !fresh) {
       break;
     }
   }
-  return BrowseResponse.fromPartial({items, episodes});
+  return BrowseResponse.fromPartial({items, episodes, hasMore: cut});
 }

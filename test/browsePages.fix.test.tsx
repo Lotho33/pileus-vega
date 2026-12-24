@@ -7,6 +7,8 @@ import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
 import {FlatList} from 'react-native';
 import {mycelium} from '../src/core/api';
+import {browseAll} from '../src/core/browseAll';
+import {GrpcError, GrpcStatus} from '../src/core/grpcWeb';
 import {BrowseResponse, ContinueWatchingItem, DetailsResponse, EpisodeInfo} from '../src/gen/media';
 import {hasNextEpisode, loadEpisodeNav, stepEpisode} from '../src/player/episodes';
 import {CwAdvanceRequest, tryAdvanceContinueWatching} from '../src/player/cwAdvance';
@@ -155,6 +157,35 @@ describe('a browse the plugin paginates', () => {
     );
     expect(nav?.nav.episodes).toHaveLength(1);
     expect(calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('a later page that fails keeps the episodes already read', async () => {
+    jest.spyOn(mycelium, 'browse').mockImplementation(async (_p, dir, _c, page = 1) => {
+      if (page > 1) {
+        throw new GrpcError(GrpcStatus.UNAVAILABLE, 'giù');
+      }
+      return pageOf(dir, page);
+    });
+    const r = await browseAll('p', 's1');
+    expect(r.episodes).toHaveLength(PER_PAGE);
+    expect(r.hasMore).toBe(true);
+    await expect(browseAll('p', 's1', {complete: true})).rejects.toBeInstanceOf(GrpcError);
+  });
+
+  it('Continue Watching never takes a cut season for a finished one', async () => {
+    jest.spyOn(mycelium, 'browse').mockImplementation(async (_p, dir, _c, page = 1) => {
+      if (page > 1) {
+        throw new GrpcError(GrpcStatus.INTERNAL, 'errore');
+      }
+      return pageOf(dir, page);
+    });
+    await tryAdvanceContinueWatching(cwReq()).catch(() => {});
+    expect(deletes).toEqual([]);
+  });
+
+  it('a first page that fails is still an error', async () => {
+    jest.spyOn(mycelium, 'browse').mockRejectedValue(new GrpcError(GrpcStatus.UNAVAILABLE, 'giù'));
+    await expect(browseAll('p', 's1')).rejects.toBeInstanceOf(GrpcError);
   });
 
   it('a folder longer than one page lists all of it', async () => {

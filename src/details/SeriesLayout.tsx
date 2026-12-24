@@ -400,7 +400,10 @@ export function SeriesLayout({
               extra: e.extra ?? {},
               episodeNumbering: EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
             }));
-        seasonCache.current.set(season.directoryId, eps);
+        // A season cut by a failed page is read again next time.
+        if (!r.hasMore) {
+          seasonCache.current.set(season.directoryId, eps);
+        }
         setEpisodes(eps);
         setStart(0);
         focusSoon(() => epRefs.current.get(0));

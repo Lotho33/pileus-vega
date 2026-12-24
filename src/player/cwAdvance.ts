@@ -154,7 +154,7 @@ export function matchEpisode(eps: EpisodeEntry[], r: EpisodeMatcher): number {
 }
 
 async function seasonEpisodes(pluginId: string, seasonId: string): Promise<EpisodeEntry[]> {
-  return episodesOf(await browseAll(pluginId, seasonId));
+  return episodesOf(await browseAll(pluginId, seasonId, {complete: true}));
 }
 
 /** The episode after the current one across seasons, 'end' when the series is over, null when it can't be placed. */
@@ -172,7 +172,7 @@ async function findNext(r: CwAdvanceRequest): Promise<Next | null> {
   }
   if (!seasonIds.length) {
     // Single-level series: the episodes sit right under it.
-    const eps = episodesOf(await browseAll(r.pluginId, r.seriesId));
+    const eps = episodesOf(await browseAll(r.pluginId, r.seriesId, {complete: true}));
     const idx = matchEpisode(eps, r);
     if (idx < 0) {
       return null;
