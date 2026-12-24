@@ -647,6 +647,10 @@ export function PlayerScreen({
         start(next, false, pre && pre.streamId === next.streamId ? pre.resolved : undefined);
       } catch (err) {
         if (alive.current) {
+          // Nothing moved: drop the latch the caller raised, or the next end
+          // of this episode would advance nothing (auto-advance is dead for
+          // the whole session after one failed switch).
+          autoAdvanced.current = false;
           const msg = err instanceof Error ? err.message : String(err);
           setPhase({
             kind: 'error',
