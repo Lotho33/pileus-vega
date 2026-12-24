@@ -78,10 +78,18 @@ function statusText(p: PluginInfo): string {
   return `${p.catalogs.length} ${p.catalogs.length === 1 ? 'sezione' : 'sezioni'}`;
 }
 
+/**
+ * L'ultima lista letta. Tornando indietro da un plugin la pagina si rimonta
+ * (PageSlot chiave la pagina con la sua identità): senza questa la lista
+ * ripartirebbe da `null` e, per tutto il tempo di ListPlugins (fino a ~23 s),
+ * lo schermo avrebbe solo lo spinner e nessuna riga focusabile.
+ */
+let lastList: PluginInfo[] | null = null;
+
 export function PluginsPage({onOpen}: {onOpen: (p: PluginInfo) => void}) {
   const first = useRef<View>(null);
   const {prefs, save} = usePluginPrefs();
-  const [list, setList] = useState<PluginInfo[] | null>(null);
+  const [list, setList] = useState<PluginInfo[] | null>(lastList);
   const [error, setError] = useState('');
   const [reorder, setReorder] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
@@ -89,7 +97,10 @@ export function PluginsPage({onOpen}: {onOpen: (p: PluginInfo) => void}) {
   useEffect(() => {
     mycelium
       .listPlugins()
-      .then(setList)
+      .then(res => {
+        lastList = res;
+        setList(res);
+      })
       .catch(e => setError(errorText(e)));
   }, []);
 
