@@ -2,7 +2,7 @@
 // The Vega counterpart of pileus-player's AuthBloc, reduced to what the
 // first screens need.
 
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import type {ProfileResponse} from '../gen/auth';
 import {mycelium} from '../core/api';
 import {clearRemoteAccess} from '../core/remote';
@@ -107,6 +107,13 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   const [phase, setPhase] = useState<Phase>('booting');
   const [session, setSession] = useState<DeviceSession>(emptySession());
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  // The session the callbacks read: a save() hands out a new session object, so
+  // keeping it out of their deps keeps their identity stable. sessionExpired
+  // among them: HomeScreen's load() (and ProfilesScreen's) is keyed on it, and
+  // a new identity made the mount effect read the plugin list again — spinner
+  // over the whole home, settings page closed on any profile change.
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
 
   const save = useCallback(async (s: DeviceSession) => {
     setSession(s);
@@ -290,14 +297,15 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   }, [save, session]);
 
   const sessionExpired = useCallback(async () => {
+    const cur = sessionRef.current;
     mycelium.creds.jwt = '';
     mycelium.setProfile('');
     setLanguageProfile('');
     clearRemoteAccess(); // the dialog sits above the pairing screen and holds the focus
     setProfile(null);
-    await save({...emptySession(), deviceId: session.deviceId, serverInput: session.serverInput});
+    await save({...emptySession(), deviceId: cur.deviceId, serverInput: cur.serverInput});
     setPhase('pairing');
-  }, [save, session]);
+  }, [save]);
 
   return (
     <Ctx.Provider
