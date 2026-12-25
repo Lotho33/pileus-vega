@@ -94,7 +94,8 @@ export function parseServerAddressInput(rawInput: string): ParsedServerAddress {
   } else {
     const colon = rest.lastIndexOf(':');
     const maybePort = colon >= 0 ? rest.slice(colon + 1) : '';
-    if (colon > 0 && /^\d+$/.test(maybePort)) {
+    // A bare IPv6 literal has many colons; only a single colon means a port.
+    if (colon > 0 && !rest.slice(0, colon).includes(':') && /^\d+$/.test(maybePort)) {
       host = rest.slice(0, colon);
       port = Number(maybePort);
     } else {
