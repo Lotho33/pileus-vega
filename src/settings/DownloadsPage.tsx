@@ -80,6 +80,9 @@ export function DownloadsPage({
   const first = useRef<View>(null);
   const [data, setData] = useState<ListDownloadsResponse | null>(null);
   const [error, setError] = useState('');
+  // Why a refused action failed («Elimina», «Annulla download»): its own
+  // message, because the reload act() starts right after it zeroes `error`.
+  const [actionError, setActionError] = useState('');
   const [open, setOpen] = useState<DownloadInfo | null>(null);
   const [refocus, setRefocus] = useState(0);
   // The series whose episodes are shown (its group key), null = the list.
@@ -130,10 +133,11 @@ export function DownloadsPage({
   };
   const act = async (fn: () => Promise<unknown>) => {
     close();
+    setActionError('');
     try {
       await fn();
     } catch (e) {
-      setError(errorText(e));
+      setActionError(errorText(e));
     }
     load();
   };
@@ -191,6 +195,7 @@ export function DownloadsPage({
     <>
       <Page title={openSeries?.title ?? 'Download'} first={first} focusToken={focusToken + refocus + (data ? 1 : 0)}>
         {!data && !error ? <Spinner style={styles.spinner} /> : null}
+        {actionError ? <Note text={actionError} /> : null}
         {error ? <Note text={`Impossibile caricare i download: ${error}`} /> : null}
         {data && !list.length ? (
           <Note text="Nessun download. I contenuti scaricati sul server compariranno qui." />

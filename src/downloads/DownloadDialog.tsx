@@ -63,14 +63,22 @@ export function DownloadDialog({
   const [groupIdx, setGroupIdx] = useState(-1);
   const group = groupIdx >= 0 ? batch[groupIdx] : undefined;
 
+  // Back and «Annulla» close the dialog at once, while a season can still be
+  // in flight: false means the work started by «Scarica» must stop instead of
+  // creating the downloads behind a dialog that is gone.
+  const aliveRef = useRef(true);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const giveUp = () => {
+    aliveRef.current = false;
+    closeRef.current();
+  };
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       if (leaving.current) {
         return false;
       }
-      closeRef.current();
+      giveUp();
       return true;
     });
     return () => sub.remove();
@@ -151,6 +159,9 @@ export function DownloadDialog({
     try {
       if (group) {
         const n = await startBatch(group);
+        if (!aliveRef.current) {
+          return;
+        }
         downloadedIndex.markRequested(
           pluginId,
           group.episodes.map(e => e.mediaId),
@@ -174,6 +185,9 @@ export function DownloadDialog({
         upgradeIfBetter: opts.qualityBelowUsual && upgrade,
         ...meta,
       });
+      if (!aliveRef.current) {
+        return;
+      }
       downloadedIndex.markRequested(pluginId, [meta.mediaId]);
       onClose(
         preferred
@@ -196,6 +210,10 @@ export function DownloadDialog({
     // dozens of GetStreams on the server at once.
     const chunk = 6;
     for (let i = 0; i < g.episodes.length; i += chunk) {
+      // Cancelled while the previous chunk was in flight: no more GetStreams.
+      if (!aliveRef.current) {
+        return 0;
+      }
       const part = g.episodes.slice(i, i + chunk);
       const found = await Promise.all(
         part.map(async ep => {
@@ -218,7 +236,8 @@ export function DownloadDialog({
         }
       });
     }
-    if (!items.length) {
+    // The last chunk answered after the cancel: CreateDownloads is not sent.
+    if (!aliveRef.current || !items.length) {
       return 0;
     }
     const r = await mycelium.createDownloads({
@@ -313,7 +332,7 @@ export function DownloadDialog({
           ) : null}
         </ScrollView>
         <View style={styles.actions}>
-          <FocusButton ref={cancelRef} label="Annulla" onPress={() => onClose()} />
+          <FocusButton ref={cancelRef} label="Annulla" onPress={giveUp} />
           {opts?.available ? (
             <FocusButton
               label={group ? `Scarica ${group.episodes.length}` : 'Scarica'}
