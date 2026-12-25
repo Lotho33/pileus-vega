@@ -18,9 +18,13 @@ import type {PluginInfo} from '../gen/media';
 import {colors, px, scaledStyles} from '../theme';
 import {LandscapeCard, PosterCard} from './Cards';
 import type {HomeLayout} from './layout';
+import type {SeededResults} from '../search/SearchScreen';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
 import {FadeAway, FadeIn, FocusTint, useFocusScale} from '../components/Motion';
 import {motionOn} from '../core/motion';
+
+/** The page the preview answered, and the term it answered it for. */
+type Answered = SeededResults & {query: string};
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
@@ -270,7 +274,7 @@ export function QuickSearch({
   open: boolean;
   onClose: () => void;
   onOpenItem: (card: CardModel) => void;
-  onOpenFullSearch: (query: string) => void;
+  onOpenFullSearch: (query: string, page1?: SeededResults) => void;
   /** Text typed on a phone (core/remote.ts) opens the search. */
   onRemoteOpen?: () => void;
 }) {
@@ -298,6 +302,8 @@ export function QuickSearch({
   const [variant, setVariant] = useState<CardVariant>('poster');
   /** Results past the preview (the "+N" of the see-all button). */
   const [more, setMore] = useState(0);
+  /** The whole page the preview answered, for the handoff to the full search. */
+  const answered = useRef<Answered | null>(null);
   const [pending, setPending] = useState(false);
   const seq = useRef(0);
   const recorder = useRef(new RecentSearchRecorder()).current;
@@ -332,6 +338,9 @@ export function QuickSearch({
   useEffect(() => {
     const q = query.trim();
     const id = ++seq.current;
+    // A keystroke supersedes the page on screen: the handoff must not carry
+    // the results of a term the bar has moved on from.
+    answered.current = null;
     recorder.typing();
     if (q.length < MIN_QUERY) {
       setPending(false);
@@ -351,6 +360,7 @@ export function QuickSearch({
           setVariant(v);
           setResults(all.slice(0, PREVIEW_COUNT));
           setMore(Math.max(0, all.length - PREVIEW_COUNT));
+          answered.current = {query: q, cards: all, variant: v, hasMore: r.hasMore};
           recorder.settled(plugin.pluginId, q, all.length > 0);
         }
       } catch {
@@ -380,10 +390,14 @@ export function QuickSearch({
     [onClose, onOpenItem, recorder, plugin.pluginId],
   );
   const openFull = () => {
-    if (query.trim()) {
+    const q = query.trim();
+    if (q) {
       recorder.submit(plugin.pluginId, query);
     }
-    onOpenFullSearch(query);
+    // The preview already has this page on screen: hand it over, or the full
+    // search asks the plugin for the same results a second time.
+    const page1 = answered.current;
+    onOpenFullSearch(query, page1 && page1.query === q && page1.cards.length ? page1 : undefined);
   };
 
   const label = plugin.name || plugin.pluginId;

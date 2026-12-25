@@ -32,6 +32,16 @@ import {attachRemoteText, detachRemoteText} from '../core/remote';
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
 
+/**
+ * The first page of a search, already answered elsewhere (the quick search's
+ * preview): the row starts with it and the plugin is not asked for it again.
+ */
+export interface SeededResults {
+  cards: CardModel[];
+  variant: CardVariant;
+  hasMore: boolean;
+}
+
 interface Results {
   cards: CardModel[];
   /** Mostly live results: 16:9 cards and no further pages. */
@@ -165,12 +175,15 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
 export function SearchScreen({
   plugin,
   initialQuery,
+  /** Page 1 of `initialQuery`, already on the caller's screen. */
+  initialResults,
   covered,
   onClose,
   onOpenItem,
 }: {
   plugin: PluginInfo;
   initialQuery: string;
+  initialResults?: SeededResults;
   /** A details page is open on top: Back and focus belong to it. */
   covered: boolean;
   onClose: () => void;
@@ -196,7 +209,19 @@ export function SearchScreen({
   const [active, setActive] = useState<ActiveFilters>({});
   const [filters, setFilters] = useState<SearchFilter[]>([]);
   const [filtersStatus, setFiltersStatus] = useState<FiltersStatus>('loading');
-  const [results, setResults] = useState<Results | null>(null);
+  const [results, setResults] = useState<Results | null>(() =>
+    initialResults
+      ? {
+          cards: initialResults.cards,
+          variant: initialResults.variant,
+          query: initialQuery.trim(),
+          page: 1,
+          hasMore: initialResults.hasMore,
+          loadingMore: false,
+          moreFailed: false,
+        }
+      : null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [keyboardVisible, setKeyboardVisible] = useState(true);
@@ -310,6 +335,9 @@ export function SearchScreen({
 
   // Query changes are debounced; filter changes search right away.
   const lastFilters = useRef(active);
+  // The query whose page 1 came with the props: already answered, so the
+  // first pass must not ask the plugin for the same results a second time.
+  const seededQuery = useRef(initialResults ? initialQuery.trim() : null);
   useEffect(() => {
     const q = query.trim();
     const filtersChanged = lastFilters.current !== active;
@@ -319,6 +347,10 @@ export function SearchScreen({
       setResults(null);
       setLoading(false);
       setError('');
+      return;
+    }
+    if (q === seededQuery.current && !Object.keys(active).length) {
+      seededQuery.current = null;
       return;
     }
     const t = setTimeout(() => runSearch(q, active, 1), filtersChanged ? 0 : DEBOUNCE_MS);

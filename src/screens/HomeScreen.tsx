@@ -34,7 +34,7 @@ import {SLIDE} from '../components/SlideIn';
 import {NAV_IN_MS, NAV_OUT_MS, PluginNav, prefetchPluginIcons} from '../home/PluginNav';
 import {QuickSearch} from '../home/QuickSearch';
 import {errorText, useAuth} from '../state/auth';
-import {SearchScreen} from '../search/SearchScreen';
+import {SearchScreen, type SeededResults} from '../search/SearchScreen';
 import {SettingsScreen} from './SettingsScreen';
 import {colors, font, scaledStyles, space} from '../theme';
 import {Spinner} from '../components/Spinner';
@@ -147,7 +147,7 @@ export function HomeScreen() {
     });
     return () => setRemotePlayHandler(null);
   }, []);
-  const [fullSearch, setFullSearch] = useState<{query: string} | null>(null);
+  const [fullSearch, setFullSearch] = useState<{query: string; results?: SeededResults} | null>(null);
   const [stack, setStack] = useState<OpenTarget[]>([]);
   const [player, setPlayer] = useState<PlayRequest | null>(null);
   const [live, setLive] = useState<OpenTarget | null>(null);
@@ -267,10 +267,10 @@ export function HomeScreen() {
     }, REFOCUS_AFTER_HIDE_MS);
   }, []);
 
-  const openFullSearch = useCallback((query: string) => {
+  const openFullSearch = useCallback((query: string, results?: SeededResults) => {
     searchOpenRef.current = false;
     setSearchOpen(false);
-    setFullSearch({query});
+    setFullSearch({query, results});
   }, []);
 
   const closeFullSearch = useCallback(() => refocusRow(true, () => setFullSearch(null)), [refocusRow]);
@@ -827,6 +827,7 @@ export function HomeScreen() {
           <SearchScreen
             plugin={plugin}
             initialQuery={fullSearch.query}
+            initialResults={fullSearch.results}
             covered={stack.length > 0 || !!player || !!live}
             onClose={closeFullSearch}
             onOpenItem={openItem}
