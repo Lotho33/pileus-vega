@@ -17,7 +17,6 @@ import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import type {DownloadOptionsResponse, StreamSource} from '../gen/media';
 import {Note, Row, SectionHeader, StepperRow} from '../settings/ui';
-import {pickSourceByLabel} from '../player/episodes';
 import type {BatchGroup, DownloadMeta} from './batch';
 import {errorText} from '../state/auth';
 import {colors, font, scaledStyles, space} from '../theme';
@@ -158,20 +157,25 @@ export function DownloadDialog({
     setBusy(true);
     try {
       if (group) {
-        const n = await startBatch(group);
+        const {n, sent, skipped} = await startBatch(group);
         if (!aliveRef.current) {
           return;
         }
-        downloadedIndex.markRequested(
-          pluginId,
-          group.episodes.map(e => e.mediaId),
-        );
+        // Only the episodes that really went to the server: one left out has
+        // no download, and «Scaricato» with a dead onPress would take it away.
+        downloadedIndex.markRequested(pluginId, sent);
         onClose(
           n === 0
             ? 'Nessun episodio con una sorgente disponibile.'
             : `${n} download ${
                 preferred ? `programmati (${opts.preferredHours})` : 'avviati'
-              }: li trovi in Impostazioni › Download.`,
+              }: li trovi in Impostazioni › Download.${
+                skipped
+                  ? ` ${
+                      skipped === 1 ? '1 episodio non è stato scaricato' : `${skipped} episodi non sono stati scaricati`
+                    }.`
+                  : ''
+              }`,
         );
         return;
       }
@@ -204,7 +208,7 @@ export function DownloadDialog({
   // without sources (or whose lookup fails) is left out. The lookups run a
   // chunk at a time: a season is dozens of episodes, and one GetStreams after
   // another leaves the dialog on its busy button for the whole serial wait.
-  const startBatch = async (g: BatchGroup): Promise<number> => {
+  const startBatch = async (g: BatchGroup): Promise<{n: number; sent: string[]; skipped: number}> => {
     const items: (DownloadMeta & {streamId: string})[] = [];
     // Enough to keep the round-trips off the critical path without opening
     // dozens of GetStreams on the server at once.
@@ -212,7 +216,7 @@ export function DownloadDialog({
     for (let i = 0; i < g.episodes.length; i += chunk) {
       // Cancelled while the previous chunk was in flight: no more GetStreams.
       if (!aliveRef.current) {
-        return 0;
+        return {n: 0, sent: [], skipped: g.episodes.length};
       }
       const part = g.episodes.slice(i, i + chunk);
       const found = await Promise.all(
@@ -222,7 +226,11 @@ export function DownloadDialog({
             streamId = source.id;
           } else {
             try {
-              streamId = pickSourceByLabel(await mycelium.getStreams(pluginId, ep.mediaId), source.label)?.id ?? '';
+              // A strict match: the episode is downloaded on the label chosen
+              // in «Lingua», not on the first source it happens to have.
+              const want = source.label.toLowerCase();
+              const streams = await mycelium.getStreams(pluginId, ep.mediaId);
+              streamId = streams.find(s => !want || s.label.toLowerCase() === want)?.id ?? '';
             } catch {
               streamId = '';
             }
@@ -238,7 +246,7 @@ export function DownloadDialog({
     }
     // The last chunk answered after the cancel: CreateDownloads is not sent.
     if (!aliveRef.current || !items.length) {
-      return 0;
+      return {n: 0, sent: [], skipped: g.episodes.length};
     }
     const r = await mycelium.createDownloads({
       pluginId,
@@ -249,7 +257,11 @@ export function DownloadDialog({
       usePreferredHours: preferred,
       upgradeIfBetter: !!opts?.qualityBelowUsual && upgrade,
     });
-    return r.downloads.length || items.length;
+    return {
+      n: r.downloads.length || items.length,
+      sent: items.map(i => i.mediaId),
+      skipped: g.episodes.length - items.length,
+    };
   };
 
   return (

@@ -87,7 +87,8 @@ export function DownloadsPage({
   const [refocus, setRefocus] = useState(0);
   // The series whose episodes are shown (its group key), null = the list.
   const [series, setSeries] = useState<string | null>(null);
-  // The series just closed: focus lands back on its row, not the first one.
+  // The row focus lands back on when the series closes or a dialog closes:
+  // a group key in the list, an episode's download id inside a series.
   const [closed, setClosed] = useState<string | null>(null);
   const keplerBack = useKeplerBackHandler();
 
@@ -201,16 +202,24 @@ export function DownloadsPage({
           <Note text="Nessun download. I contenuti scaricati sul server compariranno qui." />
         ) : null}
         {openSeries ? (
-          openSeries.items.map((d, i) => (
-            <Row
-              key={d.downloadId}
-              ref={i === 0 ? first : undefined}
-              icon={d.status === 'completed' ? 'play' : 'arrowDown'}
-              label={episodeRowLabel(d)}
-              subtitle={downloadSubtitle(d)}
-              onPress={() => setOpen(d)}
-            />
-          ))
+          openSeries.items.map((d, i) => {
+            // The episode its dialog closed on (its download id), not the first.
+            const lands =
+              closed && openSeries.items.some(x => x.downloadId === closed) ? d.downloadId === closed : i === 0;
+            return (
+              <Row
+                key={d.downloadId}
+                ref={lands ? first : undefined}
+                icon={d.status === 'completed' ? 'play' : 'arrowDown'}
+                label={episodeRowLabel(d)}
+                subtitle={downloadSubtitle(d)}
+                onPress={() => {
+                  setClosed(d.downloadId);
+                  setOpen(d);
+                }}
+              />
+            );
+          })
         ) : (
           <>
             {list.length ? <SectionHeader title="Sul server" /> : null}
@@ -225,7 +234,11 @@ export function DownloadsPage({
                     icon={d.status === 'completed' ? 'play' : 'arrowDown'}
                     label={d.title}
                     subtitle={downloadSubtitle(d)}
-                    onPress={() => setOpen(d)}
+                    onPress={() => {
+                      // Remembered so closing the dialog lands focus here back.
+                      setClosed(g.key);
+                      setOpen(d);
+                    }}
                   />
                 );
               }
