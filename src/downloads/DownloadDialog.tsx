@@ -120,16 +120,17 @@ export function DownloadDialog({
     put(n);
   };
 
-  // First row once there is one; Annulla when the item can't be downloaded.
+  // First row once there is one; Annulla otherwise, including while the
+  // options are still in flight: with a single source nothing else is on
+  // screen yet, and leaving focus outside the scrim lets the D-pad act on the
+  // page behind the dialog (the native engine reassigns it, see core/focus).
   const ready = !!opts || !!error;
   const canStart = !!opts?.available;
   useEffect(() => {
     if (sources.length > 1 || (ready && canStart)) {
       return focusSoon(() => first.current);
     }
-    if (ready) {
-      return focusSoon(() => cancelRef.current);
-    }
+    return focusSoon(() => cancelRef.current);
   }, [ready, canStart, sources.length]);
 
   const variant = opts?.variants[variantIdx];
