@@ -132,8 +132,15 @@ export function EpisodeScreen({
   const rating = ep?.vote || item?.rating || 0;
   const parentId = item?.showId || ep?.showId || '';
 
+  // A rolled-forward row can carry the bare episode id instead of a stream id
+  // (streamIdForNext falls back to it), so match that too; a row of another
+  // series is not this episode's.
   const resume = cw.find(
-    c => c.pluginId === pluginId && c.progressTime > 0 && raw.sources.some(src => src.id === c.mediaId),
+    c =>
+      c.pluginId === pluginId &&
+      c.progressTime > 0 &&
+      (!parentId || c.parentId === parentId) &&
+      (c.mediaId === mediaId || raw.sources.some(src => src.id === c.mediaId)),
   );
   const base = emptyRequest({
     pluginId,

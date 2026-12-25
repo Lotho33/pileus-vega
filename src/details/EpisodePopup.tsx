@@ -106,8 +106,15 @@ export function EpisodePopup({
   const maxH = H - 60 * u;
   const closeD = Math.min(52 * u, Math.max(22 * u, 40 * s));
   const thumb = episode.thumbnailUrl || ctx.seriesPoster;
+  // A rolled-forward row can carry the bare episode id instead of a stream id
+  // (streamIdForNext falls back to it), so match that too; a row of another
+  // series is not this episode's.
   const resume = cw.find(
-    c => c.pluginId === ctx.pluginId && c.progressTime > 0 && sources.sources.some(src => src.id === c.mediaId),
+    c =>
+      c.pluginId === ctx.pluginId &&
+      c.progressTime > 0 &&
+      (!ctx.seriesId || c.parentId === ctx.seriesId) &&
+      (c.mediaId === episode.id || sources.sources.some(src => src.id === c.mediaId)),
   );
 
   // Fading out after it closed (Presence): the traps go with it (like
