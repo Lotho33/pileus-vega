@@ -3,7 +3,7 @@
 // resolves at once doesn't flash it. In place of React Native's
 // ActivityIndicator, which on Vega is the system's three dots.
 
-import React, {useEffect, useRef} from 'react';
+import React, {useEffect, useMemo, useRef} from 'react';
 import {Animated, Easing, StyleProp, StyleSheet, View, ViewStyle} from 'react-native';
 import {colors, px} from '../theme';
 
@@ -29,7 +29,9 @@ export function Spinner({
     loop.start();
     return () => loop.stop();
   }, [fade, spin]);
-  const rotate = spin.interpolate({inputRange: [0, 1], outputRange: ['0deg', '360deg']});
+  // Un nodo per la vita del componente: una interpolazione nuova a ogni render
+  // lo ri-attivava sul driver nativo (SlideIn.tsx lo fa già con useMemo).
+  const rotate = useMemo(() => spin.interpolate({inputRange: [0, 1], outputRange: ['0deg', '360deg']}), [spin]);
   // The caller's style places the box (a full-page `flex: 1` centres it);
   // only the ring inside turns, about its own centre.
   return (
