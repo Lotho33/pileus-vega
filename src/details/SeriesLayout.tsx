@@ -329,11 +329,17 @@ export function SeriesLayout({
   const myListSupported = useMyList().supported;
   const [seasonIdx, setSeasonIdx] = useState(0);
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
+  /** The season `episodes` belongs to: while another one loads, its rows are
+   * still up and can be played. */
+  const [listIdx, setListIdx] = useState(0);
   const [loading, setLoading] = useState(false);
   /** The season on screen failed its Browse: not an empty season, retryable. */
   const [seasonError, setSeasonError] = useState(false);
   const [start, setStart] = useState(0);
   const [popup, setPopup] = useState<EpisodeInfo | null>(null);
+  /** The list and season `popup` was opened from: the season on screen can
+   * change behind it (a load that ends), what it plays must not. */
+  const popupFrom = useRef<{episodes: EpisodeInfo[]; seasonIdx: number}>({episodes: [], seasonIdx: 0});
   const [plotOpen, setPlotOpen] = useState(false);
   const plotChip = useRef<View>(null);
   const closePlot = () => {
@@ -368,6 +374,7 @@ export function SeriesLayout({
         setLoading(false);
         setSeasonError(false);
         setSeasonIdx(idx);
+        setListIdx(idx);
         setEpisodes(known);
         setStart(0);
         focusSoon(() => epRefs.current.get(0));
@@ -403,13 +410,18 @@ export function SeriesLayout({
         if (!r.hasMore) {
           seasonCache.current.set(season.directoryId, eps);
         }
+        setListIdx(idx);
         setEpisodes(eps);
         setStart(0);
         focusSoon(() => epRefs.current.get(0));
       } catch {
-        // The list of the season that is there stays on screen: emptying it
-        // turned a failed read into "this series has no episodes".
+        // The rows of the season shown before go: under the pill of this one
+        // they would pass for its episodes. The notice below says what happened,
+        // instead of "no episodes".
         if (id === token.current) {
+          setListIdx(idx);
+          setEpisodes([]);
+          setStart(0);
           setSeasonError(true);
         }
       } finally {
@@ -462,8 +474,8 @@ export function SeriesLayout({
   // What the rows do, read through a ref so every row gets the same object
   // on every render: a step re-renders the list header, not 5…100 rows
   // (the held ↓ fell behind and skipped episodes when every row redrew).
-  const epLive = useRef({episodes, gate});
-  epLive.current = {episodes, gate};
+  const epLive = useRef({episodes, listIdx, gate});
+  epLive.current = {episodes, listIdx, gate};
   const [epApi] = useState<EpisodeApi>(() => ({
     focus: i => {
       inEpisodes.current = true;
@@ -480,6 +492,7 @@ export function SeriesLayout({
     press: i => {
       const ep = epLive.current.episodes[i];
       if (ep) {
+        popupFrom.current = {episodes: epLive.current.episodes, seasonIdx: epLive.current.listIdx};
         setPopup(ep);
       }
     },
@@ -800,8 +813,7 @@ export function SeriesLayout({
             ) : null}
             {/* A season that failed to load is not a season without episodes:
                 it says so, and "Riprova" reads it again (nothing else on the
-                page would — the load runs on `seasons` changing). Over the rows
-                of the season that is there, as the note bar is over the page. */}
+                page would — the load runs on `seasons` changing). */}
             {seasonError && !loading ? (
               <View style={styles.errBar}>
                 <Text style={[styles.errText, {fontSize: 16 * s}]}>Episodi non disponibili.</Text>
@@ -853,6 +865,8 @@ export function SeriesLayout({
             }
             onPlay={(streamId, sourceLabel, startAt, sources) => {
               const ep = popup;
+              const from = popupFrom.current;
+              const epSeason = seasons[from.seasonIdx];
               setPopup(null);
               onPlay(
                 emptyRequest({
@@ -868,22 +882,22 @@ export function SeriesLayout({
                   genres: sd?.genres ?? [],
                   rating: item.rating,
                   year: item.year,
-                  seasonNumber: ep.seasonNumber || season?.number || 0,
+                  seasonNumber: ep.seasonNumber || epSeason?.number || 0,
                   episodeNumber: ep.episodeNumber,
                   startAt,
                   sources,
                   nav: {
-                    episodes: episodes.map(e => ({
+                    episodes: from.episodes.map(e => ({
                       id: e.id,
                       title: e.title,
                       thumb: e.thumbnailUrl,
                       episodeNumber: e.episodeNumber,
-                      seasonNumber: e.seasonNumber || season?.number || 0,
+                      seasonNumber: e.seasonNumber || epSeason?.number || 0,
                       kind: episodeKindLabel(e.extra?.filler),
                     })),
-                    index: Math.max(0, episodes.indexOf(ep)),
+                    index: Math.max(0, from.episodes.indexOf(ep)),
                     seasonIds: seasons.map(x => x.directoryId),
-                    seasonIndex: seasonIdx,
+                    seasonIndex: from.seasonIdx,
                     seriesPoster: item.extra?.cover_url || poster,
                   },
                 }),
@@ -931,7 +945,7 @@ const styles = scaledStyles({
   title: {color: colors.textHigh, fontWeight: '800', letterSpacing: -0.5},
   seasonLine: {color: colors.primary, fontWeight: '600'},
   low: {color: colors.textLow},
-  // The failed season's notice: over the window, the rows it did not replace.
+  // The failed season's notice, at the bottom of the empty episode window.
   errBar: {position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', gap: 10, paddingBottom: 8},
   errText: {color: colors.textLow},
   // Smaller than the screen-level "Riprova": it sits inside the episode window.

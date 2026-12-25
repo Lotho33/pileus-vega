@@ -59,6 +59,14 @@ jest.mock('@amazon-devices/react-native-kepler', () => {
   });
 });
 
+// The popup is only its "play" here: what the page asks the player for.
+jest.mock('../src/details/EpisodePopup', () => {
+  const {createElement} = require('react');
+  return {
+    EpisodePopup: (p: any) =>
+      createElement('Popup', {accessibilityLabel: 'Riproduci', onPress: () => p.onPlay('src', 'Fonte', 0, [])}),
+  };
+});
 const {SeriesLayout} = require('../src/details/SeriesLayout');
 
 const item: CatalogItem = {
@@ -108,6 +116,8 @@ const okBrowse = async (_pluginId: string, parentId: string) => ({
   hasMore: false,
 });
 
+const played: any[] = [];
+
 function mount(seasons: SeasonInfo[]): TestRenderer.ReactTestRenderer {
   let r!: TestRenderer.ReactTestRenderer;
   act(() => {
@@ -119,7 +129,7 @@ function mount(seasons: SeasonInfo[]): TestRenderer.ReactTestRenderer {
         seasons={seasons}
         L={computeLayout(1920, 1080)}
         cw={[]}
-        onPlay={() => {}}
+        onPlay={(q: any) => played.push(q)}
         refocus={0}
         covered={false}
         canDownload={false}
@@ -192,7 +202,7 @@ describe('a season that fails to load', () => {
     expect(canRetry(r)).toBe(false);
   });
 
-  it('leaves the list on screen when another season fails, instead of emptying it', async () => {
+  it('takes the other season off the screen with the notice, not "no episodes"', async () => {
     mockBrowse.mockImplementation((pluginId: string, parentId: string) =>
       parentId === 'd2' ? Promise.reject(new Error('plugin timeout')) : okBrowse(pluginId, parentId),
     );
@@ -201,14 +211,14 @@ describe('a season that fails to load', () => {
     expect(rowTitles(r).length).toBe(10);
     expect(rowTitles(r).every(t => t.startsWith('D1'))).toBe(true);
 
-    // "Stagione 2" fails: the season 1 rows must stay, with the notice.
+    // "Stagione 2" fails: the season 1 rows would pass for its episodes.
     press(r, 'Stagione 2');
     await settle();
-    expect(rowTitles(r).length).toBe(10);
+    expect(rowTitles(r).length).toBe(0);
     expect(shows(r, 'Nessun episodio disponibile.')).toBe(false);
     expect(canRetry(r)).toBe(true);
 
-    // "Riprova" reads the season that failed, and its rows replace the old ones.
+    // "Riprova" reads the season that failed, and its rows come up.
     mockBrowse.mockImplementation(okBrowse);
     press(r, 'Riprova');
     await settle();
@@ -221,5 +231,37 @@ describe('a season that fails to load', () => {
     await settle();
     expect(rowTitles(r).every(t => t.startsWith('D1'))).toBe(true);
     expect(canRetry(r)).toBe(false);
+  });
+
+  it('plays an episode with the season it belongs to while another one is loading', async () => {
+    let fail!: (e: Error) => void;
+    mockBrowse.mockImplementation((pluginId: string, parentId: string) =>
+      parentId === 'd2' ? new Promise((_, no) => (fail = no)) : okBrowse(pluginId, parentId),
+    );
+    const r = mount(twoSeasons);
+    await settle();
+    press(r, 'Stagione 2');
+    await settle();
+    // Season 1 rows are still up (dimmed): one is opened, and only then does
+    // season 2 fail behind the popup.
+    press(r, 'D1 Ep-03');
+    await settle();
+    await act(async () => fail(new Error('plugin timeout')));
+    await settle();
+    played.length = 0;
+    press(r, 'Riproduci');
+    expect(played.length).toBe(1);
+    const {title, seasonNumber, nav} = played[0];
+    expect({
+      title,
+      seasonNumber,
+      season: nav.seasonIds[nav.seasonIndex],
+      next: nav.episodes[nav.index + 1]?.title,
+    }).toEqual({
+      title: 'D1 Ep-03',
+      seasonNumber: 1,
+      season: 'd1',
+      next: 'D1 Ep-04',
+    });
   });
 });
