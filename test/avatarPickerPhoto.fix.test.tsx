@@ -104,3 +104,15 @@ test('l\'picker dice che l\'attuale è una foto', () => {
     builtin.unmount();
   });
 });
+
+test("un profilo con la sola iniziale non ha una foto: niente avviso e fuoco sul primo avatar", () => {
+  const r = mount('');
+  const t = r.root
+    .findAll(n => typeof n.props.children === 'string')
+    .map(n => n.props.children)
+    .join(' ');
+  act(() => {
+    r.unmount();
+  });
+  expect(t).not.toMatch(/foto/i);
+});

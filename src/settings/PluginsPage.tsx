@@ -179,6 +179,8 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
   const [fields, setFields] = useState<PluginSettingField[] | null>(null);
   const [editing, setEditing] = useState<PluginSettingField | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  /** Of the field being edited, shown in its dialog. */
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [focusToken, setFocusToken] = useState(0);
@@ -189,8 +191,11 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
   const loadFields = useCallback(() => {
     mycelium
       .getPluginSettings(id)
-      .then(setFields)
-      .catch(e => setError(errorText(e)));
+      .then(f => {
+        setFields(f);
+        setLoadError('');
+      })
+      .catch(e => setLoadError(errorText(e)));
   }, [id]);
 
   useEffect(() => {
@@ -265,8 +270,8 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
           />
         ))}
         <SectionHeader title="Configurazione" />
-        {fields === null && !error ? <Spinner /> : null}
-        {error ? <Note text={`Impossibile caricare le impostazioni: ${error}`} /> : null}
+        {fields === null && !loadError ? <Spinner /> : null}
+        {loadError ? <Note text={`Impossibile caricare le impostazioni: ${loadError}`} /> : null}
         {fields !== null && !fields.length ? <Note text="Questo plugin non ha impostazioni per il profilo." /> : null}
         {fields?.map(f => (
           <Row

@@ -57,9 +57,11 @@ export function AvatarPicker({
   const keplerBack = useKeplerBackHandler();
   const refs = useRef(new Map<number, View>());
   const values = pickerValues(offerInitial);
-  // -1 when `current` is a photo the tiles don't offer: clamping it to 0 put
-  // focus on the first built-in avatar, so one OK replaced the imported photo.
-  const cur = values.indexOf(current);
+  // A photo the tiles don't offer: focus on the first built-in avatar would
+  // let one OK replace it. An empty `current` is the initial, not a photo: with
+  // no tile for it there is nothing to lose, focus starts on the first avatar.
+  const photo = current !== '' && !values.includes(current);
+  const cur = photo ? -1 : Math.max(0, values.indexOf(current));
   const cancelRef = useRef(onCancel);
   const cancelView = useRef<View>(null);
   cancelRef.current = onCancel;
@@ -79,7 +81,7 @@ export function AvatarPicker({
         </Text>
         {/* A photo is only set from mycelium's dashboard: say that picking here
             replaces it, since no tile shows the avatar in use. */}
-        {cur < 0 ? (
+        {photo ? (
           <Text style={styles.note} numberOfLines={1}>
             Attuale: una foto. Sceglierne una qui la sostituisce.
           </Text>

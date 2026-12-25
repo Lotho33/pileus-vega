@@ -59,6 +59,8 @@ export function PreferencesPage() {
   const savedSub = useRef(sub);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<(() => void) | null>(null);
+  /** The last style chosen, saved or not. */
+  const latest = useRef(sub);
   const [subNote, setSubNote] = useState('');
   // SetProfilePreferences replaces the whole blob, and this page has two
   // writers on it (the debounced steppers and the language row): each one
@@ -82,6 +84,7 @@ export function PreferencesPage() {
   // Steppers fire on every ←/→: save once the value settles.
   const updateSub = (next: SubtitleStyle) => {
     setSub(next);
+    latest.current = next;
     if (saveTimer.current) {
       clearTimeout(saveTimer.current);
     }
@@ -96,6 +99,12 @@ export function PreferencesPage() {
           savedSub.current = next;
         })
         .catch(() => {
+          // A newer choice is waiting or on its way: it is what the screen
+          // shows, and its own save tells how it went.
+          if (latest.current !== next) {
+            return;
+          }
+          latest.current = savedSub.current;
           setSub(savedSub.current);
           setSubNote('Impossibile salvare lo stile dei sottotitoli.');
         });

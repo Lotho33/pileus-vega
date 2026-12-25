@@ -128,3 +128,45 @@ describe('preferences: la scrittura del stile dei sottotitoli che non arriva', (
     });
   });
 });
+
+test('un errore non toglie dallo schermo il passo successivo, che poi viene salvato', async () => {
+  jest.useFakeTimers();
+  let fail!: (e: Error) => void;
+  mockSetPreferences.mockImplementationOnce(
+    () =>
+      new Promise((_, no) => {
+        fail = no;
+      }) as never,
+  );
+  mockSetPreferences.mockImplementationOnce((async (_i: string, json: string) => {
+    mockStored = json;
+    return {...mockProfile, preferencesJson: json};
+  }) as never);
+  let r!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    r = TestRenderer.create(<PreferencesPage />);
+  });
+  press(r, SIZE_ROW);
+  act(() => {
+    jest.advanceTimersByTime(700);
+  });
+  await flush();
+  press(r, SIZE_ROW); // second step, not sent yet
+  const chosen = rowText(r, SIZE_ROW);
+  await act(async () => {
+    fail(new Error('rete'));
+  });
+  await flush();
+  act(() => {
+    jest.advanceTimersByTime(700);
+  });
+  await flush();
+  const shown = rowText(r, SIZE_ROW);
+  const saved = parseSubtitleStyle(mockStored, DEVICE).fontSize;
+  act(() => {
+    r.unmount();
+  });
+  jest.useRealTimers();
+  expect(shown).toBe(chosen);
+  expect(shown).toContain(`${saved}px`);
+});
