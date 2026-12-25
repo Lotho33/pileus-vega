@@ -313,6 +313,12 @@ export function PlayerScreen({
   const progressCleared = useRef(false);
   const autoAdvanced = useRef(false);
   const transitioning = useRef(false);
+  // An episode switch is under way, test-and-set: goToEpisode() fires start()
+  // without awaiting it, so the `switching` state's finally() would drop the
+  // guard while the new episode is still resolving and opening, and a second
+  // ⏭ (the media session's, on Vega) would step from the request that is
+  // already loading. Down again when the new one plays or a load failed.
+  const switchingRef = useRef(false);
   // A Continue Watching resume's episode list is still loading: until it
   // lands, "is there a next episode?" has no answer.
   const navLoading = useRef(false);
@@ -611,13 +617,15 @@ export function PlayerScreen({
   const goToEpisode = useCallback(
     async (delta: number) => {
       const cur = reqRef.current;
-      if (switching || !cur.nav) {
+      if (switchingRef.current || !cur.nav) {
         return;
       }
+      switchingRef.current = true;
       setSwitching(true);
       try {
         const nav = await stepEpisode(cur.pluginId, cur.nav, cur.nav.index + delta);
         if (!nav || !alive.current) {
+          switchingRef.current = false;
           return;
         }
         const pre = prefetcher.take(nav.episodes[nav.index].id);
@@ -640,6 +648,7 @@ export function PlayerScreen({
               nav,
               sourceLabel: cur.sourceLabel,
             });
+            switchingRef.current = false;
             return;
           }
           throw err;
@@ -666,6 +675,7 @@ export function PlayerScreen({
           // of this episode would advance nothing (auto-advance is dead for
           // the whole session after one failed switch).
           autoAdvanced.current = false;
+          switchingRef.current = false;
           const msg = err instanceof Error ? err.message : String(err);
           setPhase({
             kind: 'error',
@@ -678,10 +688,19 @@ export function PlayerScreen({
         }
       }
     },
-    [switching, flushProgress, start, prefetcher, onOpenEpisode],
+    [flushProgress, start, prefetcher, onOpenEpisode],
   );
   const goToEpisodeRef = useRef(goToEpisode);
   goToEpisodeRef.current = goToEpisode;
+
+  // The switch's guard goes down when the screen is no longer loading: the
+  // new episode plays, or a load failed (start() reports that through the
+  // phase, and its own catch never reaches goToEpisode's).
+  useEffect(() => {
+    if (phase.kind === 'playing' || phase.kind === 'error' || phase.kind === 'elsewhere') {
+      switchingRef.current = false;
+    }
+  }, [phase.kind]);
 
   useEffect(() => {
     alive.current = true;
@@ -1001,13 +1020,16 @@ export function PlayerScreen({
         bumpOverlay();
       }
     },
+    // Only from a playing episode: on Vega these keys come from the media
+    // session, and a press while the screen is resolving/opening would start a
+    // second load on top of the one running (the switch's own guard is below).
     next: () => {
-      if (hasNextEpisode(reqRef.current.nav)) {
+      if (phase.kind === 'playing' && hasNextEpisode(reqRef.current.nav)) {
         goToEpisode(1);
       }
     },
     previous: () => {
-      if (hasPrevEpisode(reqRef.current.nav)) {
+      if (phase.kind === 'playing' && hasPrevEpisode(reqRef.current.nav)) {
         goToEpisode(-1);
       }
     },
