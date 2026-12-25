@@ -328,6 +328,10 @@ export function PlayerScreen({
   const pendingSurfaceStop = useRef<(() => void) | null>(null);
   const captionsHandle = useRef<string | null>(null);
   const errorGrace = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped by every start(): a call whose epoch is stale has been superseded
+  // (two «Riavvia», a failover against the stall watchdog's reopen) and must
+  // not leave the engine it already built behind — nothing else destroys it.
+  const startEpoch = useRef(0);
   // Audio track remembered per series (audio_lang_pref.dart), and the live
   // node failover (live_failover.dart), rebuilt for each live request.
   // Forced subtitles follow the language being heard (forcedSubs.ts) until
@@ -371,6 +375,7 @@ export function PlayerScreen({
 
   const start = useCallback(
     async (r: PlayRequest, takeOver: boolean, pre?: ResolveResponse) => {
+      const epoch = ++startEpoch.current;
       firstFrame.current = perf.start('play first frame');
       setPhase({kind: 'resolving', message: ''});
       setPanel(null);
@@ -417,7 +422,7 @@ export function PlayerScreen({
                   message: `Nuovo tentativo ${n} di ${of}…`,
                 }),
             });
-        if (!alive.current) {
+        if (!alive.current || epoch !== startEpoch.current) {
           return;
         }
         setSkips(r.isLive ? [] : parseSkipTimes(resolved.extra?.skip_times));
@@ -429,6 +434,13 @@ export function PlayerScreen({
           if (!alive.current) {
             // A Back during init(): the cleanup ran while engine.current was
             // still null, so this engine is the only one it can destroy.
+            e.destroy();
+            return;
+          }
+          if (epoch !== startEpoch.current) {
+            // Superseded during init() by another start(): engine.current was
+            // null for the whole window, so this one is the only reference it
+            // has, and no cleanup would ever reach it.
             e.destroy();
             return;
           }
