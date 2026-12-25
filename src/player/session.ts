@@ -38,7 +38,8 @@ export interface PlayRequest {
   sources: StreamSource[];
   /**
    * A finished server-side download (its signed file_url): played as is,
-   * no ResolveStream. streamId is then the item's media id (CW key).
+   * no ResolveStream. streamId stays the download's source id, so the CW row
+   * is keyed like the one a normal playback of the same title writes.
    */
   directUrl?: string;
   /**

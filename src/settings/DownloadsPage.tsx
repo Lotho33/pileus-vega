@@ -179,7 +179,7 @@ export function DownloadsPage({
     onPlay(
       emptyRequest({
         pluginId: d.pluginId,
-        streamId: d.mediaId || d.streamId,
+        streamId: d.streamId || d.mediaId,
         parentId: d.parentId,
         title: d.title,
         showTitle: d.seriesTitle,
