@@ -352,9 +352,9 @@ export function SeriesLayout({
   const token = useRef(0);
   const epRefs = useRef(new Map<number, View>());
   const lastEp = useRef(0);
-  // The popup or the player over the page: their focus leftovers must not
-  // move the window or the remembered episode.
-  const gate = useFocusGate(covered || !!popup || !!download);
+  // The popup, the player or a dialog over the page: their focus leftovers
+  // must not move the window or the remembered episode.
+  const gate = useFocusGate(covered || !!popup || !!download || plotOpen);
 
   // Seasons already read: walking Browse's pages again on every switch (and
   // dimming the list for it) repeated RPCs answered seconds before.
