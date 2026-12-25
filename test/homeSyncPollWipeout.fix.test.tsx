@@ -207,7 +207,7 @@ describe('the silent re-read of a not-ready plugin', () => {
     expect(text(r)).toContain('home:alpha');
   });
 
-  it('un plugin da configurare non viene rilesso ogni 15 s per sempre', async () => {
+  it('un plugin da configurare viene riletto, ma non ogni 15 s', async () => {
     answer(needsConfig);
     const r = await mount();
     expect(text(r)).toContain('va configurato');
@@ -216,8 +216,22 @@ describe('the silent re-read of a not-ready plugin', () => {
         await jest.advanceTimersByTimeAsync(PLUGIN_SYNC_MS);
       });
     }
-    // 90 s on screen: one read at the mount, no polling of a static state.
-    expect(mockListPlugins).toHaveBeenCalledTimes(1);
+    // 90 s on screen: the read at the mount and a single one after it.
+    expect(mockListPlugins).toHaveBeenCalledTimes(2);
     expect(text(r)).toContain('va configurato');
+  });
+
+  it.each([
+    ['da configurare', needsConfig],
+    ['in errore', plugin({statusLabel: 'error', statusDetail: 'sito irraggiungibile'})],
+  ])('un plugin %s che torna pronto compare da solo', async (_name, down1) => {
+    answer(down1);
+    const r = await mount();
+    expect(text(r)).not.toContain('home:alpha');
+    answer(ready);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(61000);
+    });
+    expect(text(r)).toContain('home:alpha');
   });
 });

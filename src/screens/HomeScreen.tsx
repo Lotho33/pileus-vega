@@ -45,6 +45,8 @@ const EXIT_CONFIRM_MS = 2000;
 // How often the plugin list is re-read while the plugin on screen is still
 // syncing (a plugin's first sync takes tens of seconds).
 const PLUGIN_SYNC_MS = 15000;
+/** The same, for a plugin in error or still to configure. */
+const PLUGIN_DOWN_MS = 60000;
 // A panel closing unmounts first, then focus goes back to the row: an
 // explicit focus can't leave a still-mounted focus trap. The card the native
 // engine picks meanwhile is ignored by the row (useFocusGate).
@@ -552,15 +554,15 @@ export function HomeScreen() {
   // The server may still be syncing the plugin on screen and finish seconds
   // after the list was read: re-read it while that plugin is syncing, or
   // "Sincronizzazione in corso…" would stay up for good. A plugin to
-  // configure or in error does not come back on its own: polling it reads the
-  // same list every 15 s for as long as the app is open.
+  // configure or in error changes too, but not by the second (a site back up,
+  // credentials typed on the dashboard): it is re-read at a slower pace.
   useEffect(() => {
-    if (!plugin || plugin.statusLabel !== 'syncing') {
+    if (!plugin || ready) {
       return;
     }
-    const t = setTimeout(() => load(true), PLUGIN_SYNC_MS);
+    const t = setTimeout(() => load(true), plugin.statusLabel === 'syncing' ? PLUGIN_SYNC_MS : PLUGIN_DOWN_MS);
     return () => clearTimeout(t);
-  }, [plugin, retryTick, load]);
+  }, [plugin, ready, retryTick, load]);
 
   // Back closes search or the nav when open; otherwise the first press only shows
   // "Premi di nuovo per uscire" and a second one within the window exits.
