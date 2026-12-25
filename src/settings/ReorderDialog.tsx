@@ -3,7 +3,7 @@
 // the new order once. Back while holding a row puts it back; otherwise Back
 // closes the dialog.
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, Pressable, View} from 'react-native';
 import {FocusTint, PopIn, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -90,7 +90,10 @@ export function ReorderDialog({
 
   // While holding a row the other rows aren't focusable, so ↑/↓ don't move
   // native focus: they move the row (it keeps its key, so it keeps focus).
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (!state.current.grabbed || evt.eventKeyAction === 1) {
       return;
     }
@@ -104,7 +107,8 @@ export function ReorderDialog({
       focusIdx.current = Math.max(0, Math.min(cur.length - 1, focusIdx.current + delta));
       setList(next);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   // Moving a row re-orders native views: Vega can drop focus on the way, and
   // with every other row unfocusable it went to whatever was focusable

@@ -761,7 +761,10 @@ export function PluginHome({
   // A held ← only steps back through the row and stops on the first card;
   // only a fresh press there opens the nav (card_carousel_block_view.dart).
   const leftHeld = useRef(false);
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     let vHeld = false;
     if (evt.eventType === 'up' || evt.eventType === 'down') {
       if (evt.eventKeyAction === 1) {
@@ -810,7 +813,8 @@ export function PluginHome({
         }
         break;
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   // Once the switched-to row's first card exists it takes focus.
   const firstCardKey = cards[0]?.key ?? '';

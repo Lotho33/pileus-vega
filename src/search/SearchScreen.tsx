@@ -399,7 +399,10 @@ export function SearchScreen({
   // last key.
   const headerAt = useRef<'filter' | number | null>(null);
   const chipRefs = useRef(new Map<number, View>());
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     const at = headerAt.current;
     if (at === null || panelOpen || covered || evt.eventKeyAction === 1) {
       return;
@@ -414,7 +417,8 @@ export function SearchScreen({
     } else if (evt.eventType === 'up' && at !== 'filter') {
       requestFocus(filterBtn.current);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   const cards = results?.cards ?? [];
   const onFocusCard = (i: number) => {

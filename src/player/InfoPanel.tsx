@@ -3,7 +3,7 @@
 // playing beside it. ↑/↓ scroll, OK closes; Back is the player's (it closes
 // the panel first).
 
-import React, {memo, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FadeIn} from '../components/Motion';
@@ -41,7 +41,10 @@ export const InfoPanel = memo(function InfoPanel({
     };
   }, [base, details]);
 
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (evt.eventKeyAction === 1) {
       return;
     }
@@ -52,7 +55,8 @@ export const InfoPanel = memo(function InfoPanel({
     } else if (t === 'select' || t === 'enter' || t === 'info' || t === 'menu') {
       onClose();
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   return (
     // Slides in from the right edge (its way out is the player's Presence fade).

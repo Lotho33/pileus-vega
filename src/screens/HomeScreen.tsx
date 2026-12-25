@@ -638,7 +638,10 @@ export function HomeScreen() {
   // → closes the nav; ← at its edge does nothing (focus is trapped in it).
   // Whatever is over the home takes the keys instead (a phone's request, the
   // player, a popup…): → there must not close the nav behind them.
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (
       !canCloseNav ||
       settingsOpen ||
@@ -656,7 +659,8 @@ export function HomeScreen() {
     if (evt.eventType === 'right') {
       closeNav();
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   if (plugins === null) {
     return (

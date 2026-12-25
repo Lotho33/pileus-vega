@@ -253,7 +253,10 @@ export function FilterPanel({
   // the focus — the traps go too (like PluginNav's !inert), because the
   // refocus closePanel asks for lands inside the fade and cannot leave a trap.
   const leaving = usePresenceLeaving();
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     const dir = evt.eventType;
     if ((dir !== 'up' && dir !== 'down' && dir !== 'left' && dir !== 'right') || evt.eventKeyAction === 1 || leaving) {
       return;
@@ -264,7 +267,8 @@ export function FilterPanel({
       pos.current = next;
       requestFocus(v);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   return (
     <FadeIn style={styles.scrim} duration={200} feature="dialogs">

@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useCallback, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import * as perf from './core/perf';
@@ -15,8 +15,10 @@ import {RemoteAccessHost} from './components/RemoteAccessDialog';
 
 function Root() {
   const {phase} = useAuth();
-  // Any key keeps the frame monitor (fluidity, core/perf) running.
-  useTVEventHandler(() => perf.activity());
+  // Any key keeps the frame monitor (fluidity, core/perf) running. Registered
+  // once: kepler re-subscribes the native listener whenever the handler's
+  // identity changes (as in PlayerScreen).
+  useTVEventHandler(useCallback(() => perf.activity(), []));
   // The start-up screen, as the Android TV app's: until the app knows where
   // to go and the logo has come in.
   const [splash, setSplash] = useState(true);

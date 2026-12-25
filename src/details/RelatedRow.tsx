@@ -3,7 +3,7 @@
 // With both, ↓ on a card switches to SIMILI and ↑ back to CORRELATI; the
 // little arrows by the title say which way is available.
 
-import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
@@ -111,7 +111,10 @@ export const RelatedRow = memo(function RelatedRow({
     const t = setTimeout(() => setSwapping(false), 800);
     return () => clearTimeout(t);
   }, [swapping]);
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (!inRow.current || gate() || evt.eventKeyAction === 1 || Date.now() - enteredAt.current < ENTRY_KEY_MS) {
       return;
     }
@@ -131,7 +134,8 @@ export const RelatedRow = memo(function RelatedRow({
       setIdx(0);
       setSwitched(true);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   if (!cards.length) {
     return null;

@@ -7,7 +7,7 @@
 // as 1080p pixels (scaledStyles / px), so the Samsung web build — whose
 // window is 1080 tall, not 540 — draws them at the same size as Vega.
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -198,7 +198,10 @@ export function MediaInfoPopup({
     return () => sub.remove();
   }, [keplerBack]);
 
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (evt.eventKeyAction === 1 || (evt.eventType !== 'up' && evt.eventType !== 'down')) {
       return;
     }
@@ -206,7 +209,8 @@ export function MediaInfoPopup({
     const max = Math.max(0, box.current.content - box.current.view);
     offset.current = clamp(offset.current + SCROLL_STEP * (evt.eventType === 'up' ? -1 : 1), 0, max);
     scroll.current?.scrollTo({y: offset.current, animated: true});
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   const k = H / 1080;
   const posterW = clamp(H * (140 / 1080), 100, 360);
