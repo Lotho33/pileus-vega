@@ -187,6 +187,16 @@ export function HomeScreen() {
       } catch (e) {
         // The device's token is no longer valid: re-pair, "Riprova" can't help.
         if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
+          // Every call also carries x-profile-session, and the server answers
+          // the same status when the *profile's* session was revoked instead
+          // (a new PIN does that on every device, see settings/ProfilePage).
+          // With one open the refusal can be the profile's alone: back to the
+          // picker, which asks the PIN again and keeps this device paired,
+          // rather than a re-pair only the server's dashboard can undo.
+          if (mycelium.creds.profileSession) {
+            exitProfile();
+            return;
+          }
           sessionExpired();
           return;
         }
@@ -203,7 +213,9 @@ export function HomeScreen() {
         setRawPlugins([]);
       }
     },
-    [sessionExpired],
+    // exitProfile is stable too (auth.tsx builds it with no deps), so this
+    // identity does not change on a profile change.
+    [sessionExpired, exitProfile],
   );
 
   const plugins = useMemo(() => (rawPlugins ? applyPluginPrefs(rawPlugins, prefs) : null), [rawPlugins, prefs]);
