@@ -33,6 +33,15 @@ const DETAILS_TTL_MS = 60_000;
 const DETAILS_MAX = 24;
 const detailsCache = new Map<string, DetailsEntry>();
 
+interface StreamsEntry {
+  at: number;
+  promise: Promise<media.StreamSource[]>;
+}
+/** Shorter than the details': sources only feed the page's buttons. */
+const STREAMS_TTL_MS = 20_000;
+const STREAMS_MAX = 24;
+const streamsCache = new Map<string, StreamsEntry>();
+
 class Credentials {
   jwt = '';
   profileId = '';
@@ -373,7 +382,35 @@ export class Mycelium {
     return noteItems(pluginId, r);
   }
 
-  async getStreams(pluginId: string, mediaId: string) {
+  /**
+   * GetStreams, shared for a short while: reopening the details page inside
+   * the details TTL, or a second caller on the same title, reuses the first
+   * call instead of starting another round trip (and another spinner).
+   */
+  getStreams(pluginId: string, mediaId: string): Promise<media.StreamSource[]> {
+    const key = pluginId + '\u0000' + mediaId;
+    const hit = streamsCache.get(key);
+    if (hit && Date.now() - hit.at < STREAMS_TTL_MS) {
+      return hit.promise;
+    }
+    const entry: StreamsEntry = {at: Date.now(), promise: this.fetchStreams(pluginId, mediaId)};
+    // A failure is not remembered: the retry has to reach the server.
+    entry.promise.then(
+      () => {},
+      () => {
+        if (streamsCache.get(key) === entry) {
+          streamsCache.delete(key);
+        }
+      },
+    );
+    if (streamsCache.size >= STREAMS_MAX) {
+      streamsCache.delete(streamsCache.keys().next().value as string);
+    }
+    streamsCache.set(key, entry);
+    return entry.promise;
+  }
+
+  private async fetchStreams(pluginId: string, mediaId: string) {
     const r = await this.rpc.unary(M + 'GetStreams', media.StreamsRequest, media.StreamsResponse, {pluginId, mediaId});
     return r.sources;
   }
