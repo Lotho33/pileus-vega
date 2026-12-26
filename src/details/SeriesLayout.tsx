@@ -58,6 +58,20 @@ import {EpisodeNumbering} from '../gen/media';
 const PAGE = 5;
 /** Rows kept mounted around the window: ↓ needs the next one to exist. */
 const BUFFER = PAGE;
+// Seasons already read, and the season each series was left on, above the
+// component: HomeScreen's details stack is a single slot, so opening a related
+// title unmounts this page and Back remounts it. A cache in the instance died
+// with it and re-read Browse for a season answered seconds before, on season 1.
+const SEASONS_REMEMBERED = 48;
+const seasonCache = new Map<string, EpisodeInfo[]>();
+const lastSeasonIdx = new Map<string, number>();
+/** A long session must not hold every series it visited: the oldest entry goes. */
+const remember = (m: Map<string, unknown>) => {
+  if (m.size > SEASONS_REMEMBERED) {
+    m.delete(m.keys().next().value as string);
+  }
+};
+const key = (pluginId: string, id: string) => pluginId + '\u0000' + id;
 /** A ↓/→ this soon after an episode got focus is the press that moved it. */
 const ENTRY_KEY_MS = 150;
 /** ↓/↑ this soon after the previous one is the remote repeating a held key. */
@@ -327,11 +341,13 @@ export function SeriesLayout({
   const k = H / 540;
   const keplerBack = useKeplerBackHandler();
   const myListSupported = useMyList().supported;
-  const [seasonIdx, setSeasonIdx] = useState(0);
+  // Where this series was left, for the page remounted under the stack.
+  const resumeIdx = lastSeasonIdx.get(key(pluginId, item.id)) ?? 0;
+  const [seasonIdx, setSeasonIdx] = useState(resumeIdx);
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
   /** The season `episodes` belongs to: while another one loads, its rows are
    * still up and can be played. */
-  const [listIdx, setListIdx] = useState(0);
+  const [listIdx, setListIdx] = useState(resumeIdx);
   const [loading, setLoading] = useState(false);
   /** The season on screen failed its Browse: not an empty season, retryable. */
   const [seasonError, setSeasonError] = useState(false);
@@ -356,17 +372,16 @@ export function SeriesLayout({
   // must not move the window or the remembered episode.
   const gate = useFocusGate(covered || !!popup || !!download || plotOpen);
 
-  // Seasons already read: walking Browse's pages again on every switch (and
-  // dimming the list for it) repeated RPCs answered seconds before.
-  const seasonCache = useRef(new Map<string, EpisodeInfo[]>());
-
   const loadSeason = useCallback(
     async (idx: number) => {
       const season = seasons[idx];
       if (!season) {
         return;
       }
-      const known = seasonCache.current.get(season.directoryId);
+      // Where this page stands: a remount under the stack opens here, not on 1.
+      lastSeasonIdx.set(key(pluginId, item.id), idx);
+      remember(lastSeasonIdx);
+      const known = seasonCache.get(key(pluginId, season.directoryId));
       if (known) {
         // This press supersedes any season still in flight: without the bump
         // its answer lands on top of the list served here.
@@ -408,7 +423,8 @@ export function SeriesLayout({
             }));
         // A season cut by a failed page is read again next time.
         if (!r.hasMore) {
-          seasonCache.current.set(season.directoryId, eps);
+          seasonCache.set(key(pluginId, season.directoryId), eps);
+          remember(seasonCache);
         }
         setListIdx(idx);
         setEpisodes(eps);
@@ -430,12 +446,12 @@ export function SeriesLayout({
         }
       }
     },
-    [pluginId, seasons],
+    [pluginId, item.id, seasons],
   );
 
   useEffect(() => {
-    loadSeason(0);
-  }, [loadSeason]);
+    loadSeason(lastSeasonIdx.get(key(pluginId, item.id)) ?? 0);
+  }, [loadSeason, pluginId, item.id]);
 
   // Back from the player: focus returns to the episode that was played.
   useEffect(() => {

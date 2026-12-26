@@ -118,13 +118,19 @@ const okBrowse = async (_pluginId: string, parentId: string) => ({
 
 const played: any[] = [];
 
+// One identity per test: the seasons a page reads outlive the page (HomeScreen
+// remounts it under the stack), so two tests sharing pluginId/directoryId would
+// serve one test's season to the next.
+let seq = 0;
+
 function mount(seasons: SeasonInfo[]): TestRenderer.ReactTestRenderer {
   let r!: TestRenderer.ReactTestRenderer;
+  const id = `p${++seq}`;
   act(() => {
     r = TestRenderer.create(
       <SeriesLayout
-        pluginId="p"
-        item={item}
+        pluginId={id}
+        item={{...item, id: `show${seq}`}}
         series={undefined}
         seasons={seasons}
         L={computeLayout(1920, 1080)}
