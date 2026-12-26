@@ -37,7 +37,10 @@ function ActionDialog({
 }) {
   const keplerBack = useKeplerBackHandler();
   const first = useRef<View>(null);
-  useEffect(() => focusSoon(() => first.current), []);
+  // Re-armed on the button *set*: the poll can finish the download behind the
+  // dialog, and the focused «Annulla download» is then unmounted for
+  // «Guarda»/«Elimina» — with deps [] the D-pad would stay on a dead view.
+  useEffect(() => focusSoon(() => first.current), [!!onWatch, !!onCancel, !!onDelete]);
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       onClose();
