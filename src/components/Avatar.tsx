@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {Image, View} from 'react-native';
 import {Text} from './Text';
 import {SvgXml} from '@amazon-devices/react-native-svg';
@@ -81,22 +81,9 @@ export function initialOf(name: string): string {
   return c.toUpperCase();
 }
 
-function Photo({name, url, size, radius}: {name: string; url: string; size: number; radius: number}) {
-  const src = useAvatarSource(url);
+/** The built-in tile: a Material icon on its gradient, or the name's initial. */
+function BuiltIn({name, url, size, radius}: {name: string; url: string; size: number; radius: number}) {
   const box = {width: size, height: size, borderRadius: radius};
-  if (!src) {
-    return <View accessibilityLabel={name} style={[box, styles.image]} />;
-  }
-  return <Image accessibilityLabel={name} source={{uri: src}} style={[box, styles.image]} />;
-}
-
-/** `radius`: corner radius; a circle when left out. */
-export function Avatar({name, url, size, radius}: {name: string; url: string; size: number; radius?: number}) {
-  const r = radius ?? size / 2;
-  const box = {width: size, height: size, borderRadius: r};
-  if (url && !url.startsWith(SCHEME)) {
-    return <Photo name={name} url={url} size={size} radius={r} />;
-  }
   const idx = url ? avatarIndex(url) : 0;
   const a = AVATARS[idx];
   // A top→bottom gradient turned 45°, oversized to cover the circle:
@@ -127,6 +114,28 @@ export function Avatar({name, url, size, radius}: {name: string; url: string; si
       )}
     </View>
   );
+}
+
+/** The imported photo, cached on disk; the built-in tile when it won't load. */
+function Photo({name, url, size, radius}: {name: string; url: string; size: number; radius: number}) {
+  const src = useAvatarSource(url);
+  const [failed, setFailed] = useState(false);
+  const box = {width: size, height: size, borderRadius: radius};
+  if (!src || failed) {
+    return <BuiltIn name={name} url="" size={size} radius={radius} />;
+  }
+  return (
+    <Image accessibilityLabel={name} source={{uri: src}} style={[box, styles.image]} onError={() => setFailed(true)} />
+  );
+}
+
+/** `radius`: corner radius; a circle when left out. */
+export function Avatar({name, url, size, radius}: {name: string; url: string; size: number; radius?: number}) {
+  const r = radius ?? size / 2;
+  if (url && !url.startsWith(SCHEME)) {
+    return <Photo name={name} url={url} size={size} radius={r} />;
+  }
+  return <BuiltIn name={name} url={url} size={size} radius={r} />;
 }
 
 const styles = scaledStyles({

@@ -22,12 +22,22 @@ export function Spinner({
   const spin = useRef(new Animated.Value(0)).current;
   const fade = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    Animated.timing(fade, {toValue: 1, duration: 220, easing: Easing.out(Easing.ease), useNativeDriver: true}).start();
+    const fadeIn = Animated.timing(fade, {
+      toValue: 1,
+      duration: 220,
+      easing: Easing.out(Easing.ease),
+      useNativeDriver: true,
+    });
+    fadeIn.start();
     const loop = Animated.loop(
       Animated.timing(spin, {toValue: 1, duration: 1000, easing: Easing.linear, useNativeDriver: true}),
     );
     loop.start();
-    return () => loop.stop();
+    // Anche il fade: una schermata che smonta prima dei 220 ms lo lasciava vivo.
+    return () => {
+      fadeIn.stop();
+      loop.stop();
+    };
   }, [fade, spin]);
   // Un nodo per la vita del componente: una interpolazione nuova a ogni render
   // lo ri-attivava sul driver nativo (SlideIn.tsx lo fa già con useMemo).

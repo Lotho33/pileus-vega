@@ -31,6 +31,10 @@ export function avatarCacheKey(url: string): string | null {
 const photoOf = (key: string) => key.replace(/\?.*$/, '');
 
 const memory = new Map<string, string>();
+// Un rifiuto (foto oltre MAX_BYTES, 404, timeout) non si ritenta per la vita
+// del processo, altrimenti ogni mount riscarica la stessa foto intera: chi
+// chiama mostra comunque l'url diretto, che <Image> prova a caricare da sé.
+const refused = new Set<string>();
 const inFlight = new Map<string, Promise<string | null>>();
 let index: string[] | null = null;
 
@@ -109,6 +113,9 @@ export function cachedAvatar(url: string): Promise<string | null> {
   if (hit) {
     return Promise.resolve(hit);
   }
+  if (refused.has(key)) {
+    return Promise.resolve(null);
+  }
   let p = inFlight.get(key);
   if (!p) {
     p = (async () => {
@@ -125,6 +132,8 @@ export function cachedAvatar(url: string): Promise<string | null> {
       if (fresh) {
         memory.set(key, fresh);
         remember(key, fresh);
+      } else {
+        refused.add(key);
       }
       return fresh;
     })().finally(() => inFlight.delete(key));
