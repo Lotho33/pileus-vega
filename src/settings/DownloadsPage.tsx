@@ -198,6 +198,9 @@ export function DownloadsPage({
         {!data && !error ? <Spinner style={styles.spinner} /> : null}
         {actionError ? <Note text={actionError} /> : null}
         {error ? <Note text={`Impossibile caricare i download: ${error}`} /> : null}
+        {/* Nothing loaded and no poll running: without a control the D-pad never
+            enters the page, and there is no way to try again. */}
+        {error && !data ? <FocusButton ref={first} label="Riprova" primary onPress={load} /> : null}
         {data && !list.length ? (
           <Note text="Nessun download. I contenuti scaricati sul server compariranno qui." />
         ) : null}
