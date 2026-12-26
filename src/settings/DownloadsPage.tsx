@@ -175,6 +175,12 @@ export function DownloadsPage({
     });
     return () => sub.remove();
   }, [keplerBack, openSeriesKey]);
+  // The dialog reads the live list, not the press-time snapshot: while it is
+  // open the poll keeps running (covered is false), so a download can finish
+  // behind it and the subtitle and the buttons must follow («Guarda», and no
+  // CancelDownload on a download that is already done).
+  const live = open ? (data?.downloads.find(d => d.downloadId === open.downloadId) ?? open) : null;
+
   const watch = (d: DownloadInfo) => {
     setOpen(null);
     onPlay(
@@ -281,13 +287,13 @@ export function DownloadsPage({
           <Note text={`Spazio libero sul server: ${formatBytes(data.serverFreeBytes)}`} />
         ) : null}
       </Page>
-      {open ? (
+      {live ? (
         <ActionDialog
-          info={open}
+          info={live}
           onClose={close}
-          onWatch={open.status === 'completed' && open.fileUrl ? () => watch(open) : undefined}
-          onCancel={isCancellable(open) ? () => act(() => mycelium.cancelDownload(open.downloadId)) : undefined}
-          onDelete={!isCancellable(open) ? () => act(() => mycelium.deleteDownload(open.downloadId)) : undefined}
+          onWatch={live.status === 'completed' && live.fileUrl ? () => watch(live) : undefined}
+          onCancel={isCancellable(live) ? () => act(() => mycelium.cancelDownload(live.downloadId)) : undefined}
+          onDelete={!isCancellable(live) ? () => act(() => mycelium.deleteDownload(live.downloadId)) : undefined}
         />
       ) : null}
     </>
