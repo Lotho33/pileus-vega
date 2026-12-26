@@ -546,6 +546,29 @@ export function HomeScreen() {
   );
   // The side menu's order, for the plugin filters of Calendario and La mia lista.
   const pluginOrder = useMemo(() => (plugins ?? []).map(p => p.pluginId), [plugins]);
+  // The nav's own two props, memoised for the same reason as the ones above:
+  // PluginNav is mounted even with the panel away, and a fresh array and a
+  // fresh callback here rebuilt all its rows on every re-render of the shell.
+  const selectPlugin = useCallback(
+    (i: number) => {
+      const picked = plugins?.[i];
+      if (picked?.pluginId !== plugin?.pluginId) {
+        perf.begin('plugin mount');
+        perf.begin('plugin switch');
+      }
+      setSelectedId(picked?.pluginId ?? '');
+      closeNav();
+    },
+    [plugins, plugin, closeNav],
+  );
+  const navActions = useMemo(
+    () => [
+      ...(myListSupported ? [{label: MY_LIST, icon: 'bookmark' as const, onPress: openMyList}] : []),
+      {label: CALENDAR, icon: 'calendar' as const, onPress: openCalendar},
+      {label: SETTINGS, icon: 'settings' as const, onPress: () => setSettingsOpen(true)},
+    ],
+    [myListSupported, openMyList, openCalendar],
+  );
   const ready = plugin ? isPluginReady(plugin) : false;
   // An open nav is closable whatever is behind it: the plugin on screen may be
   // one in error or to configure, and → / Back still have to put it away.
@@ -772,19 +795,8 @@ export function HomeScreen() {
           selected={selected}
           L={L}
           focusAction={backTo}
-          onSelect={i => {
-            if (plugins[i]?.pluginId !== plugin?.pluginId) {
-              perf.begin('plugin mount');
-              perf.begin('plugin switch');
-            }
-            setSelectedId(plugins[i]?.pluginId ?? '');
-            closeNav();
-          }}
-          actions={[
-            ...(myListSupported ? [{label: MY_LIST, icon: 'bookmark' as const, onPress: openMyList}] : []),
-            {label: CALENDAR, icon: 'calendar', onPress: openCalendar},
-            {label: SETTINGS, icon: 'settings', onPress: () => setSettingsOpen(true)},
-          ]}
+          onSelect={selectPlugin}
+          actions={navActions}
         />
       ) : null}
       {settingsOpen ? (
