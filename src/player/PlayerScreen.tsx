@@ -198,6 +198,23 @@ const PromptButton = forwardRef<View, {icon: IconName; label?: string; primary?:
   },
 );
 
+/** Two track lists that show the same thing (the engine rebuilds them). */
+function sameTracks(a: Track[], b: Track[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  return a.every((t, i) => {
+    const o = b[i];
+    return (
+      t.id === o.id &&
+      t.label === o.label &&
+      t.language === o.language &&
+      !!t.active === !!o.active &&
+      !!t.forced === !!o.forced
+    );
+  });
+}
+
 function PanelRow({
   label,
   value,
@@ -499,7 +516,14 @@ export function PlayerScreen({
           e.on('pause', () => setPaused(true));
           e.on('waiting', () => setBuffering(true));
           e.on('tracks', () => {
-            const want = audioPref.pick(e.audioTracks());
+            // Each getter once: the engine rebuilds the lists on every call, so
+            // handing the fresh copies to the setters re-rendered the whole
+            // screen (and the remote) on every quality switch, where nothing on
+            // screen had changed. setAudio/… below keep the old identity when
+            // the content is the same, so 'tracks' with identical tracks costs
+            // no render at all.
+            const aud = e.audioTracks();
+            const want = audioPref.pick(aud);
             // Only when it isn't on already: 'tracks' also fires on every
             // quality switch, and Shaka's selectAudioTrack re-picks the
             // variant, which right after load dropped 1080p to 720p.
@@ -508,7 +532,7 @@ export function PlayerScreen({
             }
             const subs = subsAuto.current;
             const tt = e.textTracks();
-            const heard = heardLanguage(e.audioTracks(), reqRef.current.sourceLabel);
+            const heard = heardLanguage(aud, reqRef.current.sourceLabel);
             if (!subs.user && tt.length && heard && heard !== subs.heard) {
               subs.heard = heard;
               const on = tt.find(t => t.active);
@@ -523,10 +547,12 @@ export function PlayerScreen({
                 }
               }
             }
-            setAudio(e.audioTracks());
-            setText(e.textTracks());
-            setVideo(e.videoTracks());
-            setVideoSize(e.videoSize);
+            const vid = e.videoTracks();
+            const size = e.videoSize;
+            setAudio(c => sameTracks(c, aud) ? c : aud);
+            setText(c => sameTracks(c, tt) ? c : tt);
+            setVideo(c => sameTracks(c, vid) ? c : vid);
+            setVideoSize(c => (c.w === size.w && c.h === size.h ? c : size));
           });
           e.on('error', () => {
             const message = e.lastError || 'Errore di riproduzione.';
