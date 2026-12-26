@@ -140,8 +140,11 @@ export function LivePopup({
     return () => sub.remove();
   }, [keplerBack, onClose]);
 
+  // As EpisodePopup: «Chiudi» also while GetStreams flies (a lone spinner then
+  // has nothing to focus), so the traps hold focus from the mount. The first
+  // source row aims itself once the rows exist.
   useEffect(() => {
-    if (!sources.loading && (!sources.sources.length || sources.error)) {
+    if (sources.loading || !sources.sources.length || sources.error) {
       return focusSoon(() => closeRef.current);
     }
   }, [sources.loading, sources.sources.length, sources.error]);

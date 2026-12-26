@@ -82,9 +82,13 @@ export function EpisodePopup({
     };
   }, [ctx.pluginId, episode.id]);
 
-  // No source to focus: land on the close button.
+  // Land on the close button whenever nothing else can take focus: with no
+  // source there is no button to point at, and while GetStreams flies the
+  // source area is a lone spinner — without this the traps hold nothing and
+  // the D-pad acts on the series page behind the scrim. SourceButtons aims
+  // the first button once the sources are there.
   useEffect(() => {
-    if (!sources.loading && !sources.sources.length && !sources.error) {
+    if (sources.loading || (!sources.sources.length && !sources.error)) {
       return focusSoon(() => closeRef.current);
     }
   }, [sources.loading, sources.sources.length, sources.error]);

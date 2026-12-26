@@ -334,7 +334,16 @@ export function MediaInfoPopup({
             <View style={{height: 24 * k}} />
           </ScrollView>
         )}
-        {loading ? null : open ? <OpenBar open={open} onClose={onClose} /> : <CloseBar onClose={onClose} />}
+        {/* A bar while GetDetails flies too: without one the card holds no
+            focusable control at all, so the traps trap nothing (no hint —
+            there is nothing to scroll yet). */}
+        {loading ? (
+          <CloseBar onClose={onClose} hint={false} />
+        ) : open ? (
+          <OpenBar open={open} onClose={onClose} />
+        ) : (
+          <CloseBar onClose={onClose} />
+        )}
       </TVFocusGuideView>
     </PopIn>
   );
