@@ -74,12 +74,11 @@ describe('live resolve wait', () => {
     }
   });
 
-  test('a VOD resolve keeps the full ladder and its 90 s deadline', async () => {
+  test('a VOD resolve keeps its 90 s, then one short last try', async () => {
+    // See test/vodResolveWait.fix.test.ts: the ladder used to hold the screen
+    // for 4 × 90 s + 17 s ≈ 6.5 min on a node that never answers.
     const {elapsed} = await run({isLive: false});
-    expect(calls).toHaveLength(4);
-    for (const c of calls) {
-      expect(c.opts?.timeoutMs).toBeUndefined();
-    }
-    expect(elapsed).toBeGreaterThanOrEqual(360000);
+    expect(calls.map(c => c.opts?.timeoutMs)).toEqual([undefined, 30000]);
+    expect(elapsed).toBeLessThanOrEqual(130000);
   });
 });

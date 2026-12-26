@@ -29,7 +29,11 @@ export const FocusButton = forwardRef<View, Props>(function FocusButton(
         testID={testID}
         accessibilityRole="button"
         accessibilityLabel={label}
-        disabled={disabled || busy}
+        // busy must not disable: kepler leaves a disabled view out of the focus
+        // map, and this is the button the user pressed to start the work, so
+        // disabling it dropped the focus for the whole RPC (the call sites have
+        // their own busy guard, the press is only ignored here).
+        disabled={disabled}
         hasTVPreferredFocus={hasTVPreferredFocus}
         onFocus={() => {
           setFocused(true);
@@ -37,7 +41,7 @@ export const FocusButton = forwardRef<View, Props>(function FocusButton(
         onBlur={() => {
           setFocused(false);
         }}
-        onPress={onPress}
+        onPress={busy ? undefined : onPress}
         style={[styles.base, primary && styles.primary, (disabled || busy) && styles.disabled, style]}>
         {/* The white ring fades in with the zoom instead of snapping. */}
         <FocusTint on={focused} inset={px(3)} style={styles.focused} />

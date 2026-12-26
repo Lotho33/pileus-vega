@@ -17,7 +17,6 @@ import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import type {DownloadOptionsResponse, StreamSource} from '../gen/media';
 import {Note, Row, SectionHeader, StepperRow} from '../settings/ui';
-import {pickSourceByLabel} from '../player/episodes';
 import type {BatchGroup, DownloadMeta} from './batch';
 import {errorText} from '../state/auth';
 import {colors, font, scaledStyles, space} from '../theme';
@@ -63,14 +62,22 @@ export function DownloadDialog({
   const [groupIdx, setGroupIdx] = useState(-1);
   const group = groupIdx >= 0 ? batch[groupIdx] : undefined;
 
+  // Back and «Annulla» close the dialog at once, while a season can still be
+  // in flight: false means the work started by «Scarica» must stop instead of
+  // creating the downloads behind a dialog that is gone.
+  const aliveRef = useRef(true);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const giveUp = () => {
+    aliveRef.current = false;
+    closeRef.current();
+  };
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       if (leaving.current) {
         return false;
       }
-      closeRef.current();
+      giveUp();
       return true;
     });
     return () => sub.remove();
@@ -113,16 +120,17 @@ export function DownloadDialog({
     put(n);
   };
 
-  // First row once there is one; Annulla when the item can't be downloaded.
+  // First row once there is one; Annulla otherwise, including while the
+  // options are still in flight: with a single source nothing else is on
+  // screen yet, and leaving focus outside the scrim lets the D-pad act on the
+  // page behind the dialog (the native engine reassigns it, see core/focus).
   const ready = !!opts || !!error;
   const canStart = !!opts?.available;
   useEffect(() => {
     if (sources.length > 1 || (ready && canStart)) {
       return focusSoon(() => first.current);
     }
-    if (ready) {
-      return focusSoon(() => cancelRef.current);
-    }
+    return focusSoon(() => cancelRef.current);
   }, [ready, canStart, sources.length]);
 
   const variant = opts?.variants[variantIdx];
@@ -150,17 +158,25 @@ export function DownloadDialog({
     setBusy(true);
     try {
       if (group) {
-        const n = await startBatch(group);
-        downloadedIndex.markRequested(
-          pluginId,
-          group.episodes.map(e => e.mediaId),
-        );
+        const {n, sent, skipped} = await startBatch(group);
+        if (!aliveRef.current) {
+          return;
+        }
+        // Only the episodes that really went to the server: one left out has
+        // no download, and «Scaricato» with a dead onPress would take it away.
+        downloadedIndex.markRequested(pluginId, sent);
         onClose(
           n === 0
             ? 'Nessun episodio con una sorgente disponibile.'
             : `${n} download ${
                 preferred ? `programmati (${opts.preferredHours})` : 'avviati'
-              }: li trovi in Impostazioni › Download.`,
+              }: li trovi in Impostazioni › Download.${
+                skipped
+                  ? ` ${
+                      skipped === 1 ? '1 episodio non è stato scaricato' : `${skipped} episodi non sono stati scaricati`
+                    }.`
+                  : ''
+              }`,
         );
         return;
       }
@@ -174,6 +190,9 @@ export function DownloadDialog({
         upgradeIfBetter: opts.qualityBelowUsual && upgrade,
         ...meta,
       });
+      if (!aliveRef.current) {
+        return;
+      }
       downloadedIndex.markRequested(pluginId, [meta.mediaId]);
       onClose(
         preferred
@@ -187,26 +206,48 @@ export function DownloadDialog({
   };
 
   // Each other episode on the source with this one's label; an episode
-  // without sources (or whose lookup fails) is left out.
-  const startBatch = async (g: BatchGroup): Promise<number> => {
-    const items = [];
-    for (const ep of g.episodes) {
-      let streamId = '';
-      if (ep.mediaId === meta.mediaId) {
-        streamId = source.id;
-      } else {
-        try {
-          streamId = pickSourceByLabel(await mycelium.getStreams(pluginId, ep.mediaId), source.label)?.id ?? '';
-        } catch {
-          streamId = '';
+  // without sources (or whose lookup fails) is left out. The lookups run a
+  // chunk at a time: a season is dozens of episodes, and one GetStreams after
+  // another leaves the dialog on its busy button for the whole serial wait.
+  const startBatch = async (g: BatchGroup): Promise<{n: number; sent: string[]; skipped: number}> => {
+    const items: (DownloadMeta & {streamId: string})[] = [];
+    // Enough to keep the round-trips off the critical path without opening
+    // dozens of GetStreams on the server at once.
+    const chunk = 6;
+    for (let i = 0; i < g.episodes.length; i += chunk) {
+      // Cancelled while the previous chunk was in flight: no more GetStreams.
+      if (!aliveRef.current) {
+        return {n: 0, sent: [], skipped: g.episodes.length};
+      }
+      const part = g.episodes.slice(i, i + chunk);
+      const found = await Promise.all(
+        part.map(async ep => {
+          let streamId = '';
+          if (ep.mediaId === meta.mediaId) {
+            streamId = source.id;
+          } else {
+            try {
+              // A strict match: the episode is downloaded on the label chosen
+              // in «Lingua», not on the first source it happens to have.
+              const want = source.label.toLowerCase();
+              const streams = await mycelium.getStreams(pluginId, ep.mediaId);
+              streamId = streams.find(s => !want || s.label.toLowerCase() === want)?.id ?? '';
+            } catch {
+              streamId = '';
+            }
+          }
+          return streamId;
+        }),
+      );
+      part.forEach((ep, k) => {
+        if (found[k]) {
+          items.push({...ep, streamId: found[k]});
         }
-      }
-      if (streamId) {
-        items.push({...ep, streamId});
-      }
+      });
     }
-    if (!items.length) {
-      return 0;
+    // The last chunk answered after the cancel: CreateDownloads is not sent.
+    if (!aliveRef.current || !items.length) {
+      return {n: 0, sent: [], skipped: g.episodes.length};
     }
     const r = await mycelium.createDownloads({
       pluginId,
@@ -217,7 +258,11 @@ export function DownloadDialog({
       usePreferredHours: preferred,
       upgradeIfBetter: !!opts?.qualityBelowUsual && upgrade,
     });
-    return r.downloads.length || items.length;
+    return {
+      n: r.downloads.length || items.length,
+      sent: items.map(i => i.mediaId),
+      skipped: g.episodes.length - items.length,
+    };
   };
 
   return (
@@ -300,7 +345,7 @@ export function DownloadDialog({
           ) : null}
         </ScrollView>
         <View style={styles.actions}>
-          <FocusButton ref={cancelRef} label="Annulla" onPress={() => onClose()} />
+          <FocusButton ref={cancelRef} label="Annulla" onPress={giveUp} />
           {opts?.available ? (
             <FocusButton
               label={group ? `Scarica ${group.episodes.length}` : 'Scarica'}

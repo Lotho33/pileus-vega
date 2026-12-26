@@ -72,7 +72,7 @@ export const downloadedIndex = {
   },
 };
 
-/** Whether this title is already downloaded (or on its way); refreshes the index once on mount. */
+/** Whether this title is already downloaded (or on its way); refreshes the index on mount and every TTL. */
 export function useDownloaded(pluginId: string, mediaId: string): boolean {
   const [done, setDone] = useState(() => downloadedIndex.has(pluginId, mediaId));
   useEffect(() => {
@@ -80,7 +80,14 @@ export function useDownloaded(pluginId: string, mediaId: string): boolean {
     const off = downloadedIndex.subscribe(update);
     update();
     downloadedIndex.refresh();
-    return off;
+    // This page stays mounted under Settings (where a download can be
+    // deleted, or lost to the server's quota): re-read the list on the TTL
+    // instead of only at mount, or "Scaricato" outlives the download.
+    const t = setInterval(() => downloadedIndex.refresh(), TTL_MS);
+    return () => {
+      off();
+      clearInterval(t);
+    };
   }, [pluginId, mediaId]);
   return done;
 }

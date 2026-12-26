@@ -547,7 +547,10 @@ export function CarouselRow(p: Props) {
       focusSoon(() => nodeAt(target));
     }
   };
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (evt.eventType !== 'left' && evt.eventType !== 'right') {
       return;
     }
@@ -619,7 +622,8 @@ export function CarouselRow(p: Props) {
     }
     // Held: one card per step, at the steps' pace.
     stepTo(target, true, repeat ? pace : GLIDE_MS, repeat);
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
   const isHeld = () => (holding.current?.steps ?? 0) > 1;
   const focused = (index: number) => {
     lit.set(index);

@@ -15,7 +15,8 @@ import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
-import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
+import {ShortCache} from '../core/shortCache';
 import {useMyList} from '../core/myList';
 import {focusSoon, useFocusGate} from '../core/focus';
 import {batchGroups, DownloadMeta} from '../downloads/batch';
@@ -47,6 +48,7 @@ import {
   Poster,
 } from './common';
 import {MyListChip, PlotChip, TrailerChip} from './DetailActions';
+import {FocusButton} from '../components/FocusButton';
 import {infoFacts, PlotDialog} from './PlotDialog';
 import {EpisodePopup} from './EpisodePopup';
 import {episodeWindow, fmtAirDate, fmtStatus, relatedLists, seasonLabel} from './format';
@@ -57,10 +59,18 @@ import {EpisodeNumbering} from '../gen/media';
 const PAGE = 5;
 /** Rows kept mounted around the window: ↓ needs the next one to exist. */
 const BUFFER = PAGE;
+// Seasons already read, and the season each series was left on, for the page
+// remounted by Back from a related title (see core/shortCache.ts).
+const SEASONS_REMEMBERED = 48;
+const seasonCache = new ShortCache<EpisodeInfo[]>(SEASONS_REMEMBERED);
+const lastSeasonIdx = new ShortCache<number>(SEASONS_REMEMBERED);
 /** A ↓/→ this soon after an episode got focus is the press that moved it. */
 const ENTRY_KEY_MS = 150;
 /** ↓/↑ this soon after the previous one is the remote repeating a held key. */
 const HOLD_REPEAT_MS = 400;
+/** What kepler's useTVEventHandler is given: the page's handler, held in a ref. */
+type TVHandler = Parameters<typeof useTVEventHandler>[0];
+type TVEvent = Parameters<TVHandler>[0];
 // season_pill.dart: sizes in units of pileus-player's 540-tall canvas (`k`):
 // text 12 (bold when selected, same size), padding 12/6, radius 28, outline
 // 1.5. Selected: filled primary; focused: primary 30% with a primary outline.
@@ -323,11 +333,21 @@ export function SeriesLayout({
   const k = H / 540;
   const keplerBack = useKeplerBackHandler();
   const myListSupported = useMyList().supported;
-  const [seasonIdx, setSeasonIdx] = useState(0);
+  // Where this series was left, for the page remounted under the stack.
+  const resumeIdx = lastSeasonIdx.get(pluginId, item.id) ?? 0;
+  const [seasonIdx, setSeasonIdx] = useState(resumeIdx);
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
+  /** The season `episodes` belongs to: while another one loads, its rows are
+   * still up and can be played. */
+  const [listIdx, setListIdx] = useState(resumeIdx);
   const [loading, setLoading] = useState(false);
+  /** The season on screen failed its Browse: not an empty season, retryable. */
+  const [seasonError, setSeasonError] = useState(false);
   const [start, setStart] = useState(0);
   const [popup, setPopup] = useState<EpisodeInfo | null>(null);
+  /** The list and season `popup` was opened from: the season on screen can
+   * change behind it (a load that ends), what it plays must not. */
+  const popupFrom = useRef<{episodes: EpisodeInfo[]; seasonIdx: number}>({episodes: [], seasonIdx: 0});
   const [plotOpen, setPlotOpen] = useState(false);
   const plotChip = useRef<View>(null);
   const closePlot = () => {
@@ -340,9 +360,9 @@ export function SeriesLayout({
   const token = useRef(0);
   const epRefs = useRef(new Map<number, View>());
   const lastEp = useRef(0);
-  // The popup or the player over the page: their focus leftovers must not
-  // move the window or the remembered episode.
-  const gate = useFocusGate(covered || !!popup || !!download);
+  // The popup, the player or a dialog over the page: their focus leftovers
+  // must not move the window or the remembered episode.
+  const gate = useFocusGate(covered || !!popup || !!download || plotOpen);
 
   const loadSeason = useCallback(
     async (idx: number) => {
@@ -350,11 +370,28 @@ export function SeriesLayout({
       if (!season) {
         return;
       }
+      // Where this page stands: a remount under the stack opens here, not on 1.
+      lastSeasonIdx.set(pluginId, item.id, idx);
+      const known = seasonCache.get(pluginId, season.directoryId);
+      if (known) {
+        // This press supersedes any season still in flight: without the bump
+        // its answer lands on top of the list served here.
+        ++token.current;
+        setLoading(false);
+        setSeasonError(false);
+        setSeasonIdx(idx);
+        setListIdx(idx);
+        setEpisodes(known);
+        setStart(0);
+        focusSoon(() => epRefs.current.get(0));
+        return;
+      }
       const id = ++token.current;
       setSeasonIdx(idx);
       setLoading(true);
+      setSeasonError(false);
       try {
-        const r = await mycelium.browse(pluginId, season.directoryId);
+        const r = await browseAll(pluginId, season.directoryId);
         if (id !== token.current) {
           return;
         }
@@ -375,12 +412,23 @@ export function SeriesLayout({
               extra: e.extra ?? {},
               episodeNumbering: EpisodeNumbering.EPISODE_NUMBERING_UNSPECIFIED,
             }));
+        // A season cut by a failed page is read again next time.
+        if (!r.hasMore) {
+          seasonCache.set(pluginId, season.directoryId, eps);
+        }
+        setListIdx(idx);
         setEpisodes(eps);
         setStart(0);
         focusSoon(() => epRefs.current.get(0));
       } catch {
+        // The rows of the season shown before go: under the pill of this one
+        // they would pass for its episodes. The notice below says what happened,
+        // instead of "no episodes".
         if (id === token.current) {
+          setListIdx(idx);
           setEpisodes([]);
+          setStart(0);
+          setSeasonError(true);
         }
       } finally {
         if (id === token.current) {
@@ -388,12 +436,12 @@ export function SeriesLayout({
         }
       }
     },
-    [pluginId, seasons],
+    [pluginId, item.id, seasons],
   );
 
   useEffect(() => {
-    loadSeason(0);
-  }, [loadSeason]);
+    loadSeason(lastSeasonIdx.get(pluginId, item.id) ?? 0);
+  }, [loadSeason, pluginId, item.id]);
 
   // Back from the player: focus returns to the episode that was played.
   useEffect(() => {
@@ -432,8 +480,8 @@ export function SeriesLayout({
   // What the rows do, read through a ref so every row gets the same object
   // on every render: a step re-renders the list header, not 5…100 rows
   // (the held ↓ fell behind and skipped episodes when every row redrew).
-  const epLive = useRef({episodes, gate});
-  epLive.current = {episodes, gate};
+  const epLive = useRef({episodes, listIdx, gate});
+  epLive.current = {episodes, listIdx, gate};
   const [epApi] = useState<EpisodeApi>(() => ({
     focus: i => {
       inEpisodes.current = true;
@@ -450,6 +498,7 @@ export function SeriesLayout({
     press: i => {
       const ep = epLive.current.episodes[i];
       if (ep) {
+        popupFrom.current = {episodes: epLive.current.episodes, seasonIdx: epLive.current.listIdx};
         setPopup(ep);
       }
     },
@@ -470,8 +519,29 @@ export function SeriesLayout({
     }
     return f;
   };
+  // One press handler per season, made once: a fresh closure on every render
+  // defeated the memo() on the pill and redrew the whole strip per step.
+  const loadLive = useRef(loadSeason);
+  loadLive.current = loadSeason;
+  const pillPressers = useRef(new Map<number, () => void>());
+  const pillPress = (i: number) => {
+    let f = pillPressers.current.get(i);
+    if (!f) {
+      f = () => loadLive.current(i);
+      pillPressers.current.set(i, f);
+    }
+    return f;
+  };
+  // ↑ out of the related row, back to the episode: the same closure on every
+  // render, so the memo() on the row holds while the window moves.
+  const exitUp = useCallback(() => focusSoon(() => epRefs.current.get(lastEp.current)), []);
   const lastVertical = useRef({at: 0, repeat: false});
-  useTVEventHandler(evt => {
+  // The handler read through a ref, as epApi is: kepler re-subscribes its
+  // native listener whenever the handler identity changes, and a step of the
+  // window was re-registering it three times over.
+  const tvLive = useRef<TVHandler>(() => {});
+  const [tvApi] = useState<TVHandler>(() => (evt: TVEvent) => tvLive.current(evt));
+  tvLive.current = evt => {
     // ↓ from "La mia lista" / "Trailer" goes to the related row below (as on
     // Android TV), not back into the episodes beside them.
     if (hasRelated && inChips.current && evt.eventType === 'down' && evt.eventKeyAction !== 1 && !gate()) {
@@ -498,7 +568,8 @@ export function SeriesLayout({
     ) {
       setEnterRelated(t => t + 1);
     }
-  });
+  };
+  useTVEventHandler(tvApi);
   const sd = series;
   const season = seasons[seasonIdx];
   const poster = season?.posterUrl || item.posterUrl;
@@ -705,7 +776,7 @@ export function SeriesLayout({
                     label={seasonLabel(seasons, i)}
                     selected={i === seasonIdx}
                     k={k}
-                    onPress={() => loadSeason(i)}
+                    onPress={pillPress(i)}
                     onFocused={showPill}
                   />
                 ))}
@@ -743,8 +814,17 @@ export function SeriesLayout({
                   />
                 ))}
               </Animated.View>
-            ) : !loading ? (
+            ) : !loading && !seasonError ? (
               <Text style={[styles.low, {fontSize: 16 * s}]}>Nessun episodio disponibile.</Text>
+            ) : null}
+            {/* A season that failed to load is not a season without episodes:
+                it says so, and "Riprova" reads it again (nothing else on the
+                page would — the load runs on `seasons` changing). */}
+            {seasonError && !loading ? (
+              <View style={styles.errBar}>
+                <Text style={[styles.errText, {fontSize: 16 * s}]}>Episodi non disponibili.</Text>
+                <FocusButton label="Riprova" onPress={() => loadSeason(seasonIdx)} style={styles.errButton} />
+              </View>
             ) : null}
           </TVFocusGuideView>
         </View>
@@ -760,7 +840,7 @@ export function SeriesLayout({
             hPad={hPad}
             onOpen={onOpenRelated}
             refocus={relatedRefocus + enterRelated}
-            onExitUp={episodes.length ? () => focusSoon(() => epRefs.current.get(lastEp.current)) : undefined}
+            onExitUp={episodes.length ? exitUp : undefined}
           />
         </View>
       ) : null}
@@ -791,6 +871,8 @@ export function SeriesLayout({
             }
             onPlay={(streamId, sourceLabel, startAt, sources) => {
               const ep = popup;
+              const from = popupFrom.current;
+              const epSeason = seasons[from.seasonIdx];
               setPopup(null);
               onPlay(
                 emptyRequest({
@@ -806,22 +888,22 @@ export function SeriesLayout({
                   genres: sd?.genres ?? [],
                   rating: item.rating,
                   year: item.year,
-                  seasonNumber: ep.seasonNumber || season?.number || 0,
+                  seasonNumber: ep.seasonNumber || epSeason?.number || 0,
                   episodeNumber: ep.episodeNumber,
                   startAt,
                   sources,
                   nav: {
-                    episodes: episodes.map(e => ({
+                    episodes: from.episodes.map(e => ({
                       id: e.id,
                       title: e.title,
                       thumb: e.thumbnailUrl,
                       episodeNumber: e.episodeNumber,
-                      seasonNumber: e.seasonNumber || season?.number || 0,
+                      seasonNumber: e.seasonNumber || epSeason?.number || 0,
                       kind: episodeKindLabel(e.extra?.filler),
                     })),
-                    index: Math.max(0, episodes.indexOf(ep)),
+                    index: Math.max(0, from.episodes.indexOf(ep)),
                     seasonIds: seasons.map(x => x.directoryId),
-                    seasonIndex: seasonIdx,
+                    seasonIndex: from.seasonIdx,
                     seriesPoster: item.extra?.cover_url || poster,
                   },
                 }),
@@ -869,6 +951,11 @@ const styles = scaledStyles({
   title: {color: colors.textHigh, fontWeight: '800', letterSpacing: -0.5},
   seasonLine: {color: colors.primary, fontWeight: '600'},
   low: {color: colors.textLow},
+  // The failed season's notice, at the bottom of the empty episode window.
+  errBar: {position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', gap: 10, paddingBottom: 8},
+  errText: {color: colors.textLow},
+  // Smaller than the screen-level "Riprova": it sits inside the episode window.
+  errButton: {minWidth: 0, height: 44, paddingHorizontal: 24, borderRadius: 22},
   chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 10},
   infoChip: {flexDirection: 'row', alignItems: 'center', gap: 5},
   infoChipText: {color: 'rgba(255,255,255,0.54)', fontSize: 16},

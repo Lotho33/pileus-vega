@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useCallback, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import * as perf from './core/perf';
@@ -15,8 +15,10 @@ import {RemoteAccessHost} from './components/RemoteAccessDialog';
 
 function Root() {
   const {phase} = useAuth();
-  // Any key keeps the frame monitor (fluidity, core/perf) running.
-  useTVEventHandler(() => perf.activity());
+  // Any key keeps the frame monitor (fluidity, core/perf) running. Registered
+  // once: kepler re-subscribes the native listener whenever the handler's
+  // identity changes (as in PlayerScreen).
+  useTVEventHandler(useCallback(() => perf.activity(), []));
   // The start-up screen, as the Android TV app's: until the app knows where
   // to go and the logo has come in.
   const [splash, setSplash] = useState(true);
@@ -39,10 +41,30 @@ function Root() {
 
 // The last net: a screen without its own boundary that fails to draw starts
 // over (a new key) instead of closing the app.
-function SafeRoot() {
+export function SafeRoot() {
   const [generation, setGeneration] = useState(0);
+  // Reset consecutivi: un errore che una schermata produce a ogni disegno
+  // (una risposta live che il layout non aspettava, 12/2026) rimandando
+  // l'utente sullo stesso pannello non lascia nessuna uscita — dopo il secondo
+  // tentativo la via d'uscita è la schermata del server, non un altro rimount
+  // della stessa fase.
+  const resets = useRef(0);
+  const {changeServer} = useAuth();
   return (
-    <ErrorBoundary key={generation} name="app" onReset={() => setGeneration(g => g + 1)}>
+    <ErrorBoundary
+      key={generation}
+      name="app"
+      onReset={() => {
+        resets.current += 1;
+        if (resets.current <= 2) {
+          setGeneration(g => g + 1);
+          return;
+        }
+        resets.current = 0;
+        // Rimounta solo quando la fase è già cambiata: prima la schermata che
+        // ha appena fallito si disegnerebbe di nuovo (e fallirebbe di nuovo).
+        changeServer().then(() => setGeneration(g => g + 1));
+      }}>
       <Root />
     </ErrorBoundary>
   );

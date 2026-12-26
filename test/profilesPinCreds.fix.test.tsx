@@ -54,6 +54,9 @@ jest.mock('@amazon-devices/react-native-kepler', () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     },
+    // The preset's mock returns undefined from addEventListener, and the PIN
+    // pad registers a Back handler whose cleanup calls sub.remove().
+    useKeplerBackHandler: () => ({addEventListener: () => ({remove: () => {}})}),
   };
   return new Proxy(actual, {get: (t, k) => (typeof k === 'string' && k in over ? over[k] : t[k])});
 });

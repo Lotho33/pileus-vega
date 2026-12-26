@@ -38,7 +38,8 @@ export interface PlayRequest {
   sources: StreamSource[];
   /**
    * A finished server-side download (its signed file_url): played as is,
-   * no ResolveStream. streamId is then the item's media id (CW key).
+   * no ResolveStream. streamId stays the download's source id, so the CW row
+   * is keyed like the one a normal playback of the same title writes.
    */
   directUrl?: string;
   /**
@@ -106,17 +107,33 @@ export const RETRY_DELAYS_MS = [2000, 5000, 10000];
 export const LIVE_RESOLVE_TIMEOUT_MS = 20000;
 const LIVE_ATTEMPTS = 2;
 
+/**
+ * A VOD resolve keeps the 90 s of core/api.ts: that is how long mycelium lets
+ * a plugin work on one, and slow sources do use it. A timeout is followed by
+ * one last, shorter try, for a hiccup: mycelium cancels a resolve nobody waits
+ * for any more, so that try starts over. A node that never answers costs two
+ * minutes, not the whole ladder at 90 s a try (over six).
+ */
+export const VOD_LAST_TRY_TIMEOUT_MS = 30000;
+
 export type ResolveFailure =
   | {kind: 'elsewhere'; message: string}
   | {kind: 'fatal'; message: string}
   | {kind: 'retry'; message: string};
 
-/** How a resolve error should be handled (same split as playback_bloc.dart). */
-export function classifyResolveError(e: unknown): ResolveFailure {
+/**
+ * How a resolve error should be handled (same split as playback_bloc.dart).
+ * `timedOut`: an earlier try had already timed out. A second timeout is the
+ * node being dead, not a hiccup worth the whole ladder.
+ */
+export function classifyResolveError(e: unknown, timedOut = false): ResolveFailure {
   const message = e instanceof Error ? e.message : String(e);
   if (e instanceof GrpcError) {
     if (e.code === GrpcStatus.ABORTED) {
       return {kind: 'elsewhere', message};
+    }
+    if (e.code === GrpcStatus.DEADLINE_EXCEEDED && timedOut) {
+      return {kind: 'fatal', message};
     }
     if (
       e.code === GrpcStatus.FAILED_PRECONDITION ||
@@ -144,6 +161,7 @@ export async function resolveWithRetry(
 ): Promise<ResolveResponse> {
   const delays = req.isLive ? RETRY_DELAYS_MS.slice(0, LIVE_ATTEMPTS - 1) : RETRY_DELAYS_MS;
   let last: unknown;
+  let timedOut = false;
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     if (attempt > 0) {
       opts.onRetry?.(attempt, delays.length);
@@ -160,17 +178,18 @@ export async function resolveWithRetry(
           startPositionSec: req.isLive ? 0 : req.startAt,
           takeOver: !!opts.takeOver,
         },
-        req.isLive ? {timeoutMs: LIVE_RESOLVE_TIMEOUT_MS} : {},
+        req.isLive ? {timeoutMs: LIVE_RESOLVE_TIMEOUT_MS} : timedOut ? {timeoutMs: VOD_LAST_TRY_TIMEOUT_MS} : {},
       );
       if (!r.resolvedUrl) {
         throw new GrpcError(GrpcStatus.FAILED_PRECONDITION, 'Stream non disponibile: URL non risolto.');
       }
       return r;
     } catch (e) {
-      if (classifyResolveError(e).kind !== 'retry') {
+      if (classifyResolveError(e, timedOut).kind !== 'retry') {
         throw e;
       }
       last = e;
+      timedOut = timedOut || (e instanceof GrpcError && e.code === GrpcStatus.DEADLINE_EXCEEDED);
     }
   }
   throw last;

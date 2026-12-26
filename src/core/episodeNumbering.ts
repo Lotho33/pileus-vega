@@ -13,6 +13,9 @@ import {EpisodeNumbering} from '../gen/media';
 export {EpisodeNumbering};
 
 const byKey = new Map<string, EpisodeNumbering>();
+// Noted from every answer that carries one, search pages included, and never
+// cleared in production: bounded like api.ts' details cache, oldest first out.
+const MAX_ENTRIES = 2000;
 const key = (pluginId: string, seriesId: string) => `${pluginId}\u0000${seriesId}`;
 
 function known(n: EpisodeNumbering | undefined): n is EpisodeNumbering {
@@ -22,7 +25,11 @@ function known(n: EpisodeNumbering | undefined): n is EpisodeNumbering {
 /** Remembers `n` for the series; UNSPECIFIED never overwrites a known value. */
 export function noteNumbering(pluginId: string, seriesId: string, n: EpisodeNumbering | undefined) {
   if (known(n) && pluginId && seriesId) {
-    byKey.set(key(pluginId, seriesId), n);
+    const k = key(pluginId, seriesId);
+    if (!byKey.has(k) && byKey.size >= MAX_ENTRIES) {
+      byKey.delete(byKey.keys().next().value as string);
+    }
+    byKey.set(k, n);
   }
 }
 

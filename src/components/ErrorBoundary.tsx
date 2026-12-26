@@ -11,7 +11,7 @@
 
 import React, {Component, ReactNode, useEffect, useRef, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
-import {useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
+import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {Text} from './Text';
 import {FocusButton} from './FocusButton';
 import {focusSoon} from '../core/focus';
@@ -39,7 +39,7 @@ export function ErrorPanel({message, onClose}: {message: string; onClose: () => 
   useEffect(() => focusSoon(() => btn.current), []);
   return (
     <View style={styles.scrim}>
-      <View style={styles.card}>
+      <TVFocusGuideView style={styles.card} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <Text style={styles.title}>Si è verificato un errore</Text>
         <Text style={styles.body}>Il contenuto non può essere mostrato. L'app continua a funzionare.</Text>
         {message ? (
@@ -50,7 +50,7 @@ export function ErrorPanel({message, onClose}: {message: string; onClose: () => 
         <View style={styles.actions}>
           <FocusButton ref={btn} label="Indietro" primary hasTVPreferredFocus onPress={onClose} />
         </View>
-      </View>
+      </TVFocusGuideView>
     </View>
   );
 }

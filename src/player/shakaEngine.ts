@@ -250,8 +250,17 @@ export class PlayerEngine {
       );
       this.upstream = monitor;
       if (monitor) {
-        // Known already (the pre-buffer is metered too): open on it.
-        this.upstreamCap = await monitor.first(1200);
+        // Known already (the pre-buffer is metered too), but not awaited: on a
+        // cold CDN node /proxy/upstream answers late, and awaiting it held
+        // open() — the spinner and the D-pad with it — for up to 1200 ms
+        // before load() even started. Applied through onUpstreamCap() whenever
+        // the answer comes. No answer in time (0) is not "no cap": the polls
+        // may have set one meanwhile, and it must not be lifted.
+        monitor.first(1200).then(h => {
+          if (h > 0) {
+            this.onUpstreamCap(monitor, h);
+          }
+        });
       }
       const reserve = opts.isLive ? prefs.liveBufferSec : prefs.vodBufferSec;
       this.shaka.configure({

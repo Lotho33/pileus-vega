@@ -127,11 +127,30 @@ function HeroTitle({item, L}: {item: HeroItem; L: HomeLayout}) {
   );
 }
 
+// Vega's image loader fires onError once per mount and never retries, so a
+// fanart the server refused once ("busy" /img, a 500, a file gone upstream)
+// stayed missing for the whole title: the effect that arms the request only
+// runs on a new url. As Cards' CardImage, retry with a nonce in the source — a
+// new URI is the only thing that asks for the picture again — then leave the
+// hero flat instead of looping forever.
+const IMAGE_RETRIES = 2;
+const IMAGE_RETRY_MS = 400;
+
 interface Layer {
   url: string;
   opacity: Animated.Value;
   loaded: boolean;
   t0: number;
+  /** Failed loads so far, as CardImage's fails. */
+  fails: number;
+  /** Bumped on every retry, so the URI changes and it is fetched again. */
+  nonce: number;
+}
+
+/** The layer's picture: `backdropSrc`, under a fresh query once it has failed. */
+function layerSrc(layer: Layer, imgW: number): string {
+  const uri = backdropSrc(layer.url, imgW, true);
+  return layer.nonce ? `${uri}${uri.includes('?') ? '&' : '?'}r=${layer.nonce}` : uri;
 }
 
 /**
@@ -164,6 +183,9 @@ const HeroBackground = memo(function HeroBackground({
   const imgH = boxed ? (imgW * 9) / 16 : H;
   const imgLeft = boxed ? (W - imgW) / 2 : 0;
   const [layers, setLayers] = useState<Layer[]>([]);
+  // A retry per layer that failed, keyed by the layer: dropping one (a new
+  // url, an unmount) drops its pending retry with it.
+  const retries = useRef(new Map<Layer, ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
     setLayers(ls => {
@@ -180,9 +202,40 @@ const HeroBackground = memo(function HeroBackground({
         return [kept];
       }
       const shown = ls.filter(l => l.loaded).slice(-1);
-      return [...shown, {url, opacity: new Animated.Value(0), loaded: false, t0: Date.now()}];
+      return [...shown, {url, opacity: new Animated.Value(0), loaded: false, t0: Date.now(), fails: 0, nonce: 0}];
     });
+    // A new url (or the unmount) abandons every layer below: their retries
+    // would ask for a picture that is off-screen by now.
+    const pending = retries.current;
+    return () => {
+      pending.forEach(t => clearTimeout(t));
+      pending.clear();
+    };
   }, [url]);
+
+  const errored = (layer: Layer) => {
+    layer.fails += 1;
+    const pending = retries.current.get(layer);
+    if (pending) {
+      clearTimeout(pending);
+      retries.current.delete(layer);
+    }
+    if (layer.fails > IMAGE_RETRIES) {
+      // Out of retries: the hero stays flat, as before, instead of looping.
+      setLayers(ls => ls.filter(l => l !== layer));
+      return;
+    }
+    const n = layer.fails;
+    retries.current.set(
+      layer,
+      setTimeout(() => {
+        retries.current.delete(layer);
+        // The key stays the layer's url, so the frame it fades in on doesn't
+        // remount: only the picture's URI changes.
+        setLayers(ls => ls.map(l => (l === layer ? {...l, nonce: n} : l)));
+      }, IMAGE_RETRY_MS * n),
+    );
+  };
 
   const onLoad = (layer: Layer) => {
     if (!layer.loaded) {
@@ -218,13 +271,13 @@ const HeroBackground = memo(function HeroBackground({
           key={layer.url}
           style={[StyleSheet.absoluteFill, {width: W, height: H, opacity: layer.opacity}]}>
           <Image
-            source={{uri: backdropSrc(layer.url, imgW, true)}}
+            source={{uri: layerSrc(layer, imgW)}}
             // Explicit size: with absoluteFill alone Vega drew a backdrop smaller
             // than the screen at its own size, a framed picture top right.
             style={{width: imgW, height: imgH, marginLeft: imgLeft}}
             resizeMode="cover"
             onLoad={() => onLoad(layer)}
-            onError={() => setLayers(ls => ls.filter(l => l !== layer))}
+            onError={() => errored(layer)}
           />
         </Animated.View>
       ))}

@@ -9,7 +9,7 @@
 // _SkeletonRow, 12 on Flutter's 540-tall TV canvas) is 24 of them.
 
 import React, {useEffect, useRef} from 'react';
-import {lowPowerUi} from '../core/lowPower';
+import {useLowPower} from '../core/lowPower';
 import {Animated, Easing, Pressable, StyleSheet, View, ViewStyle} from 'react-native';
 import {focusSoon} from '../core/focus';
 import {homeRowLayout, HomeLayout} from '../home/layout';
@@ -43,24 +43,36 @@ let pulseUsers = 0;
 let pulseLoop: Animated.CompositeAnimation | null = null;
 
 function usePulse() {
+  // Subscribed, not read once: the setting can change while boxes are on screen.
+  const low = useLowPower();
   useEffect(() => {
     pulseUsers++;
-    // Hardware modesto: still boxes, no frames spent pulsing them.
-    if (!pulseLoop && !lowPowerUi()) {
+    return () => {
+      pulseUsers--;
+      if (pulseUsers === 0) {
+        stopPulse();
+      }
+    };
+  }, []);
+  useEffect(() => {
+    if (low) {
+      // Hardware modesto: still boxes, no frames spent pulsing them.
+      stopPulse();
+    } else if (pulseUsers > 0 && !pulseLoop) {
       const half = (to: number) =>
         Animated.timing(pulse, {toValue: to, duration: 800, easing: Easing.inOut(Easing.quad), useNativeDriver: true});
       pulseLoop = Animated.loop(Animated.sequence([half(0.45), half(1)]));
       pulseLoop.start();
     }
-    return () => {
-      pulseUsers--;
-      if (pulseUsers === 0 && pulseLoop) {
-        pulseLoop.stop();
-        pulseLoop = null;
-        pulse.setValue(1);
-      }
-    };
-  }, []);
+  }, [low]);
+}
+
+function stopPulse() {
+  if (pulseLoop) {
+    pulseLoop.stop();
+    pulseLoop = null;
+    pulse.setValue(1);
+  }
 }
 
 /**

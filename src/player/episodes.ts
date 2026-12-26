@@ -3,6 +3,7 @@
 // episode_nav.dart, source_continuity.dart and models/skip_interval.dart.
 
 import {mycelium} from '../core/api';
+import {browseAll} from '../core/browseAll';
 import type {BrowseResponse, ResolveResponse, StreamSource} from '../gen/media';
 import {episodeKindLabel} from '../core/episodeKind';
 import {MAX_SEASON_WALK, matchEpisode} from './cwAdvance';
@@ -88,7 +89,7 @@ export async function stepEpisode(pluginId: string, nav: EpisodeNav, wanted: num
   if (seasonIndex < 0 || seasonIndex >= nav.seasonIds.length) {
     return null;
   }
-  const episodes = episodesOf(await mycelium.browse(pluginId, nav.seasonIds[seasonIndex]));
+  const episodes = episodesOf(await browseAll(pluginId, nav.seasonIds[seasonIndex]));
   if (!episodes.length) {
     return null;
   }
@@ -171,14 +172,20 @@ export class EpisodePrefetcher {
   private busy = false;
   private gen = 0;
   private cached: PrefetchedEpisode | null = null;
+  // maybeStart() runs on every timeupdate (~4 a second), and it is only stopped
+  // by a *cached* episode: an episode with no sources, or a resolve that fails,
+  // would be asked for again on the next tick, for the rest of the episode. One
+  // lookup per episode: the switch then resolves as usual, with the wait.
+  private attempted: string | null = null;
 
   maybeStart(pluginId: string, position: number, duration: number, next: EpisodeEntry | undefined, label: string) {
-    if (this.busy || !next || this.cached?.mediaId === next.id) {
+    if (this.busy || !next || this.cached?.mediaId === next.id || this.attempted === next.id) {
       return;
     }
     if (duration <= MIN_DURATION_FOR_END_LOGIC_SEC || position / duration < PREFETCH_THRESHOLD) {
       return;
     }
+    this.attempted = next.id;
     this.run(pluginId, next.id, label);
   }
 
@@ -216,18 +223,29 @@ export class EpisodePrefetcher {
 
   /** The prefetched episode `mediaId`, if it's there and still fresh. */
   take(mediaId: string): PrefetchedEpisode | null {
-    const c = this.cached;
-    if (!c || c.mediaId !== mediaId || Date.now() - c.at > PREFETCH_MAX_AGE_MS) {
+    const c = this.peek(mediaId);
+    if (!c) {
       return null;
     }
     this.cached = null;
     return c;
   }
 
+  /**
+   * The same, without consuming it: the 90% roll-forward only needs the stream
+   * id for the Continue Watching row, and taking it would leave the switch to
+   * resolve from scratch.
+   */
+  peek(mediaId: string): PrefetchedEpisode | null {
+    const c = this.cached;
+    return c && c.mediaId === mediaId && Date.now() - c.at <= PREFETCH_MAX_AGE_MS ? c : null;
+  }
+
   clear() {
     this.gen++;
     this.busy = false;
     this.cached = null;
+    this.attempted = null;
   }
 }
 
@@ -286,7 +304,7 @@ export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav
   const lists = new Map<number, EpisodeEntry[]>();
   const list = async (i: number) => {
     if (!lists.has(i)) {
-      lists.set(i, episodesOf(await mycelium.browse(req.pluginId, dirs[i])));
+      lists.set(i, episodesOf(await browseAll(req.pluginId, dirs[i])));
     }
     return lists.get(i) as EpisodeEntry[];
   };

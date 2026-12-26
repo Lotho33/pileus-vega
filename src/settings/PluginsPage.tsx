@@ -13,6 +13,7 @@ import {px} from '../theme';
 import {ReorderDialog} from './ReorderDialog';
 import {TextDialog} from './TextDialog';
 import {Note, Page, Row, SectionHeader} from './ui';
+import {FocusButton} from '../components/FocusButton';
 import {Spinner} from '../components/Spinner';
 
 /** Saves `next` into the active profile's blob, keeping its other blocks. */
@@ -78,29 +79,49 @@ function statusText(p: PluginInfo): string {
   return `${p.catalogs.length} ${p.catalogs.length === 1 ? 'sezione' : 'sezioni'}`;
 }
 
+/**
+ * L'ultima lista letta. Tornando indietro da un plugin la pagina si rimonta
+ * (PageSlot chiave la pagina con la sua identità): senza questa la lista
+ * ripartirebbe da `null` e, per tutto il tempo di ListPlugins (fino a ~23 s),
+ * lo schermo avrebbe solo lo spinner e nessuna riga focusabile.
+ */
+let lastList: PluginInfo[] | null = null;
+
 export function PluginsPage({onOpen}: {onOpen: (p: PluginInfo) => void}) {
   const first = useRef<View>(null);
   const {prefs, save} = usePluginPrefs();
-  const [list, setList] = useState<PluginInfo[] | null>(null);
+  const [list, setList] = useState<PluginInfo[] | null>(lastList);
   const [error, setError] = useState('');
   const [reorder, setReorder] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     mycelium
       .listPlugins()
-      .then(setList)
+      .then(res => {
+        lastList = res;
+        setList(res);
+        setError('');
+      })
       .catch(e => setError(errorText(e)));
   }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
 
   const plugins = list ? orderedPlugins(list, prefs.order) : [];
   const shown = plugins.filter(p => !prefs.hidden.has(p.pluginId));
   const hidden = plugins.filter(p => prefs.hidden.has(p.pluginId));
   return (
     <>
-    <Page title="Impostazioni plugin" first={first} focusToken={(list ? 1 : 0) + focusToken}>
+    <Page title="Impostazioni plugin" first={first} focusToken={(list ? 1 : 0) + focusToken + (error && !list ? 1 : 0)}>
       {!list && !error ? <Spinner style={{marginTop: px(40)}} /> : null}
       {error ? <Note text={`Impossibile raggiungere il server: ${error}`} /> : null}
+      {/* Con la lista mai arrivata non c'è nessuna riga focusabile dentro la
+          pagina: senza un controllo il D-pad non ci entra e non c'è modo di
+          ritentare, se non uscendo e rientrando. */}
+      {error && !list ? <FocusButton ref={first} label="Riprova" primary onPress={reload} /> : null}
       {list && list.length > 1 ? (
         <Row
           ref={first}
@@ -168,16 +189,23 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
   const [fields, setFields] = useState<PluginSettingField[] | null>(null);
   const [editing, setEditing] = useState<PluginSettingField | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  /** Of the field being edited, shown in its dialog. */
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [focusToken, setFocusToken] = useState(0);
   const id = plugin.pluginId;
 
+  // A failed read must not land on the empty state: [] would say the plugin
+  // has no settings for this profile, and there is no way to tell the two.
   const loadFields = useCallback(() => {
     mycelium
       .getPluginSettings(id)
-      .then(setFields)
-      .catch(() => setFields([]));
+      .then(f => {
+        setFields(f);
+        setLoadError('');
+      })
+      .catch(e => setLoadError(errorText(e)));
   }, [id]);
 
   useEffect(() => {
@@ -252,8 +280,9 @@ export function PluginPage({plugin}: {plugin: PluginInfo}) {
           />
         ))}
         <SectionHeader title="Configurazione" />
-        {fields === null ? <Spinner /> : null}
-        {fields && !fields.length ? <Note text="Questo plugin non ha impostazioni per il profilo." /> : null}
+        {fields === null && !loadError ? <Spinner /> : null}
+        {loadError ? <Note text={`Impossibile caricare le impostazioni: ${loadError}`} /> : null}
+        {fields !== null && !fields.length ? <Note text="Questo plugin non ha impostazioni per il profilo." /> : null}
         {fields?.map(f => (
           <Row
             key={f.id}

@@ -6,7 +6,7 @@
 // the panel: only Back and the X close it.
 
 import {attachRemoteText, detachRemoteText} from '../core/remote';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, FlatList, Pressable, View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
@@ -18,9 +18,13 @@ import type {PluginInfo} from '../gen/media';
 import {colors, px, scaledStyles} from '../theme';
 import {LandscapeCard, PosterCard} from './Cards';
 import type {HomeLayout} from './layout';
+import type {SeededResults} from '../search/SearchScreen';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
 import {FadeAway, FadeIn, FocusTint, useFocusScale} from '../components/Motion';
 import {motionOn} from '../core/motion';
+
+/** The page the preview answered, and the term it answered it for. */
+type Answered = SeededResults & {query: string};
 
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
@@ -93,7 +97,75 @@ function SeeAllButton({label, fontSize, onPress}: {label: string; fontSize: numb
 // panel (and the see-all button under it) on screen.
 const PEEK = 0.16;
 
-function Results({
+/**
+ * The preview row, memoized and holding no focus state: the row re-renders
+ * while the query is typed and on every ←/→, and a fresh renderItem per render
+ * put all the preview cards back to work for a look that had not changed. The
+ * focused index stays above, where it only feeds the title.
+ */
+const Preview = memo(function Preview({
+  cards,
+  variant,
+  width,
+  maxCardH,
+  onOpen,
+  onFocus,
+}: {
+  cards: CardModel[];
+  variant: CardVariant;
+  width: number;
+  maxCardH: number;
+  onOpen: (card: CardModel) => void;
+  /** A ←/→ landed on another card: the title above follows it. */
+  onFocus: (index: number) => void;
+}) {
+  const list = useRef<FlatList<CardModel>>(null);
+  const pad = Math.round(width * (56 / 1920));
+  const gap = Math.round(width * (20 / 1920));
+  const live = variant === 'landscape';
+  const slots = live ? VISIBLE_LIVE : VISIBLE_RESULTS;
+  const ratio = live ? 9 / 16 : 1.5;
+  const cardW = Math.round(Math.min((width - pad * 2 - gap * slots) / (slots + PEEK), maxCardH / ratio));
+  const cardH = Math.round(cardW * ratio);
+  const Card = live ? LandscapeCard : PosterCard;
+  const stride = cardW + gap;
+  return (
+    // autoFocus: ↓ from the keyboard lands on the first result (then the
+    // last one focused), as on Android TV — not the nearest card.
+    <TVFocusGuideView autoFocus>
+      <FlatList
+        ref={list}
+        horizontal
+        data={cards}
+        keyExtractor={c => c.key}
+        getItemLayout={(_, index) => ({length: stride, offset: stride * index, index})}
+        scrollEnabled={false}
+        showsHorizontalScrollIndicator={false}
+        style={{width, height: cardH * 1.12}}
+        contentContainerStyle={{paddingHorizontal: pad}}
+        renderItem={({item, index}) => (
+          <View style={[styles.cell, {width: stride}]}>
+            <Card
+              card={item}
+              width={cardW}
+              height={cardH}
+              preferred={false}
+              onFocus={() => {
+                onFocus(index);
+                const first = Math.max(0, Math.min(index, cards.length - slots));
+                list.current?.scrollToOffset({offset: stride * first, animated: true});
+              }}
+              onPress={() => onOpen(item)}
+            />
+          </View>
+        )}
+      />
+    </TVFocusGuideView>
+  );
+});
+
+/** The preview's title, and the row itself (which does not follow the title). */
+const Results = memo(function Results({
   cards,
   variant,
   width,
@@ -106,57 +178,17 @@ function Results({
   maxCardH: number;
   onOpen: (card: CardModel) => void;
 }) {
-  const list = useRef<FlatList<CardModel>>(null);
   const [focused, setFocused] = useState(0);
-  const pad = Math.round(width * (56 / 1920));
-  const gap = Math.round(width * (20 / 1920));
-  const live = variant === 'landscape';
-  const slots = live ? VISIBLE_LIVE : VISIBLE_RESULTS;
-  const ratio = live ? 9 / 16 : 1.5;
-  const cardW = Math.round(Math.min((width - pad * 2 - gap * slots) / (slots + PEEK), maxCardH / ratio));
-  const cardH = Math.round(cardW * ratio);
-  const Card = live ? LandscapeCard : PosterCard;
-  const stride = cardW + gap;
   const title = cards[focused]?.title ?? cards[0]?.title ?? '';
   return (
     <View>
       <Text style={[styles.resultTitle, {fontSize: width * 0.0195}]} numberOfLines={1}>
         {title}
       </Text>
-      {/* autoFocus: ↓ from the keyboard lands on the first result (then the
-          last one focused), as on Android TV — not the nearest card. */}
-      <TVFocusGuideView autoFocus>
-        <FlatList
-          ref={list}
-          horizontal
-          data={cards}
-          keyExtractor={c => c.key}
-          getItemLayout={(_, index) => ({length: stride, offset: stride * index, index})}
-          scrollEnabled={false}
-          showsHorizontalScrollIndicator={false}
-          style={{width, height: cardH * 1.12}}
-          contentContainerStyle={{paddingHorizontal: pad}}
-          renderItem={({item, index}) => (
-            <View style={[styles.cell, {width: stride}]}>
-              <Card
-                card={item}
-                width={cardW}
-                height={cardH}
-                preferred={false}
-                onFocus={() => {
-                  setFocused(index);
-                  const first = Math.max(0, Math.min(index, cards.length - slots));
-                  list.current?.scrollToOffset({offset: stride * first, animated: true});
-                }}
-                onPress={() => onOpen(item)}
-              />
-            </View>
-          )}
-        />
-      </TVFocusGuideView>
+      <Preview cards={cards} variant={variant} width={width} maxCardH={maxCardH} onOpen={onOpen} onFocus={setFocused} />
     </View>
   );
-}
+});
 
 // "Ricerche recenti" (recent_row.dart): with nothing typed, the profile's
 // recent searches for this plugin as chips, then "Cancella".
@@ -242,7 +274,7 @@ export function QuickSearch({
   open: boolean;
   onClose: () => void;
   onOpenItem: (card: CardModel) => void;
-  onOpenFullSearch: (query: string) => void;
+  onOpenFullSearch: (query: string, page1?: SeededResults) => void;
   /** Text typed on a phone (core/remote.ts) opens the search. */
   onRemoteOpen?: () => void;
 }) {
@@ -270,6 +302,8 @@ export function QuickSearch({
   const [variant, setVariant] = useState<CardVariant>('poster');
   /** Results past the preview (the "+N" of the see-all button). */
   const [more, setMore] = useState(0);
+  /** The whole page the preview answered, for the handoff to the full search. */
+  const answered = useRef<Answered | null>(null);
   const [pending, setPending] = useState(false);
   const seq = useRef(0);
   const recorder = useRef(new RecentSearchRecorder()).current;
@@ -304,6 +338,9 @@ export function QuickSearch({
   useEffect(() => {
     const q = query.trim();
     const id = ++seq.current;
+    // A keystroke supersedes the page on screen: the handoff must not carry
+    // the results of a term the bar has moved on from.
+    answered.current = null;
     recorder.typing();
     if (q.length < MIN_QUERY) {
       setPending(false);
@@ -323,6 +360,7 @@ export function QuickSearch({
           setVariant(v);
           setResults(all.slice(0, PREVIEW_COUNT));
           setMore(Math.max(0, all.length - PREVIEW_COUNT));
+          answered.current = {query: q, cards: all, variant: v, hasMore: r.hasMore};
           recorder.settled(plugin.pluginId, q, all.length > 0);
         }
       } catch {
@@ -338,19 +376,28 @@ export function QuickSearch({
     return () => clearTimeout(t);
   }, [query, plugin.pluginId, recorder]);
 
+  // The query is read when a result is opened, not captured: as a dependency
+  // it gave openItem a new identity at every keystroke, and the preview row
+  // (and every card in it) was rebuilt for a query nobody had submitted.
+  const queryRef = useRef(query);
+  queryRef.current = query;
   const openItem = useCallback(
     (card: CardModel) => {
-      recorder.submit(plugin.pluginId, query);
+      recorder.submit(plugin.pluginId, queryRef.current);
       onClose();
       onOpenItem(card);
     },
-    [onClose, onOpenItem, recorder, plugin.pluginId, query],
+    [onClose, onOpenItem, recorder, plugin.pluginId],
   );
   const openFull = () => {
-    if (query.trim()) {
+    const q = query.trim();
+    if (q) {
       recorder.submit(plugin.pluginId, query);
     }
-    onOpenFullSearch(query);
+    // The preview already has this page on screen: hand it over, or the full
+    // search asks the plugin for the same results a second time.
+    const page1 = answered.current;
+    onOpenFullSearch(query, page1 && page1.query === q && page1.cards.length ? page1 : undefined);
   };
 
   const label = plugin.name || plugin.pluginId;
@@ -391,12 +438,16 @@ export function QuickSearch({
           pointerEvents={leaving ? 'none' : 'box-none'}
           style={leaving ? [styles.leaving, {left: Math.round((L.W - expandedW) / 2)}] : undefined}>
           <FadeAway away={leaving} onDone={() => setLeaving(false)}>
+            {/* No traps while fading away (like PluginNav's !inert): the bar
+              underneath has to be able to take the focus back, and a trap
+              still mounted at the end of the fade would strand it on the node
+              this unmount takes away. */}
             <TVFocusGuideView
               style={[styles.panel, {width: expandedW, padding: pad}]}
-              trapFocusLeft
-              trapFocusRight
-              trapFocusUp
-              trapFocusDown>
+              trapFocusLeft={!leaving}
+              trapFocusRight={!leaving}
+              trapFocusUp={!leaving}
+              trapFocusDown={!leaving}>
               <View style={[styles.barRow, {gap: barH * 0.16}]}>
                 <View style={styles.flex}>{barView(true)}</View>
                 <SquareButton icon="tune" label="Ricerca completa" size={barH} onPress={openFull} />
@@ -421,8 +472,9 @@ export function QuickSearch({
                 {pending && !(results && results.length) ? null : results && results.length ? (
                   <View style={pending ? styles.stale : null}>
                     <Results cards={results} variant={variant} width={innerW} maxCardH={L.H * 0.3} onOpen={openItem} />
-                    {/* ←/→ stay put here (they used to jump back up into the row). */}
-                    <TVFocusGuideView trapFocusLeft trapFocusRight>
+                    {/* ←/→ stay put here (they used to jump back up into the row),
+                        and not while the panel fades away. */}
+                    <TVFocusGuideView trapFocusLeft={!leaving} trapFocusRight={!leaving}>
                       <SeeAllButton
                         label={more > 0 ? `Vedi tutti i risultati (+${more})` : 'Vedi tutti i risultati'}
                         fontSize={L.H * (30 / 1080)}

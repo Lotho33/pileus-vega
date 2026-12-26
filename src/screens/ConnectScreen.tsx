@@ -28,6 +28,10 @@ export function ConnectScreen() {
 
   useEffect(() => {
     let cancelled = false;
+    // A new sweep starts from nothing: the servers of the previous one may be
+    // off the network, and keeping them hid the spinner and «Server non
+    // trovato automaticamente» for the whole scan.
+    setFound([]);
     setScanning(true);
     const last = parseServerAddressInput(session.serverInput);
     discoverServers({

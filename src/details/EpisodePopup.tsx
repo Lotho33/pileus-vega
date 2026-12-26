@@ -7,7 +7,7 @@
 
 import React, {useEffect, useRef, useState} from 'react';
 import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
-import {FocusTint, PopIn} from '../components/Motion';
+import {FocusTint, PopIn, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import {Gradient} from '../components/Gradient';
@@ -82,9 +82,13 @@ export function EpisodePopup({
     };
   }, [ctx.pluginId, episode.id]);
 
-  // No source to focus: land on the close button.
+  // Land on the close button whenever nothing else can take focus: with no
+  // source there is no button to point at, and while GetStreams flies the
+  // source area is a lone spinner — without this the traps hold nothing and
+  // the D-pad acts on the series page behind the scrim. SourceButtons aims
+  // the first button once the sources are there.
   useEffect(() => {
-    if (!sources.loading && !sources.sources.length && !sources.error) {
+    if (sources.loading || (!sources.sources.length && !sources.error)) {
       return focusSoon(() => closeRef.current);
     }
   }, [sources.loading, sources.sources.length, sources.error]);
@@ -106,18 +110,31 @@ export function EpisodePopup({
   const maxH = H - 60 * u;
   const closeD = Math.min(52 * u, Math.max(22 * u, 40 * s));
   const thumb = episode.thumbnailUrl || ctx.seriesPoster;
+  // A rolled-forward row can carry the bare episode id instead of a stream id
+  // (streamIdForNext falls back to it), so match that too; a row of another
+  // series is not this episode's.
   const resume = cw.find(
-    c => c.pluginId === ctx.pluginId && c.progressTime > 0 && sources.sources.some(src => src.id === c.mediaId),
+    c =>
+      c.pluginId === ctx.pluginId &&
+      c.progressTime > 0 &&
+      (!ctx.seriesId || c.parentId === ctx.seriesId) &&
+      (c.mediaId === episode.id || sources.sources.some(src => src.id === c.mediaId)),
   );
+
+  // Fading out after it closed (Presence): the traps go with it (like
+  // PluginNav's !inert). The caller's refocus lands inside the fade, and with
+  // the traps still on it cannot leave the popup — it is stranded on the node
+  // the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
 
   return (
     <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, {width: maxW, maxHeight: maxH, borderRadius: 16 * u}]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <ScrollView>
           <View style={{height: maxH * 0.42}}>
             {thumb ? (

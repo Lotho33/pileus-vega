@@ -3,7 +3,7 @@
 // playing beside it. ↑/↓ scroll, OK closes; Back is the player's (it closes
 // the panel first).
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FadeIn} from '../components/Motion';
@@ -11,7 +11,9 @@ import {Text} from '../components/Text';
 import {colors, scaledStyles} from '../theme';
 import type {PlayerInfo} from './playerInfo';
 
-export function InfoPanel({
+// Memoised: the player re-renders on every timeupdate (~4 a second) while this
+// panel is open, and its props never change until it is closed.
+export const InfoPanel = memo(function InfoPanel({
   base,
   details,
   onClose,
@@ -39,7 +41,10 @@ export function InfoPanel({
     };
   }, [base, details]);
 
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (evt.eventKeyAction === 1) {
       return;
     }
@@ -50,7 +55,8 @@ export function InfoPanel({
     } else if (t === 'select' || t === 'enter' || t === 'info' || t === 'menu') {
       onClose();
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   return (
     // Slides in from the right edge (its way out is the player's Presence fade).
@@ -93,7 +99,7 @@ export function InfoPanel({
       </ScrollView>
     </FadeIn>
   );
-}
+});
 
 // Sizes in 1080p pixels, as the TV player's controls (player_info_panel.dart).
 const styles = scaledStyles({

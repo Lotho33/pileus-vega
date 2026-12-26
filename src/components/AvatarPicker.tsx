@@ -57,10 +57,15 @@ export function AvatarPicker({
   const keplerBack = useKeplerBackHandler();
   const refs = useRef(new Map<number, View>());
   const values = pickerValues(offerInitial);
-  const cur = Math.max(0, values.indexOf(current));
-  useEffect(() => focusSoon(() => refs.current.get(cur)), [cur]);
+  // A photo the tiles don't offer: focus on the first built-in avatar would
+  // let one OK replace it. An empty `current` is the initial, not a photo: with
+  // no tile for it there is nothing to lose, focus starts on the first avatar.
+  const photo = current !== '' && !values.includes(current);
+  const cur = photo ? -1 : Math.max(0, values.indexOf(current));
   const cancelRef = useRef(onCancel);
+  const cancelView = useRef<View>(null);
   cancelRef.current = onCancel;
+  useEffect(() => focusSoon(() => (cur >= 0 ? refs.current.get(cur) : cancelView.current)), [cur]);
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
       cancelRef.current();
@@ -74,6 +79,13 @@ export function AvatarPicker({
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
+        {/* A photo is only set from mycelium's dashboard: say that picking here
+            replaces it, since no tile shows the avatar in use. */}
+        {photo ? (
+          <Text style={styles.note} numberOfLines={1}>
+            Attuale: una foto. Sceglierne una qui la sostituisce.
+          </Text>
+        ) : null}
         <View style={styles.grid}>
           {values.map((url, i) => (
             <AvatarCell
@@ -94,7 +106,7 @@ export function AvatarPicker({
         </View>
         {/* The AlertDialog action of avatar_picker_dialog.dart. */}
         <View style={styles.actions}>
-          <FocusButton label="Annulla" onPress={onCancel} />
+          <FocusButton ref={cancelView} label="Annulla" onPress={onCancel} />
         </View>
       </TVFocusGuideView>
     </View>
@@ -122,6 +134,7 @@ const styles = scaledStyles({
     marginBottom: space.m,
     maxWidth: COLUMNS * 140,
   },
+  note: {color: colors.textMid, fontSize: font.small, marginBottom: space.s, maxWidth: COLUMNS * 140, textAlign: 'center'},
   grid: {flexDirection: 'row', flexWrap: 'wrap', width: COLUMNS * 140, gap: 0},
   cell: {
     width: 140,

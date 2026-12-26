@@ -6,6 +6,7 @@
 
 import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, Dimensions, Image, Pressable, StyleSheet, View, findNodeHandle} from 'react-native';
+import {useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusTint, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Avatar} from '../components/Avatar';
@@ -150,6 +151,7 @@ const L_H = () => Dimensions.get('window').height;
 
 export function ProfilesScreen() {
   const {session, selectProfile, changeServer, sessionExpired} = useAuth();
+  const keplerBack = useKeplerBackHandler();
   const [profiles, setProfiles] = useState<ProfileResponse[] | null>(null);
   const [error, setError] = useState('');
   const [pinFor, setPinFor] = useState<ProfileResponse | null>(null);
@@ -167,7 +169,13 @@ export function ProfilesScreen() {
     setError('');
     setProfiles(null);
     try {
-      setProfiles(await mycelium.listProfiles());
+      const list = await mycelium.listProfiles();
+      setProfiles(list);
+      // The tiles' hasTVPreferredFocus is read when they mount, which is here
+      // while the row is still a Spinner: the tile the row marks as preferred
+      // (the remembered profile, else the first one) has to take focus itself.
+      const target = list.find(p => p.profileId === session.lastProfileId) ?? list[0];
+      focusSoon(() => (target ? tiles.current.get(target.profileId) ?? addRef.current : addRef.current));
     } catch (e) {
       // Token no longer valid: re-pair (HomeScreen does the same).
       if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
@@ -177,7 +185,7 @@ export function ProfilesScreen() {
       setError(errorText(e));
       setProfiles([]);
     }
-  }, [sessionExpired]);
+  }, [sessionExpired, session.lastProfileId]);
 
   // Where focus goes once the creation steps are gone.
   const focusAfter = (profileId: string) =>
@@ -208,6 +216,21 @@ export function ProfilesScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Back with the PIN pad open cancels the entry: with no listener on the
+  // stack the platform takes the key and closes the app (web: exitApp()).
+  useEffect(() => {
+    if (!pinFor) {
+      return;
+    }
+    const profileId = pinFor.profileId;
+    const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      setPinFor(null);
+      focusSoon(() => tiles.current.get(profileId) ?? addRef.current);
+      return true;
+    });
+    return () => sub.remove();
+  }, [keplerBack, pinFor]);
 
   const choose = (p: ProfileResponse) => {
     if (p.pinProtected && !p.unlocked) {
@@ -281,6 +304,10 @@ export function ProfilesScreen() {
   // "Cambia server" as a text link.
   const H = L_H();
   const k = H / 540;
+  // A profile deleted while it was the last used leaves `lastProfileId` naming
+  // a tile that is no longer here: matching on it alone left the row with no
+  // preferred tile at all, so fall back to the first one.
+  const remembered = profiles?.find(p => p.profileId === session.lastProfileId) ?? null;
   return (
     <View style={styles.fill}>
       <View style={styles.screen}>
@@ -319,7 +346,7 @@ export function ProfilesScreen() {
                   }}
                   p={p}
                   k={k}
-                  preferred={session.lastProfileId ? p.profileId === session.lastProfileId : i === 0}
+                  preferred={remembered ? p.profileId === remembered.profileId : i === 0}
                   onPress={() => choose(p)}
                   onFocused={() => setUpTarget(findNodeHandle(tiles.current.get(p.profileId) ?? null) ?? undefined)}
                 />

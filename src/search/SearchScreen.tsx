@@ -32,6 +32,16 @@ import {attachRemoteText, detachRemoteText} from '../core/remote';
 const MIN_QUERY = 2;
 const DEBOUNCE_MS = 350;
 
+/**
+ * The first page of a search, already answered elsewhere (the quick search's
+ * preview): the row starts with it and the plugin is not asked for it again.
+ */
+export interface SeededResults {
+  cards: CardModel[];
+  variant: CardVariant;
+  hasMore: boolean;
+}
+
 interface Results {
   cards: CardModel[];
   /** Mostly live results: 16:9 cards and no further pages. */
@@ -165,12 +175,15 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
 export function SearchScreen({
   plugin,
   initialQuery,
+  /** Page 1 of `initialQuery`, already on the caller's screen. */
+  initialResults,
   covered,
   onClose,
   onOpenItem,
 }: {
   plugin: PluginInfo;
   initialQuery: string;
+  initialResults?: SeededResults;
   /** A details page is open on top: Back and focus belong to it. */
   covered: boolean;
   onClose: () => void;
@@ -196,7 +209,19 @@ export function SearchScreen({
   const [active, setActive] = useState<ActiveFilters>({});
   const [filters, setFilters] = useState<SearchFilter[]>([]);
   const [filtersStatus, setFiltersStatus] = useState<FiltersStatus>('loading');
-  const [results, setResults] = useState<Results | null>(null);
+  const [results, setResults] = useState<Results | null>(() =>
+    initialResults
+      ? {
+          cards: initialResults.cards,
+          variant: initialResults.variant,
+          query: initialQuery.trim(),
+          page: 1,
+          hasMore: initialResults.hasMore,
+          loadingMore: false,
+          moreFailed: false,
+        }
+      : null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [keyboardVisible, setKeyboardVisible] = useState(true);
@@ -205,6 +230,11 @@ export function SearchScreen({
   const [focused, setFocused] = useState(0);
   const filterBtn = useRef<View>(null);
   const seq = useRef(0);
+  // Whose focus a new answer may take back: the row's, and only while the
+  // keyboard or the filter panel is not holding it. Read by runSearch, whose
+  // deps stay plugin-only.
+  const rowHoldsFocus = useRef(false);
+  rowHoldsFocus.current = !keyboardVisible && !panelOpen && !covered;
 
   const loadFilters = useCallback(async () => {
     setFiltersStatus('loading');
@@ -272,6 +302,12 @@ export function SearchScreen({
         });
         if (page === 1) {
           setFocused(0);
+          // The new first card replaces the cell the focus sits on: ask for
+          // it back on the row, or the native engine drops it wherever it
+          // lands (a card off to the right, the header).
+          if (rowHoldsFocus.current) {
+            setRefocus(t => t + 1);
+          }
         }
       } catch (e) {
         if (id !== seq.current) {
@@ -288,6 +324,15 @@ export function SearchScreen({
       } finally {
         if (page > 1) {
           moreInFlight.current = false;
+          // Dropped (a newer search moved seq on): release the row's
+          // «Caricamento» latch too, or it never clears and the trailing card
+          // can no longer be pressed. Ended in «Riprova» so the row does not
+          // ask for the same page again by itself.
+          if (id !== seq.current) {
+            setResults(r =>
+              r && r.query === q && r.page === page - 1 ? {...r, loadingMore: false, moreFailed: true} : r,
+            );
+          }
         }
         if (id === seq.current && page === 1) {
           setLoading(false);
@@ -299,6 +344,9 @@ export function SearchScreen({
 
   // Query changes are debounced; filter changes search right away.
   const lastFilters = useRef(active);
+  // The query whose page 1 came with the props: already answered, so the
+  // first pass must not ask the plugin for the same results a second time.
+  const seededQuery = useRef(initialResults ? initialQuery.trim() : null);
   useEffect(() => {
     const q = query.trim();
     const filtersChanged = lastFilters.current !== active;
@@ -308,6 +356,10 @@ export function SearchScreen({
       setResults(null);
       setLoading(false);
       setError('');
+      return;
+    }
+    if (q === seededQuery.current && !Object.keys(active).length) {
+      seededQuery.current = null;
       return;
     }
     const t = setTimeout(() => runSearch(q, active, 1), filtersChanged ? 0 : DEBOUNCE_MS);
@@ -388,7 +440,10 @@ export function SearchScreen({
   // last key.
   const headerAt = useRef<'filter' | number | null>(null);
   const chipRefs = useRef(new Map<number, View>());
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     const at = headerAt.current;
     if (at === null || panelOpen || covered || evt.eventKeyAction === 1) {
       return;
@@ -403,7 +458,8 @@ export function SearchScreen({
     } else if (evt.eventType === 'up' && at !== 'filter') {
       requestFocus(filterBtn.current);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   const cards = results?.cards ?? [];
   const onFocusCard = (i: number) => {
@@ -422,7 +478,11 @@ export function SearchScreen({
   });
 
   return (
-    <View style={styles.root}>
+    // Sealed like settings, my list and the calendar: the engine picks the
+    // nearest focusable in the pressed direction over the whole window, so a
+    // bare root sent ↓ from the keyboard onto a home card under this screen —
+    // one that traps the arrows back while the home ignores them.
+    <TVFocusGuideView style={styles.root} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
       <View
         style={[
           styles.header,
@@ -539,8 +599,11 @@ export function SearchScreen({
                 the row instead of replacing it. */}
             {error ? <Text style={styles.errorBar}>{error}</Text> : null}
             {loading ? <Spinner style={[styles.refreshing, {right: hPad}]} /> : null}
+            {/* Keyed on the card shape alone: keying it on the first card too
+                rebuilt every cell on each new query (covers reloaded, the row
+                back to its short window, the cell under the focus gone). */}
             <CarouselRow
-              key={`${results?.variant}:${cards[0].key}`}
+              key={results?.variant ?? 'poster'}
               cards={cards}
               variant={results?.variant ?? 'poster'}
               L={L}
@@ -590,7 +653,7 @@ export function SearchScreen({
         ) : null}
       </Presence>
       {curtain.curtain}
-    </View>
+    </TVFocusGuideView>
   );
 }
 

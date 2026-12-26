@@ -2,7 +2,7 @@
 // The Vega counterpart of pileus-player's AuthBloc, reduced to what the
 // first screens need.
 
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import type {ProfileResponse} from '../gen/auth';
 import {mycelium} from '../core/api';
 import {clearRemoteAccess} from '../core/remote';
@@ -107,6 +107,16 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   const [phase, setPhase] = useState<Phase>('booting');
   const [session, setSession] = useState<DeviceSession>(emptySession());
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  // The session the callbacks read: a save() hands out a new session object, so
+  // keeping it out of their deps keeps their identity stable. sessionExpired
+  // among them: HomeScreen's load() (and ProfilesScreen's) is keyed on it, and
+  // a new identity made the mount effect read the plugin list again — spinner
+  // over the whole home, settings page closed on any profile change.
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  // The profile the user is in *now*: forgetDevice reads it after its await,
+  // which can land long after he cancelled and picked another one.
+  const profileRef = useRef('');
 
   const save = useCallback(async (s: DeviceSession) => {
     setSession(s);
@@ -169,6 +179,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         if (p && (!p.pinProtected || p.unlocked)) {
           mycelium.setProfile(p.profileId);
           setLanguageProfile(p.profileId);
+          profileRef.current = p.profileId;
           setProfile(p);
           setPhase('home');
           return;
@@ -218,6 +229,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     (p: ProfileResponse) => {
       mycelium.setProfile(p.profileId);
       setLanguageProfile(p.profileId);
+      profileRef.current = p.profileId;
       setProfile(p);
       save({...session, lastProfileId: p.profileId});
       setPhase('home');
@@ -227,6 +239,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
 
   const exitProfile = useCallback(() => {
     mycelium.setProfile('');
+    profileRef.current = '';
     setLanguageProfile('');
     setProfile(null);
     setPhase('profiles');
@@ -252,7 +265,11 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         // Ignored on purpose — see above.
       }
       await clearDefaultIf(profileId);
-      exitProfile();
+      // The RPC can outlive the dialog: if the user cancelled it and is in
+      // another profile (or already left), don't expel him from that one.
+      if (profileRef.current === profileId) {
+        exitProfile();
+      }
     },
     [clearDefaultIf, exitProfile],
   );
@@ -283,6 +300,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     }
     mycelium.creds.jwt = '';
     mycelium.setProfile('');
+    profileRef.current = '';
     setLanguageProfile('');
     setProfile(null);
     await save({...emptySession(), deviceId: session.deviceId});
@@ -290,14 +308,16 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   }, [save, session]);
 
   const sessionExpired = useCallback(async () => {
+    const cur = sessionRef.current;
     mycelium.creds.jwt = '';
     mycelium.setProfile('');
+    profileRef.current = '';
     setLanguageProfile('');
     clearRemoteAccess(); // the dialog sits above the pairing screen and holds the focus
     setProfile(null);
-    await save({...emptySession(), deviceId: session.deviceId, serverInput: session.serverInput});
+    await save({...emptySession(), deviceId: cur.deviceId, serverInput: cur.serverInput});
     setPhase('pairing');
-  }, [save, session]);
+  }, [save]);
 
   return (
     <Ctx.Provider

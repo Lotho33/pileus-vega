@@ -11,6 +11,7 @@ import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-
 import {FocusButton} from '../components/FocusButton';
 import {RowSkeleton} from '../components/Skeleton';
 import {mycelium} from '../core/api';
+import {remoteAccessAsking} from '../core/remote';
 import {logoPending} from '../core/logo';
 import {HOME_ROW_MAX_ITEMS, showsMoreSlot} from '../core/paging';
 import * as perf from '../core/perf';
@@ -189,15 +190,17 @@ export function PluginHome({
     return out;
   }, [catalogs, cwCards.length, state]);
 
-  // Every catalog came back empty: one focus point, "Nessun contenuto"
-  // (OK retries, ←/Back open the nav — HomeScreen handles Back).
+  // Every catalog came back empty — or the profile hides them all, which
+  // leaves `catalogs` with nothing in it: one focus point, "Nessun contenuto"
+  // (OK retries, ←/Back open the nav — HomeScreen handles Back). Without this
+  // the page fell through to the skeleton row and stayed "caricando" forever.
   const empty =
-    catalogs.length > 0 &&
     rows.length === 0 &&
-    catalogs.every(c => {
-      const st = state[c.id];
-      return st && !st.loading && !st.failed;
-    });
+    (catalogs.length === 0 ||
+      catalogs.every(c => {
+        const st = state[c.id];
+        return st && !st.loading && !st.failed;
+      }));
   useEffect(() => onEmptyChange?.(empty), [empty, onEmptyChange]);
 
   const [rowId, setRowId] = useState<string>(() => (cwCards.length ? 'cw' : catalogs[0]?.id ?? ''));
@@ -376,8 +379,21 @@ export function PluginHome({
   // Live rows reload silently every minute while this page is in front
   // (live_rows_refresher.dart): events go on air, start times move. Cards
   // already shown stay until the new page lands; a failure keeps them.
+  // Keyed on the ids and not on the array's identity: the shell re-renders on
+  // every nav/player/details change and hands an equal-but-new `catalogs`
+  // each time, which used to clear this interval and restart it before its
+  // first tick — a live row then reloaded only while the page sat still.
+  const liveKey = catalogs.map(c => c.id).join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const live = useMemo(() => catalogs.filter(c => c.type === 'live'), [liveKey]);
+  // One reload per row at a time: a pass outlives the tick whenever the server
+  // is slower than 60 s (three live rows at the 23 s client deadline are
+  // already 69 s), and the next tick then asks the same catalog again. Two
+  // passes in flight answer out of order and the older one puts the row back
+  // until the tick after it. Kept outside the effect: the interval is rebuilt
+  // when the page goes behind the nav, and that request is still in flight.
+  const liveInFlight = useRef(new Set<string>());
   useEffect(() => {
-    const live = catalogs.filter(c => c.type === 'live');
     if (inactive || !live.length) {
       return;
     }
@@ -387,10 +403,12 @@ export function PluginHome({
       }
       for (const def of live) {
         const cur = stateRef.current[def.id];
-        // A row paged past its first page keeps what's been loaded.
-        if (!cur || cur.loading || cur.page > 1) {
+        // A row paged past its first page keeps what's been loaded, and a row
+        // still being reloaded keeps what's on screen.
+        if (!cur || cur.loading || cur.page > 1 || liveInFlight.current.has(def.id)) {
           continue;
         }
+        liveInFlight.current.add(def.id);
         try {
           const r = await mycelium.getCatalog(plugin.pluginId, def.id, 1);
           const variant = variantFor(def);
@@ -408,11 +426,13 @@ export function PluginHome({
           }
         } catch {
           // Keep what's on screen; the next tick tries again.
+        } finally {
+          liveInFlight.current.delete(def.id);
         }
       }
     }, LIVE_REFRESH_MS);
     return () => clearInterval(t);
-  }, [catalogs, inactive, plugin.pluginId]);
+  }, [live, inactive, plugin.pluginId]);
 
   // Load the active row and pre-load the next one.
   useEffect(() => {
@@ -452,14 +472,42 @@ export function PluginHome({
   // focus rests (BG_SETTLE_MS): decoding a full-screen picture for every
   // card passed over was what cost the most frames in the home.
   const bgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The hero's downloads (pictures, GetDetails, the CW hero) wait for the
+  // same settle as the backdrop: a run of quick ←/→ presses passes over
+  // cards, and a full-screen prefetch plus an RPC for each of them cost more
+  // frames than the decode they were meant to spare.
+  const dlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dlCard = useRef('');
+  const dlPending = useRef<Array<() => void>>([]);
   useEffect(
     () => () => {
       if (bgTimer.current) {
         clearTimeout(bgTimer.current);
       }
+      if (dlTimer.current) {
+        clearTimeout(dlTimer.current);
+      }
     },
     [],
   );
+  /** Runs `run` once BG_SETTLE_MS pass with `card` still the one focused. */
+  const settleDl = (card: CardModel, run: () => void) => {
+    if (dlCard.current !== card.key) {
+      // Another card took the focus: what the cards passed over asked for is dropped.
+      dlCard.current = card.key;
+      dlPending.current = [];
+    }
+    dlPending.current.push(run);
+    if (dlTimer.current) {
+      clearTimeout(dlTimer.current);
+    }
+    dlTimer.current = setTimeout(() => {
+      dlTimer.current = null;
+      const pending = heroCard.current === dlCard.current ? dlPending.current : [];
+      dlPending.current = [];
+      pending.forEach(f => f());
+    }, BG_SETTLE_MS);
+  };
   const commitHero = useCallback(
     (card: CardModel, deferBackground = false) => {
       if (bgTimer.current) {
@@ -471,7 +519,7 @@ export function PluginHome({
       // The details page this card opens, fetched while it has focus.
       const o = card.open;
       if (!entry && o.mediaType !== 'live' && (o.view ?? 'details') === 'details') {
-        mycelium.prefetchDetails(o.pluginId, o.mediaId);
+        settleDl(card, () => mycelium.prefetchDetails(o.pluginId, o.mediaId));
       }
       const cached = entry && cachedCwHero(entry);
       const next = cached || card.hero;
@@ -500,10 +548,12 @@ export function PluginHome({
         setHero(deferBackground ? {...next, metaFade: true} : next);
       }
       if (entry && (!cached || logoPending(cached.logo, cached.logoMeta))) {
-        fetchCwHero(entry, card.hero).then(h => {
-          if (h && heroCard.current === card.key) {
-            setHero(h);
-          }
+        settleDl(card, () => {
+          fetchCwHero(entry, card.hero).then(h => {
+            if (h && heroCard.current === card.key) {
+              setHero(h);
+            }
+          });
         });
       }
     },
@@ -518,14 +568,20 @@ export function PluginHome({
       commitHero(cards[0]);
     }
   }, [cards, commitHero]);
-  // The card the hero shows left the row (removed from Continua a guardare):
-  // show the one that took its place — focus stays on the same slot, so no
-  // focus event would ever refresh the background, logo and details.
+  // The card the hero shows is no longer the one the focus rests on: either
+  // it left the row (removed from Continua a guardare) or the row reloaded
+  // under it (a live row keeps its row, so a new event on top moves every card
+  // a slot down). Show the card on the focused slot: the slot itself did not
+  // move, so no focus event would ever refresh the background, logo and
+  // details.
   useEffect(() => {
-    if (!heroCard.current || !cards.length || cards.some(c => c.key === heroCard.current)) {
+    if (!heroCard.current || !cards.length) {
       return;
     }
     const index = Math.min(focusedIndex.current, cards.length - 1);
+    if (cards[index].key === heroCard.current) {
+      return;
+    }
     focusedIndex.current = index;
     if (mirror.current) {
       mirror.current.current = focusedIndex.current;
@@ -595,7 +651,7 @@ export function PluginHome({
         if (heroTimer.current) {
           clearTimeout(heroTimer.current);
         }
-        heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false));
+        settleDl(card, () => heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false)));
         commitHero(card, true);
         return;
       }
@@ -716,7 +772,10 @@ export function PluginHome({
   // A held ← only steps back through the row and stops on the first card;
   // only a fresh press there opens the nav (card_carousel_block_view.dart).
   const leftHeld = useRef(false);
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     let vHeld = false;
     if (evt.eventType === 'up' || evt.eventType === 'down') {
       if (evt.eventKeyAction === 1) {
@@ -736,7 +795,9 @@ export function PluginHome({
         return;
       }
     }
-    if (inactive || evt.eventKeyAction === 1) {
+    // A phone's request is on screen (components/RemoteAccessDialog): its
+    // buttons take the keys, the row must not open anything behind it.
+    if (inactive || remoteAccessAsking() || evt.eventKeyAction === 1) {
       return;
     }
     // "Nessun contenuto" is the page's only focus point: only ← leaves it.
@@ -763,7 +824,8 @@ export function PluginHome({
         }
         break;
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   // Once the switched-to row's first card exists it takes focus.
   const firstCardKey = cards[0]?.key ?? '';

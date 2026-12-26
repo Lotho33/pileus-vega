@@ -220,7 +220,10 @@ const NavItem = forwardRef<View, NavItemProps>(function NavItem(
   );
 });
 
-export function PluginNav({
+// Memoised: the shell re-renders on every toast, popup and state change, and
+// a fresh `actions`/`onSelect` there rebuilt every row of a panel that is
+// mounted (and drawn off-screen) whatever is open over the home.
+export const PluginNav = memo(function PluginNav({
   plugins,
   selected,
   L,
@@ -363,7 +366,7 @@ export function PluginNav({
       </TVFocusGuideView>
     </SlideIn>
   );
-}
+});
 
 const styles = scaledStyles({
   root: {position: 'absolute', left: 0, top: 0, bottom: 0},

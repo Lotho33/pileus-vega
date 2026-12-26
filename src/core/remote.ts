@@ -42,21 +42,40 @@ let textSinks: RemoteTextSink[] = [];
 const topText = (): RemoteTextSink | null => textSinks[textSinks.length - 1] ?? null;
 let throttle: ReturnType<typeof setTimeout> | null = null;
 let positionTick: ReturnType<typeof setInterval> | null = null;
+// One report at a time: a report can take up to 8 s while the tick comes every
+// 5 s, and nothing numbers the requests, so with two in flight mycelium keeps
+// whichever answers last — the phone would be left with the older state. While
+// one is open a flag only asks to send the newest state once it is over.
+let reporting = false;
+let reportAgain = false;
 
 function state(): Partial<RemotePlayerState> {
   // The search is behind the player while one is open: no typing then.
   return {...(player?.state() ?? {}), textInput: !!topText() && !player};
 }
 
-async function report() {
+function report() {
   if (!running) {
     return;
   }
-  try {
-    await mycelium.reportRemoteState(state());
-  } catch {
-    // Best effort: the next poll carries the state anyway.
+  if (reporting) {
+    reportAgain = true;
+    return;
   }
+  reporting = true;
+  mycelium
+    .reportRemoteState(state())
+    .catch(() => {
+      // Best effort: the next poll carries the state anyway.
+    })
+    .then(() => {
+      const again = reportAgain && running;
+      reporting = false;
+      reportAgain = false;
+      if (again) {
+        report();
+      }
+    });
 }
 
 /** Something a phone shows changed: sent within ¼ s, several as one. */

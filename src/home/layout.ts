@@ -2,6 +2,7 @@
 // _buildMetaLayers() in pileus-player (home_screen/shell.dart). Everything
 // is a ratio of the screen so it holds at 720p and 1080p alike.
 
+import {useMemo} from 'react';
 import {useWindowDimensions} from 'react-native';
 
 export const VISIBLE_CARDS = 7;
@@ -140,5 +141,7 @@ export function captionFont(H: number): number {
 
 export function useHomeLayout(): HomeLayout {
   const {width, height} = useWindowDimensions();
-  return computeLayout(width, height);
+  // Stable identity for the same measures: consumers memo on `L` (RelatedRow,
+  // the details pages), and a fresh literal each render would defeat them.
+  return useMemo(() => computeLayout(width, height), [width, height]);
 }

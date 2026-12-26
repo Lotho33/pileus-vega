@@ -5,7 +5,7 @@
 // so that one press is dropped — and only that one: the next OK goes down
 // fresh and counts at once, however quickly it follows.
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from './Motion';
 import {Animated} from 'react-native';
@@ -75,15 +75,19 @@ export function ContextMenu({
   actions: MenuAction[];
   onClose: () => void;
 }) {
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade, and with the traps still on it cannot leave the popup —
+  // it is stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onCloseRef.current();
@@ -112,7 +116,10 @@ export function ContextMenu({
   // down: that key-down arms the rows, so its own press works. The opening
   // release's press (whichever side of its key-up it lands) finds them inert.
   const phase = useRef<'held' | 'released'>('held');
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes, so it is held in a ref (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     // Vega names OK 'enter' ('select' elsewhere).
     if (armedRef.current || (evt.eventType !== 'select' && evt.eventType !== 'enter')) {
       return;
@@ -129,16 +136,17 @@ export function ContextMenu({
       // Repeats of the held key push the fallback back.
       arm(ARM_FALLBACK_MS);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
   const armed = () => armedRef.current;
   return (
     <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, wide ? styles.cardWide : styles.cardNarrow]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <Text style={styles.title} numberOfLines={2}>
           {title}
         </Text>

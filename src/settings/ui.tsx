@@ -2,7 +2,7 @@
 // shared/widgets/settings: SettingsNavRow, SettingsToggleRow, the ‹ value ›
 // stepper rows of preferences_screen.dart).
 
-import React, {forwardRef, useEffect, useRef, useState} from 'react';
+import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, Dimensions, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {FadeIn, FocusTint, PAGE_IN_MS, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -84,7 +84,10 @@ export const StepperRow = forwardRef<
   {icon?: IconName; label: string; subtitle?: string; value: string; onStep: (dir: -1 | 1) => void}
 >(function StepperRow({icon, label, subtitle, value, onStep}, ref) {
   const focused = useRef(false);
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (!focused.current || evt.eventKeyAction === 1) {
       return;
     }
@@ -93,7 +96,8 @@ export const StepperRow = forwardRef<
     } else if (evt.eventType === 'right') {
       onStep(1);
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
   return (
     <Row
       ref={ref}

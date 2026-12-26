@@ -198,6 +198,23 @@ const PromptButton = forwardRef<View, {icon: IconName; label?: string; primary?:
   },
 );
 
+/** Two track lists that show the same thing (the engine rebuilds them). */
+function sameTracks(a: Track[], b: Track[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  return a.every((t, i) => {
+    const o = b[i];
+    return (
+      t.id === o.id &&
+      t.label === o.label &&
+      t.language === o.language &&
+      !!t.active === !!o.active &&
+      !!t.forced === !!o.forced
+    );
+  });
+}
+
 function PanelRow({
   label,
   value,
@@ -287,7 +304,10 @@ export function PlayerScreen({
   const [videoSize, setVideoSize] = useState({w: 0, h: 0});
   const {width: W, height: H} = useWindowDimensions();
   const {profile, session} = useAuth();
-  const subStyle = parseSubtitleStyle(profile?.preferencesJson ?? '', session.deviceId);
+  const prefsJson = profile?.preferencesJson ?? '';
+  // Memoised: this render runs on every timeupdate (~4 a second) and both
+  // parses would run JSON.parse on the profile's blob each time.
+  const subStyle = useMemo(() => parseSubtitleStyle(prefsJson, session.deviceId), [prefsJson, session.deviceId]);
   const [subText, setSubText] = useState('');
   const [preview, setPreview] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -310,6 +330,12 @@ export function PlayerScreen({
   const progressCleared = useRef(false);
   const autoAdvanced = useRef(false);
   const transitioning = useRef(false);
+  // An episode switch is under way, test-and-set: goToEpisode() fires start()
+  // without awaiting it, so the `switching` state's finally() would drop the
+  // guard while the new episode is still resolving and opening, and a second
+  // ⏭ (the media session's, on Vega) would step from the request that is
+  // already loading. Down again when the new one plays or a load failed.
+  const switchingRef = useRef(false);
   // A Continue Watching resume's episode list is still loading: until it
   // lands, "is there a next episode?" has no answer.
   const navLoading = useRef(false);
@@ -320,8 +346,15 @@ export function PlayerScreen({
   const stallStrikes = useRef(0);
   // Kept to hand them to a rebuilt engine ("Riavvia").
   const surfaceHandle = useRef<string | null>(null);
+  // The poll waiting for the engine: it stops with the screen, not on the
+  // 60 s guard, so an open/back while the stream resolves leaks no timer.
+  const pendingSurfaceStop = useRef<(() => void) | null>(null);
   const captionsHandle = useRef<string | null>(null);
   const errorGrace = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped by every start(): a call whose epoch is stale has been superseded
+  // (two «Riavvia», a failover against the stall watchdog's reopen) and must
+  // not leave the engine it already built behind — nothing else destroys it.
+  const startEpoch = useRef(0);
   // Audio track remembered per series (audio_lang_pref.dart), and the live
   // node failover (live_failover.dart), rebuilt for each live request.
   // Forced subtitles follow the language being heard (forcedSubs.ts) until
@@ -365,6 +398,7 @@ export function PlayerScreen({
 
   const start = useCallback(
     async (r: PlayRequest, takeOver: boolean, pre?: ResolveResponse) => {
+      const epoch = ++startEpoch.current;
       firstFrame.current = perf.start('play first frame');
       setPhase({kind: 'resolving', message: ''});
       setPanel(null);
@@ -411,7 +445,7 @@ export function PlayerScreen({
                   message: `Nuovo tentativo ${n} di ${of}…`,
                 }),
             });
-        if (!alive.current) {
+        if (!alive.current || epoch !== startEpoch.current) {
           return;
         }
         setSkips(r.isLive ? [] : parseSkipTimes(resolved.extra?.skip_times));
@@ -423,6 +457,13 @@ export function PlayerScreen({
           if (!alive.current) {
             // A Back during init(): the cleanup ran while engine.current was
             // still null, so this engine is the only one it can destroy.
+            e.destroy();
+            return;
+          }
+          if (epoch !== startEpoch.current) {
+            // Superseded during init() by another start(): engine.current was
+            // null for the whole window, so this one is the only reference it
+            // has, and no cleanup would ever reach it.
             e.destroy();
             return;
           }
@@ -475,7 +516,14 @@ export function PlayerScreen({
           e.on('pause', () => setPaused(true));
           e.on('waiting', () => setBuffering(true));
           e.on('tracks', () => {
-            const want = audioPref.pick(e.audioTracks());
+            // Each getter once: the engine rebuilds the lists on every call, so
+            // handing the fresh copies to the setters re-rendered the whole
+            // screen (and the remote) on every quality switch, where nothing on
+            // screen had changed. setAudio/… below keep the old identity when
+            // the content is the same, so 'tracks' with identical tracks costs
+            // no render at all.
+            const aud = e.audioTracks();
+            const want = audioPref.pick(aud);
             // Only when it isn't on already: 'tracks' also fires on every
             // quality switch, and Shaka's selectAudioTrack re-picks the
             // variant, which right after load dropped 1080p to 720p.
@@ -484,7 +532,7 @@ export function PlayerScreen({
             }
             const subs = subsAuto.current;
             const tt = e.textTracks();
-            const heard = heardLanguage(e.audioTracks(), reqRef.current.sourceLabel);
+            const heard = heardLanguage(aud, reqRef.current.sourceLabel);
             if (!subs.user && tt.length && heard && heard !== subs.heard) {
               subs.heard = heard;
               const on = tt.find(t => t.active);
@@ -499,10 +547,12 @@ export function PlayerScreen({
                 }
               }
             }
-            setAudio(e.audioTracks());
-            setText(e.textTracks());
-            setVideo(e.videoTracks());
-            setVideoSize(e.videoSize);
+            const vid = e.videoTracks();
+            const size = e.videoSize;
+            setAudio(c => sameTracks(c, aud) ? c : aud);
+            setText(c => sameTracks(c, tt) ? c : tt);
+            setVideo(c => sameTracks(c, vid) ? c : vid);
+            setVideoSize(c => (c.w === size.w && c.h === size.h ? c : size));
           });
           e.on('error', () => {
             const message = e.lastError || 'Errore di riproduzione.';
@@ -593,13 +643,15 @@ export function PlayerScreen({
   const goToEpisode = useCallback(
     async (delta: number) => {
       const cur = reqRef.current;
-      if (switching || !cur.nav) {
+      if (switchingRef.current || !cur.nav) {
         return;
       }
+      switchingRef.current = true;
       setSwitching(true);
       try {
         const nav = await stepEpisode(cur.pluginId, cur.nav, cur.nav.index + delta);
         if (!nav || !alive.current) {
+          switchingRef.current = false;
           return;
         }
         const pre = prefetcher.take(nav.episodes[nav.index].id);
@@ -622,6 +674,7 @@ export function PlayerScreen({
               nav,
               sourceLabel: cur.sourceLabel,
             });
+            switchingRef.current = false;
             return;
           }
           throw err;
@@ -644,6 +697,11 @@ export function PlayerScreen({
         start(next, false, pre && pre.streamId === next.streamId ? pre.resolved : undefined);
       } catch (err) {
         if (alive.current) {
+          // Nothing moved: drop the latch the caller raised, or the next end
+          // of this episode would advance nothing (auto-advance is dead for
+          // the whole session after one failed switch).
+          autoAdvanced.current = false;
+          switchingRef.current = false;
           const msg = err instanceof Error ? err.message : String(err);
           setPhase({
             kind: 'error',
@@ -656,10 +714,19 @@ export function PlayerScreen({
         }
       }
     },
-    [switching, flushProgress, start, prefetcher, onOpenEpisode],
+    [flushProgress, start, prefetcher, onOpenEpisode],
   );
   const goToEpisodeRef = useRef(goToEpisode);
   goToEpisodeRef.current = goToEpisode;
+
+  // The switch's guard goes down when the screen is no longer loading: the
+  // new episode plays, or a load failed (start() reports that through the
+  // phase, and its own catch never reaches goToEpisode's).
+  useEffect(() => {
+    if (phase.kind === 'playing' || phase.kind === 'error' || phase.kind === 'elsewhere') {
+      switchingRef.current = false;
+    }
+  }, [phase.kind]);
 
   useEffect(() => {
     alive.current = true;
@@ -691,6 +758,8 @@ export function PlayerScreen({
     }
     return () => {
       alive.current = false;
+      pendingSurfaceStop.current?.();
+      pendingSurfaceStop.current = null;
       if (errorGrace.current) {
         clearTimeout(errorGrace.current);
       }
@@ -760,7 +829,10 @@ export function PlayerScreen({
       progressCleared.current = true;
       const r = req;
       const nav = r.nav!;
-      streamIdForNext(r.pluginId, next, r.sourceLabel)
+      // The episode prefetched past 80% already carries its stream id: asking
+      // GetStreams again here would look the same episode up a second time.
+      Promise.resolve()
+        .then(() => prefetcher.peek(next.id)?.streamId ?? streamIdForNext(r.pluginId, next, r.sourceLabel))
         .then(mediaId =>
           updateProgress({
             pluginId: r.pluginId,
@@ -780,8 +852,12 @@ export function PlayerScreen({
             episodeNumber: next.episodeNumber,
           }),
         )
-        .catch(() => {})
-        .finally(() => deleteProgress(r.pluginId, r.streamId));
+        // The old row goes only once the new one exists: a refusal that is not
+        // "server unreachable" (a 5xx, a token expired mid-session) rethrows,
+        // and dropping the row then would take the series out of «Continua»
+        // for good — progressCleared stops every later save.
+        .then(() => deleteProgress(r.pluginId, r.streamId))
+        .catch(() => {});
     } else if (!next && frac >= CW_DROP) {
       progressCleared.current = true;
       if (isEpisodeOfSeries(req.parentId, req.streamId)) {
@@ -806,7 +882,7 @@ export function PlayerScreen({
         deleteProgress(req.pluginId, req.streamId);
       }
     }
-  }, [position, duration, phase.kind, req]);
+  }, [position, duration, phase.kind, req, prefetcher]);
 
   // Resolve the next episode of the season in the background past 80%.
   useEffect(() => {
@@ -970,13 +1046,16 @@ export function PlayerScreen({
         bumpOverlay();
       }
     },
+    // Only from a playing episode: on Vega these keys come from the media
+    // session, and a press while the screen is resolving/opening would start a
+    // second load on top of the one running (the switch's own guard is below).
     next: () => {
-      if (hasNextEpisode(reqRef.current.nav)) {
+      if (phase.kind === 'playing' && hasNextEpisode(reqRef.current.nav)) {
         goToEpisode(1);
       }
     },
     previous: () => {
-      if (hasPrevEpisode(reqRef.current.nav)) {
+      if (phase.kind === 'playing' && hasPrevEpisode(reqRef.current.nav)) {
         goToEpisode(-1);
       }
     },
@@ -1072,7 +1151,14 @@ export function PlayerScreen({
       }
       if (c.audioId !== undefined && e) {
         e.selectAudio(c.audioId);
-        setAudio(e.audioTracks());
+        const tracks = e.audioTracks();
+        // A pick from the phone is the user's too: remembered like the TV
+        // panel's, or the next episode goes back to the old language.
+        const picked = tracks.find(t => t.id === c.audioId);
+        if (picked) {
+          audioPref.remember(picked.label);
+        }
+        setAudio(tracks);
         return;
       }
       if (c.subtitleId !== undefined && e) {
@@ -1178,7 +1264,12 @@ export function PlayerScreen({
     }
     clearHeld();
   };
-  useTVEventHandler(evt => {
+  // The keys of this render, kept in a ref: Kepler re-registers the hardware
+  // listener whenever the callback's identity changes, and this screen re-renders
+  // on every timeupdate (~4 a second) — an inline arrow here would remove and
+  // re-add the native listener four times a second.
+  const keyHandler = useRef<(evt: {eventType: string; eventKeyAction?: number}) => void>(() => {});
+  keyHandler.current = evt => {
     // A phone's access request is on screen (components/RemoteAccessDialog):
     // its buttons take the keys, ←/→ must not seek under it.
     if (remoteAccessAsking()) {
@@ -1274,7 +1365,9 @@ export function PlayerScreen({
     if (media !== 'select' && media !== 'enter') {
       bumpOverlay();
     }
-  });
+  };
+  // Registered once: the callback below never changes identity.
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
@@ -1303,6 +1396,13 @@ export function PlayerScreen({
     });
     return () => sub.remove();
   }, [panel, info, overlay, phase.kind, paused, asking, onExit, keplerBack, bumpOverlay]);
+
+  // Stable identity: InfoPanel is memoised, and a fresh arrow each render
+  // (~4 a second) would defeat it.
+  const closeInfo = useCallback(() => {
+    setInfo(null);
+    bumpOverlay();
+  }, [bumpOverlay]);
 
   function openInfo() {
     const r = reqRef.current;
@@ -1358,12 +1458,13 @@ export function PlayerScreen({
 
   // "Disponibile solo in inglese" while it loads (languageNotice): a version
   // other than the profile's preferred one is never a surprise.
+  const preferredLanguage = useMemo(() => parsePreferredLanguage(prefsJson), [prefsJson]);
   const languageNote = req.isLive
     ? ''
     : languageNotice(
         req.sources,
         req.sources.find(x => x.id === req.streamId) ?? null,
-        parsePreferredLanguage(profile?.preferencesJson ?? ''),
+        preferredLanguage,
       );
 
   // For VOD the item's sources are its languages: they live under Audio,
@@ -1555,7 +1656,8 @@ export function PlayerScreen({
     if (engine.current) {
       engine.current.setSurface(h);
     } else {
-      pendingSurface(engine, h);
+      pendingSurfaceStop.current?.();
+      pendingSurfaceStop.current = pendingSurface(engine, h);
     }
   }, []);
   const onSurfaceDestroyed = useCallback((h: string) => {
@@ -1569,8 +1671,11 @@ export function PlayerScreen({
     engine.current?.setCaptions(h);
   }, []);
 
+  // `info` too: the panel holds no focusable, so a mounted catcher keeps the
+  // focus and the OK that closes the panel would also pause the video.
   const catcherOn =
     !panel &&
+    !info &&
     !(phase.kind === 'playing' && (overlay || promptKey)) &&
     phase.kind !== 'error' &&
     phase.kind !== 'elsewhere' &&
@@ -1827,14 +1932,7 @@ export function PlayerScreen({
 
       <Presence feature="player">
         {info ? (
-          <InfoPanel
-            base={info.base}
-            details={info.details}
-            onClose={() => {
-              setInfo(null);
-              bumpOverlay();
-            }}
-          />
+          <InfoPanel base={info.base} details={info.details} onClose={closeInfo} />
         ) : null}
       </Presence>
       <Presence feature="player">
@@ -1986,7 +2084,11 @@ function pendingSurface(engine: React.MutableRefObject<PlayerEngine | null>, han
       clearInterval(t);
     }
   }, 100);
-  setTimeout(() => clearInterval(t), 60000);
+  const guard = setTimeout(() => clearInterval(t), 60000);
+  return () => {
+    clearInterval(t);
+    clearTimeout(guard);
+  };
 }
 
 const styles = scaledStyles({

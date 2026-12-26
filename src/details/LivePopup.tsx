@@ -97,9 +97,13 @@ export function LivePopup({
   onPlay: (src: StreamSource, all: StreamSource[]) => void;
   onClose: () => void;
 }) {
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade, and with the traps still on it cannot leave the popup —
+  // it is stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const {height: H} = useWindowDimensions();
   const k = H / 1080;
@@ -127,7 +131,7 @@ export function LivePopup({
 
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onClose();
@@ -136,8 +140,11 @@ export function LivePopup({
     return () => sub.remove();
   }, [keplerBack, onClose]);
 
+  // As EpisodePopup: «Chiudi» also while GetStreams flies (a lone spinner then
+  // has nothing to focus), so the traps hold focus from the mount. The first
+  // source row aims itself once the rows exist.
   useEffect(() => {
-    if (!sources.loading && (!sources.sources.length || sources.error)) {
+    if (sources.loading || !sources.sources.length || sources.error) {
       return focusSoon(() => closeRef.current);
     }
   }, [sources.loading, sources.sources.length, sources.error]);
@@ -146,10 +153,10 @@ export function LivePopup({
     <PopIn style={styles.scrim}>
       <TVFocusGuideView
         style={[styles.card, {width, maxHeight: H - 96 * k, borderRadius: 14 * u, borderColor: `${accent}4D`}]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         {/* live_event_popup.dart _HeroArea: accent .35 fading into #111, the
             poster (else the two team badges), an 80-unit fade into the body. */}
         {/* 16:9 only with a picture to show: without one (no poster nor

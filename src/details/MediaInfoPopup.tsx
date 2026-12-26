@@ -7,7 +7,7 @@
 // as 1080p pixels (scaledStyles / px), so the Samsung web build — whose
 // window is 1080 tall, not 540 — draws them at the same size as Vega.
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -177,15 +177,19 @@ export function MediaInfoPopup({
     };
   }, [pluginId, mediaId]);
 
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade, and with the traps still on it cannot leave the popup —
+  // it is stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onCloseRef.current();
@@ -194,7 +198,10 @@ export function MediaInfoPopup({
     return () => sub.remove();
   }, [keplerBack]);
 
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (evt.eventKeyAction === 1 || (evt.eventType !== 'up' && evt.eventType !== 'down')) {
       return;
     }
@@ -202,7 +209,8 @@ export function MediaInfoPopup({
     const max = Math.max(0, box.current.content - box.current.view);
     offset.current = clamp(offset.current + SCROLL_STEP * (evt.eventType === 'up' ? -1 : 1), 0, max);
     scroll.current?.scrollTo({y: offset.current, animated: true});
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   const k = H / 1080;
   const posterW = clamp(H * (140 / 1080), 100, 360);
@@ -242,10 +250,10 @@ export function MediaInfoPopup({
           // and borderless it outweighed every other popup of the app.
           {width: W * 0.62, maxHeight: H - 2 * H * (40 / 1080)},
         ]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         {loading ? (
           <View style={popupStyles.loading}>
             <Spinner />
@@ -326,7 +334,16 @@ export function MediaInfoPopup({
             <View style={{height: 24 * k}} />
           </ScrollView>
         )}
-        {loading ? null : open ? <OpenBar open={open} onClose={onClose} /> : <CloseBar onClose={onClose} />}
+        {/* A bar while GetDetails flies too: without one the card holds no
+            focusable control at all, so the traps trap nothing (no hint —
+            there is nothing to scroll yet). */}
+        {loading ? (
+          <CloseBar onClose={onClose} hint={false} />
+        ) : open ? (
+          <OpenBar open={open} onClose={onClose} />
+        ) : (
+          <CloseBar onClose={onClose} />
+        )}
       </TVFocusGuideView>
     </PopIn>
   );

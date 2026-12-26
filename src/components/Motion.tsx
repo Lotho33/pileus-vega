@@ -4,7 +4,7 @@
 // (core/lowPower) keeps everything instant, as before; each motion can be
 // switched off by name (core/motion).
 
-import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Easing, StyleProp, ViewStyle} from 'react-native';
 import {useLowPower} from '../core/lowPower';
 import {MotionFeature, motionOn} from '../core/motion';
@@ -80,15 +80,26 @@ export function FadeIn({
     if (!motionOn(feature)) {
       return;
     }
-    Animated.timing(t, {toValue: 1, duration, easing: out, useNativeDriver: true}).start();
+    const a = Animated.timing(t, {toValue: 1, duration, easing: out, useNativeDriver: true});
+    a.start();
+    return () => a.stop();
   }, [t, duration, feature]);
-  const transform = [
-    ...(dx ? [{translateX: t.interpolate({inputRange: [0, 1], outputRange: [dx, 0]})}] : []),
-    ...(dy ? [{translateY: t.interpolate({inputRange: [0, 1], outputRange: [dy, 0]})}] : []),
-    ...(scaleFrom !== 1 ? [{scale: t.interpolate({inputRange: [0, 1], outputRange: [scaleFrom, 1]})}] : []),
-  ];
+  // The same values map to the same nodes: a re-render of the panel (a ←/→
+  // under it, the row behind changing) used to allocate a whole new set of
+  // interpolations for the driver, as SlideIn already avoids.
+  const transform = useMemo(
+    () => [
+      ...(dx ? [{translateX: t.interpolate({inputRange: [0, 1], outputRange: [dx, 0]})}] : []),
+      ...(dy ? [{translateY: t.interpolate({inputRange: [0, 1], outputRange: [dy, 0]})}] : []),
+      ...(scaleFrom !== 1 ? [{scale: t.interpolate({inputRange: [0, 1], outputRange: [scaleFrom, 1]})}] : []),
+    ],
+    [t, dx, dy, scaleFrom],
+  );
   const inPresence = useContext(InPresence);
-  const opacity = fade && !inPresence ? t.interpolate({inputRange: [0, 1], outputRange: [0.01, 1]}) : 1;
+  const opacity = useMemo(
+    () => (fade && !inPresence ? t.interpolate({inputRange: [0, 1], outputRange: [0.01, 1]}) : 1),
+    [t, fade, inPresence],
+  );
   return (
     <Animated.View collapsable={false} pointerEvents={pointerEvents} style={[style, {opacity, transform}]}>
       {children}
@@ -171,7 +182,9 @@ export function useCurtain(
     if (!motionOn(feature)) {
       return;
     }
-    Animated.timing(v, {toValue: 0, duration: CURTAIN_IN_MS, easing: out, useNativeDriver: true}).start();
+    const a = Animated.timing(v, {toValue: 0, duration: CURTAIN_IN_MS, easing: out, useNativeDriver: true});
+    a.start();
+    return () => a.stop();
   }, [v, feature]);
   const close = useCallback(
     (done: () => void) => {
@@ -352,11 +365,12 @@ export function Presence({
     });
     return () => a.stop();
   }, [live, v, feature]);
+  // From 0.01, not 0: what comes in takes the focus (see FadeIn). The same
+  // node across renders: the panel re-renders while it is open.
+  const opacity = useMemo(() => v.interpolate({inputRange: [0, 1], outputRange: [live ? 0.01 : 0, 1]}), [v, live]);
   if (!mounted || !last.current) {
     return null;
   }
-  // From 0.01, not 0: what comes in takes the focus (see FadeIn).
-  const opacity = v.interpolate({inputRange: [0, 1], outputRange: [live ? 0.01 : 0, 1]});
   return (
     <Animated.View
       collapsable={false}

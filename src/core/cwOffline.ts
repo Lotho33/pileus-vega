@@ -170,22 +170,22 @@ export function queuedOps(): CwQueuedOp[] {
   return p ? store[p] ?? [] : [];
 }
 
-async function update(fn: (ops: CwQueuedOp[]) => CwQueuedOp[]) {
+/** `pid` is the queue this write belongs to: the active profile may have changed meanwhile. */
+async function update(pid: string, fn: (ops: CwQueuedOp[]) => CwQueuedOp[]) {
   await loadCwOffline();
-  const p = profile();
-  if (!p) {
+  if (!pid) {
     return;
   }
-  const next = fn(store[p] ?? []);
+  const next = fn(store[pid] ?? []);
   if (next.length) {
-    store[p] = next;
+    store[pid] = next;
   } else {
-    delete store[p];
+    delete store[pid];
   }
   AsyncStorage.setItem(KEY, JSON.stringify(store)).catch(() => {});
 }
 
-export const queueCwAdvance = (r: CwAdvanceRequest) => update(ops => withAdvance(ops, r));
+export const queueCwAdvance = (r: CwAdvanceRequest) => update(profile(), ops => withAdvance(ops, r));
 
 // The session or the profile lock refused it: nothing a retry fixes.
 const refused = (e: unknown) =>
@@ -196,12 +196,13 @@ const refused = (e: unknown) =>
 /** UpdateProgress; queued for later (and null) when the server can't be reached. */
 export async function updateProgress(r: Partial<ProgressRequest>): Promise<ProgressResponse | null> {
   await loadCwOffline();
+  const pid = profile();
   try {
     const resp = await mycelium.updateProgress(r);
     // Reachable again: what was written offline goes out now — minus
     // anything this write just made stale.
     if (queuedOps().length) {
-      await update(ops => withoutSuperseded(ops, r.pluginId ?? '', r.mediaId ?? '', r.parentId ?? ''));
+      await update(pid, ops => withoutSuperseded(ops, r.pluginId ?? '', r.mediaId ?? '', r.parentId ?? ''));
       flushCwOffline().catch(() => {});
     }
     return resp;
@@ -209,7 +210,7 @@ export async function updateProgress(r: Partial<ProgressRequest>): Promise<Progr
     if (!isOffline(e)) {
       throw e;
     }
-    await update(ops => withUpdate(ops, r));
+    await update(pid, ops => withUpdate(ops, r));
     return null;
   }
 }
@@ -217,14 +218,15 @@ export async function updateProgress(r: Partial<ProgressRequest>): Promise<Progr
 /** An automatic row removal (a movie or series finished); queued when offline. */
 export async function deleteProgress(pluginId: string, mediaId: string): Promise<void> {
   await loadCwOffline();
+  const pid = profile();
   try {
     await mycelium.deleteProgress(pluginId, mediaId);
     if (queuedOps().length) {
-      await update(ops => withoutSuperseded(ops, pluginId, mediaId, ''));
+      await update(pid, ops => withoutSuperseded(ops, pluginId, mediaId, ''));
     }
   } catch (e) {
     if (isOffline(e)) {
-      await update(ops => withDelete(ops, pluginId, mediaId));
+      await update(pid, ops => withDelete(ops, pluginId, mediaId));
     }
   }
 }
@@ -243,9 +245,16 @@ export function flushCwOffline(): Promise<void> {
 
 async function runFlush() {
   await loadCwOffline();
+  // The queue belongs to the profile that was active when the flush started:
+  // switching profile mid-replay would send the rest under the new profile's
+  // x-profile-id, overwriting its own Continue Watching.
+  const pid = profile();
   const ops = queuedOps();
   let sent = 0;
   for (const op of ops) {
+    if (profile() !== pid) {
+      break;
+    }
     let ok: boolean;
     try {
       if (op.k === 'u') {
@@ -270,7 +279,7 @@ async function runFlush() {
   }
   // Re-read: ops may have been queued while this ran.
   const done = new Set(ops.slice(0, sent).map(opId));
-  await update(now => now.filter(op => !done.has(opId(op))));
+  await update(pid, now => now.filter(op => !done.has(opId(op))));
 }
 
 /**

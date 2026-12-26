@@ -5,7 +5,7 @@
 // "Dettagli" popup (MediaInfoPopup): same card, sections and centred
 // "Chiudi" bar, so the app has one look for "read more".
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
 import {PopIn, usePresenceLeaving} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -59,15 +59,19 @@ export function PlotDialog({
   onClose: () => void;
 }) {
   const {width: W, height: H} = useWindowDimensions();
-  // Fading out after it closed (Presence): Back is for what's under it.
-  const leaving = useRef(false);
-  leaving.current = usePresenceLeaving();
+  // Fading out after it closed (Presence): Back is for what's under it. The
+  // traps go with it (like PluginNav's !inert): the caller's refocus lands
+  // inside the fade, and with the traps still on it cannot leave the popup —
+  // it is stranded on the node the unmount at POPUP_OUT_MS takes away.
+  const leaving = usePresenceLeaving();
+  const leavingRef = useRef(false);
+  leavingRef.current = leaving;
   const keplerBack = useKeplerBackHandler();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (leaving.current) {
+      if (leavingRef.current) {
         return false;
       }
       onCloseRef.current();
@@ -82,14 +86,18 @@ export function PlotDialog({
   const [scrollable, setScrollable] = useState(false);
   const measure = () => setScrollable(box.current.content - box.current.view > 1);
   const step = H * 0.12;
-  useTVEventHandler(evt => {
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
     if (evt.eventKeyAction === 1 || (evt.eventType !== 'down' && evt.eventType !== 'up')) {
       return;
     }
     const max = Math.max(0, box.current.content - box.current.view);
     offset.current = Math.max(0, Math.min(max, offset.current + (evt.eventType === 'down' ? step : -step)));
     scroll.current?.scrollTo({y: offset.current, animated: true});
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   const k = H / 1080;
   const bodyFs = popupFs(H, 15, 22);
@@ -98,10 +106,10 @@ export function PlotDialog({
     <PopIn style={ps.scrim}>
       <TVFocusGuideView
         style={[ps.card, {width: W * 0.62, maxHeight: H - 2 * H * (40 / 1080)}]}
-        trapFocusLeft
-        trapFocusRight
-        trapFocusUp
-        trapFocusDown>
+        trapFocusLeft={!leaving}
+        trapFocusRight={!leaving}
+        trapFocusUp={!leaving}
+        trapFocusDown={!leaving}>
         <ScrollView
           ref={scroll}
           scrollEnabled={false}

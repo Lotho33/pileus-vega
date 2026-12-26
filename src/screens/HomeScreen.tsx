@@ -13,7 +13,7 @@ import {LivePopup} from '../details/LivePopup';
 import {pluginSupportsDownload} from '../downloads/format';
 import {PlayerScreen} from '../player/PlayerScreen';
 import {ErrorBoundary} from '../components/ErrorBoundary';
-import {setRemoteEnabled, setRemotePlayHandler} from '../core/remote';
+import {remoteAccessAsking, setRemoteEnabled, setRemotePlayHandler} from '../core/remote';
 import {emptyRequest, PlayRequest, progressSettled, requestFromCw} from '../player/session';
 import {ContextMenu, MenuAction} from '../components/ContextMenu';
 import {FocusButton} from '../components/FocusButton';
@@ -34,7 +34,7 @@ import {SLIDE} from '../components/SlideIn';
 import {NAV_IN_MS, NAV_OUT_MS, PluginNav, prefetchPluginIcons} from '../home/PluginNav';
 import {QuickSearch} from '../home/QuickSearch';
 import {errorText, useAuth} from '../state/auth';
-import {SearchScreen} from '../search/SearchScreen';
+import {SearchScreen, type SeededResults} from '../search/SearchScreen';
 import {SettingsScreen} from './SettingsScreen';
 import {colors, font, scaledStyles, space} from '../theme';
 import {Spinner} from '../components/Spinner';
@@ -45,6 +45,8 @@ const EXIT_CONFIRM_MS = 2000;
 // How often the plugin list is re-read while the plugin on screen is still
 // syncing (a plugin's first sync takes tens of seconds).
 const PLUGIN_SYNC_MS = 15000;
+/** The same, for a plugin in error or still to configure. */
+const PLUGIN_DOWN_MS = 60000;
 // A panel closing unmounts first, then focus goes back to the row: an
 // explicit focus can't leave a still-mounted focus trap. The card the native
 // engine picks meanwhile is ignored by the row (useFocusGate).
@@ -96,6 +98,9 @@ export function HomeScreen() {
   const cwRef = useRef(cw);
   cwRef.current = cw;
   const [error, setError] = useState('');
+  /** Bumped by a failed silent re-read: nothing else changes there, and the
+   * poll below is keyed on it to try again. */
+  const [retryTick, setRetryTick] = useState(0);
   // By id: reordering or hiding plugins keeps the one on screen.
   const [selectedId, setSelectedId] = useState('');
   const [navOpen, setNavOpen] = useState(false);
@@ -142,7 +147,7 @@ export function HomeScreen() {
     });
     return () => setRemotePlayHandler(null);
   }, []);
-  const [fullSearch, setFullSearch] = useState<{query: string} | null>(null);
+  const [fullSearch, setFullSearch] = useState<{query: string; results?: SeededResults} | null>(null);
   const [stack, setStack] = useState<OpenTarget[]>([]);
   const [player, setPlayer] = useState<PlayRequest | null>(null);
   const [live, setLive] = useState<OpenTarget | null>(null);
@@ -184,14 +189,35 @@ export function HomeScreen() {
       } catch (e) {
         // The device's token is no longer valid: re-pair, "Riprova" can't help.
         if (e instanceof GrpcError && e.code === GrpcStatus.UNAUTHENTICATED) {
+          // Every call also carries x-profile-session, and the server answers
+          // the same status when the *profile's* session was revoked instead
+          // (a new PIN does that on every device, see settings/ProfilePage).
+          // With one open the refusal can be the profile's alone: back to the
+          // picker, which asks the PIN again and keeps this device paired,
+          // rather than a re-pair only the server's dashboard can undo.
+          if (mycelium.creds.profileSession) {
+            exitProfile();
+            return;
+          }
           sessionExpired();
+          return;
+        }
+        // A silent re-read must not tear down what is on screen: an empty
+        // list is the "no plugin" page, and that unmounts the settings page,
+        // the player, the details, La mia lista and Calendario over the home.
+        // What is up stays as it is, and the tick re-arms the poll below,
+        // since nothing else changed here.
+        if (keepList) {
+          setRetryTick(n => n + 1);
           return;
         }
         setError(errorText(e));
         setRawPlugins([]);
       }
     },
-    [sessionExpired],
+    // exitProfile is stable too (auth.tsx builds it with no deps), so this
+    // identity does not change on a profile change.
+    [sessionExpired, exitProfile],
   );
 
   const plugins = useMemo(() => (rawPlugins ? applyPluginPrefs(rawPlugins, prefs) : null), [rawPlugins, prefs]);
@@ -200,9 +226,25 @@ export function HomeScreen() {
     load();
   }, [load]);
 
+  // What is over the row when a deferred refocus lands, same list as the
+  // `inactive` flag handed to PluginHome. It is read inside the timeout, not
+  // at call time: the press that closes a panel can open something over the
+  // row in the same tick (a Live result in the quick search, "Riproduci" in
+  // the card menu once getStreams answers), so it is only known once this
+  // tick is over.
+  const coveredRef = useRef(false);
+  coveredRef.current =
+    stack.length > 0 || !!fullSearch || pageOpen || settingsOpen || navOpen || !!player || !!live || !!menu || !!info;
+
   const refocusRow = useCallback((restore: boolean, hide: () => void) => {
     hide();
-    setTimeout(() => setRefocus(r => ({token: r.token + 1, restore})), REFOCUS_AFTER_HIDE_MS);
+    setTimeout(() => {
+      // With something above, that view takes the focus: the row must not ask
+      // for it on a card it is covering (as closePlayer / closeLive do).
+      if (!coveredRef.current) {
+        setRefocus(r => ({token: r.token + 1, restore}));
+      }
+    }, REFOCUS_AFTER_HIDE_MS);
   }, []);
 
   const closeNav = useCallback(() => refocusRow(false, () => setNavOpen(false)), [refocusRow]);
@@ -215,13 +257,20 @@ export function HomeScreen() {
       return;
     }
     searchOpenRef.current = false;
-    refocusRow(true, () => setSearchOpen(false));
-  }, [refocusRow]);
+    setSearchOpen(false);
+    // Like closePlayer: with something above, the page takes the focus and
+    // the row must not ask for it on a covered card.
+    setTimeout(() => {
+      if (!coveredRef.current) {
+        setRefocus(r => ({token: r.token + 1, restore: true}));
+      }
+    }, REFOCUS_AFTER_HIDE_MS);
+  }, []);
 
-  const openFullSearch = useCallback((query: string) => {
+  const openFullSearch = useCallback((query: string, results?: SeededResults) => {
     searchOpenRef.current = false;
     setSearchOpen(false);
-    setFullSearch({query});
+    setFullSearch({query, results});
   }, []);
 
   const closeFullSearch = useCallback(() => refocusRow(true, () => setFullSearch(null)), [refocusRow]);
@@ -482,27 +531,61 @@ export function HomeScreen() {
 
   const selected = Math.max(0, plugins?.findIndex(p => p.pluginId === selectedId) ?? 0);
   const plugin = plugins?.length ? plugins[selected] : undefined;
+  // Memoised: the shell re-renders on every nav, details and player change,
+  // and a fresh array here (applyCatalogPrefs builds one whenever the profile
+  // has a saved order for the plugin, cw.filter always does) restarts
+  // PluginHome's live-row timer and recomputes its rows on every one of them.
+  const pluginCatalogs = useMemo(
+    () => (plugin ? applyCatalogPrefs(plugin.pluginId, plugin.catalogs, prefs) : []),
+    [plugin, prefs],
+  );
+  const pluginCw = useMemo(() => cw.filter(i => i.pluginId === plugin?.pluginId), [cw, plugin]);
   const pluginNames = useMemo(
     () => Object.fromEntries((plugins ?? []).map(p => [p.pluginId, p.name || p.pluginId])),
     [plugins],
   );
   // The side menu's order, for the plugin filters of Calendario and La mia lista.
   const pluginOrder = useMemo(() => (plugins ?? []).map(p => p.pluginId), [plugins]);
+  // The nav's own two props, memoised for the same reason as the ones above:
+  // PluginNav is mounted even with the panel away, and a fresh array and a
+  // fresh callback here rebuilt all its rows on every re-render of the shell.
+  const selectPlugin = useCallback(
+    (i: number) => {
+      const picked = plugins?.[i];
+      if (picked?.pluginId !== plugin?.pluginId) {
+        perf.begin('plugin mount');
+        perf.begin('plugin switch');
+      }
+      setSelectedId(picked?.pluginId ?? '');
+      closeNav();
+    },
+    [plugins, plugin, closeNav],
+  );
+  const navActions = useMemo(
+    () => [
+      ...(myListSupported ? [{label: MY_LIST, icon: 'bookmark' as const, onPress: openMyList}] : []),
+      {label: CALENDAR, icon: 'calendar' as const, onPress: openCalendar},
+      {label: SETTINGS, icon: 'settings' as const, onPress: () => setSettingsOpen(true)},
+    ],
+    [myListSupported, openMyList, openCalendar],
+  );
   const ready = plugin ? isPluginReady(plugin) : false;
   // An open nav is closable whatever is behind it: the plugin on screen may be
   // one in error or to configure, and → / Back still have to put it away.
   const canCloseNav = navOpen;
 
   // The server may still be syncing the plugin on screen and finish seconds
-  // after the list was read: re-read it while that plugin is not ready, or
-  // "Sincronizzazione in corso…" would stay up for good.
+  // after the list was read: re-read it while that plugin is syncing, or
+  // "Sincronizzazione in corso…" would stay up for good. A plugin to
+  // configure or in error changes too, but not by the second (a site back up,
+  // credentials typed on the dashboard): it is re-read at a slower pace.
   useEffect(() => {
     if (!plugin || ready) {
       return;
     }
-    const t = setTimeout(() => load(true), PLUGIN_SYNC_MS);
+    const t = setTimeout(() => load(true), plugin.statusLabel === 'syncing' ? PLUGIN_SYNC_MS : PLUGIN_DOWN_MS);
     return () => clearTimeout(t);
-  }, [plugin, ready, load]);
+  }, [plugin, ready, retryTick, load]);
 
   // Back closes search or the nav when open; otherwise the first press only shows
   // "Premi di nuovo per uscire" and a second one within the window exits.
@@ -510,6 +593,12 @@ export function HomeScreen() {
   // newer, so it steps aside while they're up).
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
+      // A phone's request is on screen (components/RemoteAccessDialog), whose
+      // Back is Rifiuta: this listener may be newer than its own, so it steps
+      // aside or two presses would leave the app instead of refusing.
+      if (remoteAccessAsking()) {
+        return false;
+      }
       if (settingsOpen || fullSearch || pageOpen || stack.length || player || live || menu || info) {
         return false;
       }
@@ -570,14 +659,31 @@ export function HomeScreen() {
   }, [toast]);
 
   // → closes the nav; ← at its edge does nothing (focus is trapped in it).
-  useTVEventHandler(evt => {
-    if (!canCloseNav || settingsOpen || pageOpen || evt.eventKeyAction === 1) {
+  // Whatever is over the home takes the keys instead (a phone's request, the
+  // player, a popup…): → there must not close the nav behind them.
+  // Registered once: kepler re-subscribes the native listener whenever the
+  // handler identity changes (as in PlayerScreen).
+  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
+  keyHandler.current = evt => {
+    if (
+      !canCloseNav ||
+      settingsOpen ||
+      pageOpen ||
+      remoteAccessAsking() ||
+      stack.length > 0 ||
+      player ||
+      live ||
+      menu ||
+      info ||
+      evt.eventKeyAction === 1
+    ) {
       return;
     }
     if (evt.eventType === 'right') {
       closeNav();
     }
-  });
+  };
+  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
   if (plugins === null) {
     return (
@@ -588,11 +694,26 @@ export function HomeScreen() {
   }
 
   if (!plugins.length) {
+    // The profile's prefs can hide every plugin, from this TV or from another
+    // device of the profile: the empty state must still reach Settings, or
+    // hiding the last plugin leaves no way to bring it back.
+    if (settingsOpen) {
+      return <SettingsScreen onPlay={setPlayer} refocus={settingsRefocus} onClose={() => setSettingsOpen(false)} />;
+    }
+    // The server answered with plugins the prefs hide: "Riprova" would fetch
+    // the same list, so the way out is the settings page.
+    const hiddenByPrefs = !!rawPlugins?.length;
+    const message =
+      error || (hiddenByPrefs ? 'Tutti i plugin sono nascosti.' : 'Nessun plugin disponibile su questo server.');
     return (
       <View style={styles.center}>
-        <Text style={styles.message}>{error || 'Nessun plugin disponibile su questo server.'}</Text>
+        <Text style={styles.message}>{message}</Text>
         <View style={styles.actions}>
-          <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />
+          {hiddenByPrefs ? (
+            <FocusButton label="Impostazioni" primary onPress={() => setSettingsOpen(true)} hasTVPreferredFocus />
+          ) : (
+            <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />
+          )}
           <FocusButton label="Cambia profilo" onPress={exitProfile} />
         </View>
       </View>
@@ -609,8 +730,8 @@ export function HomeScreen() {
         <PluginHome
           key={plugin.pluginId}
           plugin={plugin}
-          catalogs={applyCatalogPrefs(plugin.pluginId, plugin.catalogs, prefs)}
-          cw={cw.filter(i => i.pluginId === plugin.pluginId)}
+          catalogs={pluginCatalogs}
+          cw={pluginCw}
           L={L}
           navOpen={navOpen}
           inactive={
@@ -674,25 +795,15 @@ export function HomeScreen() {
           selected={selected}
           L={L}
           focusAction={backTo}
-          onSelect={i => {
-            if (plugins[i]?.pluginId !== plugin?.pluginId) {
-              perf.begin('plugin mount');
-              perf.begin('plugin switch');
-            }
-            setSelectedId(plugins[i]?.pluginId ?? '');
-            closeNav();
-          }}
-          actions={[
-            ...(myListSupported ? [{label: MY_LIST, icon: 'bookmark' as const, onPress: openMyList}] : []),
-            {label: CALENDAR, icon: 'calendar', onPress: openCalendar},
-            {label: SETTINGS, icon: 'settings', onPress: () => setSettingsOpen(true)},
-          ]}
+          onSelect={selectPlugin}
+          actions={navActions}
         />
       ) : null}
       {settingsOpen ? (
         <SettingsScreen
           onPlay={setPlayer}
           refocus={settingsRefocus}
+          covered={!!player}
           onClose={() => {
             setBackTo(SETTINGS);
             setSettingsOpen(false);
@@ -728,6 +839,7 @@ export function HomeScreen() {
           <SearchScreen
             plugin={plugin}
             initialQuery={fullSearch.query}
+            initialResults={fullSearch.results}
             covered={stack.length > 0 || !!player || !!live}
             onClose={closeFullSearch}
             onOpenItem={openItem}
