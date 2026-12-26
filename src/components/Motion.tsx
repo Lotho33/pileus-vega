@@ -80,7 +80,9 @@ export function FadeIn({
     if (!motionOn(feature)) {
       return;
     }
-    Animated.timing(t, {toValue: 1, duration, easing: out, useNativeDriver: true}).start();
+    const a = Animated.timing(t, {toValue: 1, duration, easing: out, useNativeDriver: true});
+    a.start();
+    return () => a.stop();
   }, [t, duration, feature]);
   // The same values map to the same nodes: a re-render of the panel (a ←/→
   // under it, the row behind changing) used to allocate a whole new set of
@@ -180,7 +182,9 @@ export function useCurtain(
     if (!motionOn(feature)) {
       return;
     }
-    Animated.timing(v, {toValue: 0, duration: CURTAIN_IN_MS, easing: out, useNativeDriver: true}).start();
+    const a = Animated.timing(v, {toValue: 0, duration: CURTAIN_IN_MS, easing: out, useNativeDriver: true});
+    a.start();
+    return () => a.stop();
   }, [v, feature]);
   const close = useCallback(
     (done: () => void) => {
