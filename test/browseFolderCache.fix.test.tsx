@@ -118,4 +118,28 @@ describe('BrowseScreen: una cartella letta non si rilegge a ogni mount', () => {
     await act(async () => {});
     expect(cut).toBe(4);
   });
+
+  it('dopo qualche minuto si rilegge: un episodio uscito nel frattempo si vede', async () => {
+    // The clock keeps running, only shifted: act() waits on it.
+    const real = Date.now;
+    let ahead = 0;
+    const now = jest.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+    try {
+      act(() => {
+        open.push(TestRenderer.create(screen('folder-old')));
+      });
+      await act(async () => {});
+      expect(mockBrowse).toHaveBeenCalledTimes(2);
+      act(() => open[0].unmount());
+
+      ahead = 6 * 60_000;
+      act(() => {
+        open.push(TestRenderer.create(screen('folder-old')));
+      });
+      await act(async () => {});
+      expect(mockBrowse).toHaveBeenCalledTimes(4);
+    } finally {
+      now.mockRestore();
+    }
+  });
 });

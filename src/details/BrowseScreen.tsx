@@ -14,6 +14,7 @@ import {Text} from '../components/Text';
 import {FocusButton} from '../components/FocusButton';
 import {Icon} from '../components/Icon';
 import {browseAll} from '../core/browseAll';
+import {ShortCache} from '../core/shortCache';
 import {episodeKindLabel} from '../core/episodeKind';
 import {focusSoon} from '../core/focus';
 import {CatalogItem} from '../gen/media';
@@ -33,18 +34,9 @@ const V_PAD = 28 / 1080;
 const TILE_H = 72 / 1080;
 
 const lastFocus = new Map<string, number>();
-// Folders already read, above the component: HomeScreen's details stack is a
-// single slot, so opening a related title unmounts this page and Back remounts
-// it. As SeriesLayout's seasonCache, a cache in the instance died with it and
-// walked every page of a folder answered seconds before again.
+// Folders already read, for the page remounted by Back (core/shortCache.ts).
 const FOLDERS_REMEMBERED = 24;
-const folderCache = new Map<string, CatalogItem[]>();
-/** A long session must not hold every folder it visited: the oldest entry goes. */
-const rememberFolder = () => {
-  if (folderCache.size > FOLDERS_REMEMBERED) {
-    folderCache.delete(folderCache.keys().next().value as string);
-  }
-};
+const folderCache = new ShortCache<CatalogItem[]>(FOLDERS_REMEMBERED);
 
 function genresOf(i: CatalogItem): string[] {
   return (i.extra?.genres ?? '')
@@ -135,7 +127,7 @@ export function BrowseScreen({
 
   const load = useCallback(async () => {
     setError('');
-    const known = folderCache.get(key);
+    const known = folderCache.get(pluginId, parentId);
     if (known) {
       // Read before: no Browse walk to page through, and nothing to wait for.
       setItems(known);
@@ -166,14 +158,13 @@ export function BrowseScreen({
           );
       // A folder cut by a failed page is read again next time.
       if (!r.hasMore) {
-        folderCache.set(key, next);
-        rememberFolder();
+        folderCache.set(pluginId, parentId, next);
       }
       setItems(next);
     } catch (e) {
       setError(errorText(e));
     }
-  }, [key, pluginId, parentId]);
+  }, [pluginId, parentId]);
 
   useEffect(() => {
     load();

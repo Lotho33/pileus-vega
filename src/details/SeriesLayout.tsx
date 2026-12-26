@@ -16,6 +16,7 @@ import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon} from '../components/Icon';
 import {browseAll} from '../core/browseAll';
+import {ShortCache} from '../core/shortCache';
 import {useMyList} from '../core/myList';
 import {focusSoon, useFocusGate} from '../core/focus';
 import {batchGroups, DownloadMeta} from '../downloads/batch';
@@ -58,20 +59,11 @@ import {EpisodeNumbering} from '../gen/media';
 const PAGE = 5;
 /** Rows kept mounted around the window: ↓ needs the next one to exist. */
 const BUFFER = PAGE;
-// Seasons already read, and the season each series was left on, above the
-// component: HomeScreen's details stack is a single slot, so opening a related
-// title unmounts this page and Back remounts it. A cache in the instance died
-// with it and re-read Browse for a season answered seconds before, on season 1.
+// Seasons already read, and the season each series was left on, for the page
+// remounted by Back from a related title (see core/shortCache.ts).
 const SEASONS_REMEMBERED = 48;
-const seasonCache = new Map<string, EpisodeInfo[]>();
-const lastSeasonIdx = new Map<string, number>();
-/** A long session must not hold every series it visited: the oldest entry goes. */
-const remember = (m: Map<string, unknown>) => {
-  if (m.size > SEASONS_REMEMBERED) {
-    m.delete(m.keys().next().value as string);
-  }
-};
-const key = (pluginId: string, id: string) => pluginId + '\u0000' + id;
+const seasonCache = new ShortCache<EpisodeInfo[]>(SEASONS_REMEMBERED);
+const lastSeasonIdx = new ShortCache<number>(SEASONS_REMEMBERED);
 /** A ↓/→ this soon after an episode got focus is the press that moved it. */
 const ENTRY_KEY_MS = 150;
 /** ↓/↑ this soon after the previous one is the remote repeating a held key. */
@@ -342,7 +334,7 @@ export function SeriesLayout({
   const keplerBack = useKeplerBackHandler();
   const myListSupported = useMyList().supported;
   // Where this series was left, for the page remounted under the stack.
-  const resumeIdx = lastSeasonIdx.get(key(pluginId, item.id)) ?? 0;
+  const resumeIdx = lastSeasonIdx.get(pluginId, item.id) ?? 0;
   const [seasonIdx, setSeasonIdx] = useState(resumeIdx);
   const [episodes, setEpisodes] = useState<EpisodeInfo[]>([]);
   /** The season `episodes` belongs to: while another one loads, its rows are
@@ -379,9 +371,8 @@ export function SeriesLayout({
         return;
       }
       // Where this page stands: a remount under the stack opens here, not on 1.
-      lastSeasonIdx.set(key(pluginId, item.id), idx);
-      remember(lastSeasonIdx);
-      const known = seasonCache.get(key(pluginId, season.directoryId));
+      lastSeasonIdx.set(pluginId, item.id, idx);
+      const known = seasonCache.get(pluginId, season.directoryId);
       if (known) {
         // This press supersedes any season still in flight: without the bump
         // its answer lands on top of the list served here.
@@ -423,8 +414,7 @@ export function SeriesLayout({
             }));
         // A season cut by a failed page is read again next time.
         if (!r.hasMore) {
-          seasonCache.set(key(pluginId, season.directoryId), eps);
-          remember(seasonCache);
+          seasonCache.set(pluginId, season.directoryId, eps);
         }
         setListIdx(idx);
         setEpisodes(eps);
@@ -450,7 +440,7 @@ export function SeriesLayout({
   );
 
   useEffect(() => {
-    loadSeason(lastSeasonIdx.get(key(pluginId, item.id)) ?? 0);
+    loadSeason(lastSeasonIdx.get(pluginId, item.id) ?? 0);
   }, [loadSeason, pluginId, item.id]);
 
   // Back from the player: focus returns to the episode that was played.

@@ -99,4 +99,16 @@ describe('open() against a slow /proxy/upstream', () => {
     expect(capped).toBe(true);
     await e.destroy();
   });
+
+  it('a first answer that never comes does not lift the cap a poll has set', async () => {
+    (globalThis as any).fetch = () => new Promise(() => {});
+    const e = new PlayerEngine();
+    await e.init();
+    await e.open(URL, {headers: {}});
+    const upstream = (e as any).upstream;
+    (e as any).onUpstreamCap(upstream, 720);
+    await new Promise<void>(r => setTimeout(() => r(), 1300));
+    expect((e as any).upstreamCap).toBe(720);
+    await e.destroy();
+  });
 });
