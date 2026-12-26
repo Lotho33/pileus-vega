@@ -324,6 +324,15 @@ export function SearchScreen({
       } finally {
         if (page > 1) {
           moreInFlight.current = false;
+          // Dropped (a newer search moved seq on): release the row's
+          // «Caricamento» latch too, or it never clears and the trailing card
+          // can no longer be pressed. Ended in «Riprova» so the row does not
+          // ask for the same page again by itself.
+          if (id !== seq.current) {
+            setResults(r =>
+              r && r.query === q && r.page === page - 1 ? {...r, loadingMore: false, moreFailed: true} : r,
+            );
+          }
         }
         if (id === seq.current && page === 1) {
           setLoading(false);
