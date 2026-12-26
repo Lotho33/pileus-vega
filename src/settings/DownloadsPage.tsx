@@ -204,8 +204,12 @@ export function DownloadsPage({
         title={openSeries?.title ?? 'Download'}
         first={first}
         // L'errore conta come «qualcosa di focusabile è nato»: i due aim di
-        // focusSoon scattano al mount, quando qui c'era solo lo Spinner.
-        focusToken={focusToken + refocus + (data ? 1 : 0) + (error && !data ? 1 : 0)}>
+        // focusSoon scattano al mount, quando qui c'era solo lo Spinner. Il
+        // token conta la *forma* del contenuto (errore / lista vuota / lista),
+        // non la sola presenza dei dati: errore→lista e lista→vuota non
+        // cambierebbero `(data ? 1 : 0)`, e il focus morirebbe sul nodo
+        // smontato («Riprova», o l'ultima riga tolta dal poll).
+        focusToken={focusToken + refocus + (data ? (list.length ? 3 : 2) : 0) + (error && !data ? 1 : 0)}>
         {!data && !error ? <Spinner style={styles.spinner} /> : null}
         {actionError ? <Note text={actionError} /> : null}
         {error ? <Note text={`Impossibile caricare i download: ${error}`} /> : null}
