@@ -386,6 +386,13 @@ export function PluginHome({
   const liveKey = catalogs.map(c => c.id).join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const live = useMemo(() => catalogs.filter(c => c.type === 'live'), [liveKey]);
+  // One reload per row at a time: a pass outlives the tick whenever the server
+  // is slower than 60 s (three live rows at the 23 s client deadline are
+  // already 69 s), and the next tick then asks the same catalog again. Two
+  // passes in flight answer out of order and the older one puts the row back
+  // until the tick after it. Kept outside the effect: the interval is rebuilt
+  // when the page goes behind the nav, and that request is still in flight.
+  const liveInFlight = useRef(new Set<string>());
   useEffect(() => {
     if (inactive || !live.length) {
       return;
@@ -396,10 +403,12 @@ export function PluginHome({
       }
       for (const def of live) {
         const cur = stateRef.current[def.id];
-        // A row paged past its first page keeps what's been loaded.
-        if (!cur || cur.loading || cur.page > 1) {
+        // A row paged past its first page keeps what's been loaded, and a row
+        // still being reloaded keeps what's on screen.
+        if (!cur || cur.loading || cur.page > 1 || liveInFlight.current.has(def.id)) {
           continue;
         }
+        liveInFlight.current.add(def.id);
         try {
           const r = await mycelium.getCatalog(plugin.pluginId, def.id, 1);
           const variant = variantFor(def);
@@ -417,6 +426,8 @@ export function PluginHome({
           }
         } catch {
           // Keep what's on screen; the next tick tries again.
+        } finally {
+          liveInFlight.current.delete(def.id);
         }
       }
     }, LIVE_REFRESH_MS);
