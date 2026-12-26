@@ -13,6 +13,7 @@ import {px} from '../theme';
 import {ReorderDialog} from './ReorderDialog';
 import {TextDialog} from './TextDialog';
 import {Note, Page, Row, SectionHeader} from './ui';
+import {FocusButton} from '../components/FocusButton';
 import {Spinner} from '../components/Spinner';
 
 /** Saves `next` into the active profile's blob, keeping its other blocks. */
@@ -94,24 +95,33 @@ export function PluginsPage({onOpen}: {onOpen: (p: PluginInfo) => void}) {
   const [reorder, setReorder] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     mycelium
       .listPlugins()
       .then(res => {
         lastList = res;
         setList(res);
+        setError('');
       })
       .catch(e => setError(errorText(e)));
   }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
 
   const plugins = list ? orderedPlugins(list, prefs.order) : [];
   const shown = plugins.filter(p => !prefs.hidden.has(p.pluginId));
   const hidden = plugins.filter(p => prefs.hidden.has(p.pluginId));
   return (
     <>
-    <Page title="Impostazioni plugin" first={first} focusToken={(list ? 1 : 0) + focusToken}>
+    <Page title="Impostazioni plugin" first={first} focusToken={(list ? 1 : 0) + focusToken + (error && !list ? 1 : 0)}>
       {!list && !error ? <Spinner style={{marginTop: px(40)}} /> : null}
       {error ? <Note text={`Impossibile raggiungere il server: ${error}`} /> : null}
+      {/* Con la lista mai arrivata non c'è nessuna riga focusabile dentro la
+          pagina: senza un controllo il D-pad non ci entra e non c'è modo di
+          ritentare, se non uscendo e rientrando. */}
+      {error && !list ? <FocusButton ref={first} label="Riprova" primary onPress={reload} /> : null}
       {list && list.length > 1 ? (
         <Row
           ref={first}

@@ -194,7 +194,12 @@ export function DownloadsPage({
 
   return (
     <>
-      <Page title={openSeries?.title ?? 'Download'} first={first} focusToken={focusToken + refocus + (data ? 1 : 0)}>
+      <Page
+        title={openSeries?.title ?? 'Download'}
+        first={first}
+        // L'errore conta come «qualcosa di focusabile è nato»: i due aim di
+        // focusSoon scattano al mount, quando qui c'era solo lo Spinner.
+        focusToken={focusToken + refocus + (data ? 1 : 0) + (error && !data ? 1 : 0)}>
         {!data && !error ? <Spinner style={styles.spinner} /> : null}
         {actionError ? <Note text={actionError} /> : null}
         {error ? <Note text={`Impossibile caricare i download: ${error}`} /> : null}
