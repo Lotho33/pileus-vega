@@ -7,7 +7,7 @@
 // The focused position is remembered per folder, so coming back from a
 // page on top lands where you were.
 
-import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
+import React, {forwardRef, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {FlatList, Pressable, View} from 'react-native';
 import {FocusTint} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -33,6 +33,18 @@ const V_PAD = 28 / 1080;
 const TILE_H = 72 / 1080;
 
 const lastFocus = new Map<string, number>();
+// Folders already read, above the component: HomeScreen's details stack is a
+// single slot, so opening a related title unmounts this page and Back remounts
+// it. As SeriesLayout's seasonCache, a cache in the instance died with it and
+// walked every page of a folder answered seconds before again.
+const FOLDERS_REMEMBERED = 24;
+const folderCache = new Map<string, CatalogItem[]>();
+/** A long session must not hold every folder it visited: the oldest entry goes. */
+const rememberFolder = () => {
+  if (folderCache.size > FOLDERS_REMEMBERED) {
+    folderCache.delete(folderCache.keys().next().value as string);
+  }
+};
 
 function genresOf(i: CatalogItem): string[] {
   return (i.extra?.genres ?? '')
@@ -123,35 +135,45 @@ export function BrowseScreen({
 
   const load = useCallback(async () => {
     setError('');
+    const known = folderCache.get(key);
+    if (known) {
+      // Read before: no Browse walk to page through, and nothing to wait for.
+      setItems(known);
+      return;
+    }
     setItems(null);
     try {
       const r = await browseAll(pluginId, parentId);
       // Episodes first, items as fallback: mycelium routes media tagged as an
       // episode into `episodes` and leaves `items` empty — the flat folder of
       // an anime with no declared seasons.
-      setItems(
-        r.items.length
-          ? r.items
-          : r.episodes.map(e =>
-              CatalogItem.fromPartial({
-                id: e.id,
-                title: e.title,
-                mediaType: 'episode',
-                posterUrl: e.thumbnailUrl,
-                isDir: false,
-                rating: e.vote,
-                showId: e.showId,
-                parentId: e.parentId,
-                seasonNumber: e.seasonNumber,
-                episodeNumber: e.episodeNumber,
-                extra: e.extra,
-              }),
-            ),
-      );
+      const next = r.items.length
+        ? r.items
+        : r.episodes.map(e =>
+            CatalogItem.fromPartial({
+              id: e.id,
+              title: e.title,
+              mediaType: 'episode',
+              posterUrl: e.thumbnailUrl,
+              isDir: false,
+              rating: e.vote,
+              showId: e.showId,
+              parentId: e.parentId,
+              seasonNumber: e.seasonNumber,
+              episodeNumber: e.episodeNumber,
+              extra: e.extra,
+            }),
+          );
+      // A folder cut by a failed page is read again next time.
+      if (!r.hasMore) {
+        folderCache.set(key, next);
+        rememberFolder();
+      }
+      setItems(next);
     } catch (e) {
       setError(errorText(e));
     }
-  }, [pluginId, parentId]);
+  }, [key, pluginId, parentId]);
 
   useEffect(() => {
     load();
@@ -206,7 +228,14 @@ export function BrowseScreen({
 
   const tileH = Math.round(H * TILE_H);
   const stride = tileH;
-  const gridCards = items && !episodes ? items.map(it => catalogCard(pluginId, it, 'poster')) : [];
+  // Built once per folder: a new array here hands PosterGrid a new `cards`, and
+  // with it a new `rows` and a new body for every memoized row — the whole grid
+  // back to work (catalogCard for each item, posterSrc for each card mounted)
+  // on a re-render of the page behind the player, where nothing changed.
+  const gridCards = useMemo(
+    () => (items && !isEpisodeList(items) ? items.map(it => catalogCard(pluginId, it, 'poster')) : []),
+    [items, pluginId],
+  );
 
   // Keep the focused line about a third of the way down.
   const listH = H - vPad - H * 0.06 - H * 0.014;
