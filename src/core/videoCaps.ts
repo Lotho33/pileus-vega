@@ -4,7 +4,7 @@
 // only to a TV that accepts it. The web/Tizen build has its own answer
 // (videoCaps.web.ts).
 import type {MediaDecodingConfiguration} from '@amazon-devices/react-native-w3cmedia';
-import {setVideoCaps} from './videoCapsHeader';
+import {setVideoCaps, videoCapsHeader, type VideoCaps} from './videoCapsHeader';
 
 const HEVC_MAIN10 = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
 
@@ -12,13 +12,15 @@ const HEVC_MAIN10 = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
 type DecodingInfo = (c: MediaDecodingConfiguration) => Promise<{supported: boolean}>;
 let decodingInfo: DecodingInfo | undefined;
 
-async function supported(config: MediaDecodingConfiguration): Promise<boolean> {
+// undefined: the platform errored, so this probe says nothing (a rejection is
+// not a "no" — claiming 1080p SDR on a 4K HDR TV is worse than saying nothing).
+async function supported(config: MediaDecodingConfiguration): Promise<boolean | undefined> {
   try {
     decodingInfo ??= require('@amazon-devices/react-native-w3cmedia').decodingInfo as DecodingInfo;
     const info = await decodingInfo(config);
     return !!info?.supported;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -66,14 +68,38 @@ function audioCodecs(): string[] | undefined {
 /** Best effort and bounded: on any failure nothing is sent. */
 export async function initVideoCaps(): Promise<void> {
   try {
-    const detect = (async () => {
+    const detect = (async (): Promise<VideoCaps | undefined> => {
       const hevc4k = await supported(video(2160, false));
+      if (hevc4k === undefined) return undefined;
       const hevc = hevc4k || (await supported(video(1080, false)));
-      const hdr = hevc && (await supported(video(hevc4k ? 2160 : 1080, true)));
+      if (hevc === undefined) return undefined;
+      const hdr = hevc ? await supported(video(hevc4k ? 2160 : 1080, true)) : false;
+      if (hdr === undefined) return undefined;
       return {hdr, hevc, maxHeight: hevc4k ? 2160 : 1080, audio: audioCodecs()};
     })();
-    const timeout = new Promise<undefined>(r => setTimeout(() => r(undefined), 3000));
-    setVideoCaps(await Promise.race([detect, timeout]));
+    let timedOut = false;
+    let timer: number | undefined;
+    const timeout = new Promise<undefined>(r => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        r(undefined);
+      }, 3000);
+    });
+    const caps = await Promise.race([detect, timeout]);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    setVideoCaps(caps);
+    if (timedOut) {
+      // The bound won but the answer may still come: a detection slower than
+      // 3 s would otherwise be lost for the whole session.
+      detect
+        .then(late => {
+          setVideoCaps(late);
+          console.log(`pileus: video caps late: ${videoCapsHeader() ?? 'none'}`);
+        })
+        .catch(() => {});
+    }
   } catch {
     setVideoCaps(undefined);
   }
