@@ -16,6 +16,7 @@ import {
   shakaErrorText,
   Track,
 } from './shakaEngine';
+import {fragmentedAudio} from './fragmented';
 import {CueStore} from './subtitles';
 
 export {isHlsUrl, shakaErrorText};
@@ -47,6 +48,7 @@ export class PlayerEngine {
   private muted = false;
   private rate = 1;
   private failedError = '';
+  private opening = 0;
 
   constructor() {
     // For the TV's inspector (scripts/tv-cdp.mjs eval): the engine on screen.
@@ -117,7 +119,12 @@ export class PlayerEngine {
 
   async open(url: string, opts: OpenOpts = {}): Promise<void> {
     this.failedError = '';
-    if (avplayAvailable() && avplayCanSend(opts.headers)) {
+    const mine = ++this.opening;
+    const song = isHlsUrl(url) ? null : await fragmentedAudio(url, opts.headers);
+    if (mine !== this.opening) {
+      return; // closed, or another source asked for meanwhile
+    }
+    if (!song && avplayAvailable() && avplayCanSend(opts.headers)) {
       const av = this.impl instanceof AvplayEngine ? this.impl : new AvplayEngine(this.cues);
       await this.use(av);
       try {
@@ -131,7 +138,7 @@ export class PlayerEngine {
     }
     const shaka = this.impl instanceof ShakaEngine ? this.impl : new ShakaEngine(this.cues);
     await this.use(shaka);
-    await shaka.open(url, opts);
+    await shaka.open(song ?? url, opts);
   }
 
   setMuted(muted: boolean) {
@@ -222,6 +229,7 @@ export class PlayerEngine {
   }
 
   async destroy(): Promise<void> {
+    this.opening++;
     this.listeners.clear();
     await this.drop();
     if ((globalThis as any).__pileusPlayer === this) {

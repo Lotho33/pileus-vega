@@ -7,6 +7,7 @@
 export type VideoCaps = {hdr: boolean; hevc: boolean; maxHeight: number; audio?: string[]};
 
 let header: string | undefined;
+let audio: string[] | undefined;
 
 /** "hdr=1;hevc=0;h=2160;a=aac,ac3"; what the system didn't give is left out. */
 export function formatVideoCaps(c: VideoCaps): string {
@@ -26,6 +27,10 @@ export function videoCapsHeader(): string | undefined {
   return header;
 }
 
+/** False only when the device listed its audio codecs and `codec` isn't one. */
+export const playsAudio = (codec: string): boolean => !audio?.length || audio.includes(codec);
+
 export function setVideoCaps(c: VideoCaps | undefined): void {
   header = c ? formatVideoCaps(c) : undefined;
+  audio = c?.audio;
 }

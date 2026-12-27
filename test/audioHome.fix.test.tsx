@@ -52,6 +52,7 @@ import {AudioFolder} from '../src/audio/AudioFolder';
 import {recentSongs} from '../src/audio/recentSongs';
 import {audioRequest, lengthOf} from '../src/audio/request';
 import {notePlugins} from '../src/core/covers';
+import {setVideoCaps} from '../src/core/videoCapsHeader';
 import {CatalogItem, ContinueWatchingItem} from '../src/gen/media';
 import {computeLayout} from '../src/home/layout';
 import {requestForEpisode, stepEpisode} from '../src/player/episodes';
@@ -96,6 +97,14 @@ test('a song starts on the server\'s first format, the songs around it queued', 
     '3:opus', 'Brano 3', 'Artista 3', 'c3.jpg', true,
   ]);
   expect(await stepEpisode('yt', next.nav!, 3)).toBeNull();
+});
+
+test('a TV without Opus gets the other format, for the next songs too', async () => {
+  setVideoCaps({hdr: false, hevc: true, maxHeight: 1080, audio: ['aac', 'mp3']});
+  const r = await audioRequest('yt', song('1'), [song('1'), song('2')]);
+  setVideoCaps(undefined);
+  expect(r.streamId).toBe('1:aac');
+  expect((await requestForEpisode(r, (await stepEpisode('yt', r.nav!, 1))!)).streamId).toBe('2:aac');
 });
 
 test('no source: said, not a silent nothing', async () => {

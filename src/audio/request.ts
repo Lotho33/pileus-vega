@@ -5,7 +5,8 @@
 
 import {mycelium} from '../core/api';
 import {isAudioType} from '../core/covers';
-import type {CatalogItem, ContinueWatchingItem} from '../gen/media';
+import {playsAudio} from '../core/videoCapsHeader';
+import type {CatalogItem, ContinueWatchingItem, StreamSource} from '../gen/media';
 import {CardModel, catalogCard} from '../home/model';
 import type {EpisodeEntry} from '../player/episodes';
 import {emptyRequest, PlayRequest} from '../player/session';
@@ -18,6 +19,14 @@ export function byLine(i: CatalogItem): string {
 
 export function audioCard(pluginId: string, i: CatalogItem): CardModel {
   return {...catalogCard(pluginId, i, 'poster'), square: true, by: byLine(i) || undefined};
+}
+
+/**
+ * The server's first, unless it is Opus and this TV has none: servers up to
+ * 2.1.5 list the formats without telling the plugin what the device plays.
+ */
+export function pickAudio(sources: StreamSource[]): StreamSource | undefined {
+  return (playsAudio('opus') ? undefined : sources.find(s => !/opus/i.test(`${s.id} ${s.label}`))) ?? sources[0];
 }
 
 const isSongItem = (i: CatalogItem) => !i.isDir && i.mediaType === 'music';
@@ -38,20 +47,21 @@ export async function audioRequest(
   cw: ContinueWatchingItem[] = [],
 ): Promise<PlayRequest> {
   const sources = await mycelium.getStreams(pluginId, item.id);
-  if (!sources.length) {
+  const src = pickAudio(sources);
+  if (!src) {
     throw new Error('nessuna sorgente disponibile');
   }
   const base = {
     pluginId,
-    streamId: sources[0].id,
-    sourceLabel: sources[0].label,
+    streamId: src.id,
+    sourceLabel: src.label,
     title: item.title,
     poster: item.posterUrl,
     listen: isAudioType(item.mediaType),
     sources,
   };
   if (!isSongItem(item)) {
-    const left = cw.find(c => c.pluginId === pluginId && (c.mediaId === item.id || c.mediaId === sources[0].id));
+    const left = cw.find(c => c.pluginId === pluginId && (c.mediaId === item.id || c.mediaId === src.id));
     return emptyRequest({
       ...base,
       parentId: item.showId || item.parentId,

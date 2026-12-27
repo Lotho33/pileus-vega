@@ -12,6 +12,7 @@ import type {IMediaControlHandlerAsync, ITimeValue} from '@amazon-devices/kepler
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {loadDevicePrefs} from '../core/devicePrefs';
 import {FamilyCriteria} from './adaptationSet';
+import {DASH_TYPE, isManifestUri} from './fragmented';
 import {abrRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
 import {loadShaka} from './shakaSetup';
 import {CueStore} from './subtitles';
@@ -204,7 +205,8 @@ export class PlayerEngine {
     }
     this.lastError = '';
     this.stopUpstream();
-    if (isHlsUrl(url)) {
+    const manifest = isManifestUri(url);
+    if (manifest || isHlsUrl(url)) {
       const shaka = loadShaka();
       if (!this.shaka) {
         this.shaka = new shaka.Player(v);
@@ -300,7 +302,7 @@ export class PlayerEngine {
           advanced: {minTotalBytes: 128e3, minBytes: 256e3, fastHalfLife: 2, slowHalfLife: 5},
         },
       });
-      await this.shaka.load(url, opts.startAt && opts.startAt > 0 ? opts.startAt : null);
+      await this.shaka.load(url, opts.startAt && opts.startAt > 0 ? opts.startAt : null, manifest ? DASH_TYPE : undefined);
       monitor?.start();
       this.emit('tracks');
       // The variant playback opened on: 'adaptation' fires only for later
