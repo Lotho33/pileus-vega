@@ -264,7 +264,12 @@ export function OnScreenKeyboard({
         const toSymbols = label === SYMBOLS;
         setSymbols(toSymbols);
         const next = keyboardRows(layout, {shift, symbols: toSymbols, showEnter});
-        setLand({row: next.length - 2, col: toSymbols ? 0 : 1});
+        // Land on the toggle just pressed, read off the row's real labels:
+        // the control row's columns are not fixed ('search' has no ⇧, so its
+        // row is [123, ⌫] and col 1 would be Backspace).
+        const ctrl = next[next.length - 2];
+        const toggle = toSymbols ? LETTERS : SYMBOLS;
+        setLand({row: next.length - 2, col: ctrl.findIndex(k => k.label === toggle)});
         return;
       }
       default:
