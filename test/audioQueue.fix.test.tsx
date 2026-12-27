@@ -364,6 +364,40 @@ describe('la coda dei brani nel lettore', () => {
     expect(rows().map(x => x.label)).toEqual(['Brano 1', 'Brano 2', 'Brano 3', 'Brano 4']);
   });
 
+  test('«Casuale» suona ogni brano una volta sola, senza saltarne', async () => {
+    await playing(songRequest(0));
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    press('Casuale: no');
+    await flush();
+    press('Coda');
+    await flush();
+    const order = rows().map(x => x.label.replace('Brano ', 's'));
+    act(() => {
+      mockBack[mockBack.length - 1]();
+    });
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      act(() => mockControls[0].next());
+      await flush();
+      act(() => mockEngines[mockEngines.length - 1].fire('playing'));
+      await flush();
+    }
+    expect(['s1', ...mockAsked]).toEqual(order);
+    expect(new Set(order).size).toBe(4);
+  });
+
+  test('«Ripeti: coda» con un brano solo lo ricomincia', async () => {
+    const one = songRequest(0);
+    one.nav!.episodes = one.nav!.episodes.slice(0, 1);
+    await playing(one);
+    press('Ripeti: no');
+    await flush();
+    act(() => mockEngines[0].fire('ended'));
+    await flush();
+    expect(mockEngines[0].seeks).toContain(0);
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
   test('«Ripeti» gira no, coda, brano', async () => {
     await playing();
     expect(buttons('Ripeti: no')).toBe(1);

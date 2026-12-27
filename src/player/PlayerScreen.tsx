@@ -633,6 +633,11 @@ export function PlayerScreen({
                 return;
               }
               autoAdvanced.current = false;
+              if (repeatRef.current === 'queue') {
+                // A queue of one song: repeating it is the same song again.
+                replaySongRef.current();
+                return;
+              }
               flushProgress();
               onExit();
               return;
@@ -793,11 +798,19 @@ export function PlayerScreen({
 
   // The songs in play order: «Casuale» mixes the ones still to come (the ones
   // played, and the one playing, keep their place), «Ripeti» decides what
-  // happens at the ends. Rebuilt when the song or the switch changes.
-  const playOrder = useMemo(
-    () => (req.nav ? queueOrder(req.nav.episodes.length, req.nav.index, shuffle) : []),
-    [req.nav, shuffle],
-  );
+  // happens at the ends. Mixed once, when «Casuale» goes on or the list
+  // changes: mixing again at every song would skip the ones passed over.
+  const mixed = useRef<{list: string; shuffle: boolean; order: number[]} | null>(null);
+  const playOrder = useMemo(() => {
+    if (!req.nav || !isSong(req)) {
+      return [];
+    }
+    const list = req.nav.episodes.map(e => e.id).join('\n');
+    if (mixed.current?.list !== list || mixed.current.shuffle !== shuffle) {
+      mixed.current = {list, shuffle, order: queueOrder(req.nav.episodes.length, req.nav.index, shuffle)};
+    }
+    return mixed.current.order;
+  }, [req, shuffle]);
 
   // A step in the songs' queue, «Casuale» and «Ripeti» followed. True when
   // there was a song to go to (false: nothing moved, e.g. the last one with
@@ -808,19 +821,14 @@ export function PlayerScreen({
       if (!cur.nav || !isSong(cur)) {
         return false;
       }
-      const wanted = queueStep(
-        queueOrder(cur.nav.episodes.length, cur.nav.index, shuffle),
-        cur.nav.index,
-        delta,
-        repeat,
-      );
+      const wanted = queueStep(playOrder, cur.nav.index, delta, repeat);
       if (wanted === null) {
         return false;
       }
       goToEpisodeRef.current(delta, wanted);
       return true;
     },
-    [shuffle, repeat],
+    [playOrder, repeat],
   );
   stepQueueRef.current = stepQueue;
 
@@ -1017,9 +1025,11 @@ export function PlayerScreen({
   // Resolve the next episode of the season in the background past 80%.
   useEffect(() => {
     if (!req.isLive && phase.kind === 'playing' && !transitioning.current && !req.directUrl) {
-      prefetcher.maybeStart(req.pluginId, position, duration, sameSeasonNext(req.nav), req.sourceLabel);
+      const at = song && req.nav ? queueStep(playOrder, req.nav.index, 1, repeat) : null;
+      const upNext = song ? (at === null ? undefined : req.nav?.episodes[at]) : sameSeasonNext(req.nav);
+      prefetcher.maybeStart(req.pluginId, position, duration, upNext, req.sourceLabel);
     }
-  }, [position, duration, phase.kind, req, prefetcher]);
+  }, [position, duration, phase.kind, req, prefetcher, song, playOrder, repeat]);
   useEffect(() => () => prefetcher.clear(), [prefetcher]);
 
   // Rebuilds the player from scratch at the current point: the "Riavvia"
