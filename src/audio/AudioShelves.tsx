@@ -10,6 +10,7 @@ import {RowSkeleton} from '../components/Skeleton';
 import {lowPowerUi} from '../core/lowPower';
 import {remoteAccessAsking} from '../core/remote';
 import {useFocusGate} from '../core/focus';
+import type {CatalogItem} from '../gen/media';
 import {captionBlock, CarouselRow, FocusRequest} from '../home/CarouselRow';
 import {captionFont, homeRowLayout, HomeLayout} from '../home/layout';
 import type {CardModel} from '../home/model';
@@ -20,6 +21,8 @@ export interface Shelf {
   title: string;
   /** Empty: still loading (a skeleton, focus passes when it is in). */
   cards: CardModel[];
+  /** What the card at `index` plays around it, when it is not the row's own list. */
+  itemsFor?: (index: number) => CatalogItem[];
   loadMore?: {loading: boolean; failed: boolean; onLoad: () => void};
 }
 
