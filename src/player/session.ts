@@ -25,6 +25,8 @@ export interface PlayRequest {
    * when the episode has no still (RemotePlayerState.backdrop).
    */
   backdrop?: string;
+  /** Music or a podcast: its cover stays on screen, there is no picture to play. */
+  listen?: boolean;
   plot: string;
   genres: string[];
   rating: number;

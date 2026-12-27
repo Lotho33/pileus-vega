@@ -198,7 +198,25 @@ export const PosterCard = memo(
             lit && styles.focusedFlat,
           ]}>
           <View style={styles.clip}>
-            {p.card.image ? (
+            {p.card.image && p.card.square ? (
+              // A square cover, whole: cropped to 2:3 it lost a third of itself.
+              <>
+                <View style={{width: p.width - 2 * px(6), height: p.width - 2 * px(6)}}>
+                  <CardImage
+                    uri={posterSrc(p.card.image, Math.round(p.width), true)}
+                    title={p.card.title}
+                    width={p.width - 2 * px(6)}
+                    height={p.width - 2 * px(6)}
+                    onDone={p.onImage}
+                  />
+                </View>
+                {p.captionFs ? null : (
+                  <Text style={styles.squareTitle} numberOfLines={3}>
+                    {p.card.title}
+                  </Text>
+                )}
+              </>
+            ) : p.card.image ? (
               // The picture fills the frame's inside, not the whole card: sized
               // to the card it ran 12 px past the clip, losing a strip at the
               // right and bottom.
@@ -467,6 +485,7 @@ const styles = scaledStyles({
   caption2On: {color: colors.textHigh},
   // _PosterFallback: 12 type, 8 padding (×2).
   placeholder: {alignItems: 'center', justifyContent: 'center', padding: 16},
+  squareTitle: {color: colors.textHigh, fontSize: 24, fontWeight: '600', paddingHorizontal: 14, paddingTop: 12},
   placeholderText: {color: colors.textLow, fontSize: 24, textAlign: 'center'},
   caption: {position: 'absolute', left: 0, right: 0, bottom: 0},
   // Padding 8/16/8/10, 8/20/8/14 with a progress bar (×2); type sizes are

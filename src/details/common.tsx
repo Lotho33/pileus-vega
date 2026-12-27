@@ -8,6 +8,7 @@ import {Gradient, GradientName} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
 import {Rating} from '../components/Rating';
 import {EPISODE_KIND_COLOR} from '../core/episodeKind';
+import {fullCoverUrl} from '../core/covers';
 import {backdropSrc, posterSrc} from '../core/images';
 import {colors, px, scaledStyles} from '../theme';
 
@@ -80,13 +81,25 @@ export const BackButton = forwardRef<View, {s: number; onPress: () => void}>(fun
   );
 });
 
-export function Poster({url, title, width}: {url: string; title: string; width: number}) {
+export function Poster({
+  url,
+  title,
+  width,
+  square = false,
+}: {
+  url: string;
+  title: string;
+  width: number;
+  /** A music or podcast cover: whole, from the host's large copy. */
+  square?: boolean;
+}) {
+  const height = square ? width : width * 1.5;
   return (
-    <View style={[styles.poster, {width, height: width * 1.5}]}>
+    <View style={[styles.poster, {width, height}]}>
       {url ? (
         <Image
-          source={{uri: posterSrc(url, Math.round(width), true)}}
-          style={[StyleSheet.absoluteFill, {width, height: width * 1.5}]}
+          source={{uri: posterSrc(square ? fullCoverUrl(url) : url, Math.round(width), true)}}
+          style={[StyleSheet.absoluteFill, {width, height}]}
           resizeMode="cover"
         />
       ) : (

@@ -5,6 +5,7 @@ import * as auth from '../gen/auth';
 import * as media from '../gen/media';
 import {CallOptions, GrpcError, GrpcStatus, GrpcWebClient} from './grpcWeb';
 import {setImageProxyBase} from './images';
+import {notePlugins} from './covers';
 import {noteNumbering, numberingOr} from './episodeNumbering';
 import {videoCapsHeader} from './videoCapsHeader';
 
@@ -283,6 +284,7 @@ export class Mycelium {
 
   async listPlugins() {
     const r = await this.rpc.unary(M + 'ListPlugins', media.PluginListRequest, media.PluginListResponse, {});
+    notePlugins(r.plugins);
     return r.plugins;
   }
 

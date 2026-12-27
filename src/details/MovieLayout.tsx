@@ -12,6 +12,7 @@ import {Gradient} from '../components/Gradient';
 import type {CatalogItem, ContinueWatchingItem, DetailsResponse, MovieDetails, SeriesDetails} from '../gen/media';
 import type {HomeLayout} from '../home/layout';
 import type {CardModel} from '../home/model';
+import {isAudioType} from '../core/covers';
 import {focusSoon} from '../core/focus';
 import {colors, scaledStyles} from '../theme';
 import {
@@ -148,12 +149,14 @@ export function MovieLayout({
       c.progressTime > 0 &&
       (c.mediaId === item.id || sources.sources.some(src => src.id === c.mediaId)),
   );
+  const audio = isAudioType(item.mediaType);
   const base = emptyRequest({
     pluginId,
     title: item.title,
     // posterForMovie in pileus-player: cover, then fanart, then poster.
     poster: item.extra?.cover_url || fanart || item.posterUrl,
     backdrop: fanart,
+    listen: audio,
     plot,
     genres,
     rating: item.rating,
@@ -163,13 +166,13 @@ export function MovieLayout({
 
   return (
     <View style={styles.root}>
-      <Backdrop url={fanart || item.posterUrl} W={W} shade="movieShade" />
+      <Backdrop url={fanart || (audio ? '' : item.posterUrl)} W={W} shade="movieShade" />
       <Gradient name="movieLeft" direction="toRight" />
       <View style={{paddingHorizontal: 40 * k, paddingTop: 24 * k, height: topBarH}}>
         <BackButton s={u} onPress={onBack} />
       </View>
       <View style={[styles.main, {height: mainH, paddingHorizontal: hPad, paddingTop: H * detailsVPadRatio}]}>
-        <Poster url={item.posterUrl} title={item.title} width={posterW} />
+        <Poster url={item.posterUrl} title={item.title} width={posterW} square={audio} />
         <View style={[styles.info, {marginLeft: W * detailsGapRatio}]}>
           <Text style={[styles.title, {fontSize: 38 * s, lineHeight: 42 * s}]} numberOfLines={2}>
             {item.title}

@@ -16,6 +16,7 @@ import {Icon} from '../components/Icon';
 import {browseAll} from '../core/browseAll';
 import {ShortCache} from '../core/shortCache';
 import {episodeKindLabel} from '../core/episodeKind';
+import {isAudioType} from '../core/covers';
 import {focusSoon} from '../core/focus';
 import {CatalogItem} from '../gen/media';
 import type {HomeLayout} from '../home/layout';
@@ -206,6 +207,7 @@ export function BrowseScreen({
           title: item.title,
           showTitle: episodes ? title : '',
           poster: item.posterUrl,
+          listen: isAudioType(item.mediaType),
           plot: item.extra?.plot ?? '',
           genres: genresOf(item),
           rating: item.rating,

@@ -18,6 +18,7 @@ import {Icon} from '../components/Icon';
 import {browseAll} from '../core/browseAll';
 import {ShortCache} from '../core/shortCache';
 import {useMyList} from '../core/myList';
+import {isAudioType} from '../core/covers';
 import {focusSoon, useFocusGate} from '../core/focus';
 import {batchGroups, DownloadMeta} from '../downloads/batch';
 import {DownloadDialog} from '../downloads/DownloadDialog';
@@ -573,7 +574,8 @@ export function SeriesLayout({
   const sd = series;
   const season = seasons[seasonIdx];
   const poster = season?.posterUrl || item.posterUrl;
-  const fanart = sd?.fanartUrl || item.extra?.fanart_url || item.posterUrl;
+  const audio = isAudioType(item.mediaType);
+  const fanart = sd?.fanartUrl || item.extra?.fanart_url || (audio ? '' : item.posterUrl);
   const plot = season?.overview || sd?.plot || '';
   // An anime's status and runtime come with the item (AnimeMetaRow).
   const status = item.extra?.status || sd?.status || '';
@@ -680,7 +682,7 @@ export function SeriesLayout({
         <BackButton s={u} onPress={onBack} />
       </View>
       <View style={[styles.main, {height: mainH, paddingHorizontal: hPad, paddingTop: H * detailsVPadRatio}]}>
-        <Poster url={poster} title={item.title} width={posterW} />
+        <Poster url={poster} title={item.title} width={posterW} square={audio} />
         <View style={{width: W * detailsInfoWRatio, marginLeft: W * detailsGapRatio}}>
           <Text style={[styles.title, {fontSize: 38 * s, lineHeight: 42 * s}]} numberOfLines={2}>
             {item.title}

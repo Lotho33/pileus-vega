@@ -3,6 +3,7 @@
 // (the Flutter app does the same with its SDUI CardData).
 
 import {LangBadge, languageBadges} from '../core/language';
+import {fullCoverUrl, isAudioPlugin, isAudioType} from '../core/covers';
 import {cardBadgeLabel, catalogItemBadge} from '../core/ranking';
 import {isLiveNow, liveStartAt, liveWhenShort} from '../details/live';
 import type {CatalogDef, CatalogItem, ContinueWatchingItem, LogoMeta} from '../gen/media';
@@ -23,6 +24,8 @@ export interface HeroItem {
   genres: string[];
   plot: string;
   background: string;
+  /** `background` is a square cover (music, podcasts): shown whole, at its size. */
+  square?: boolean;
 }
 
 /** What pressing a card opens (openCatalogItem in pileus-player). */
@@ -55,6 +58,8 @@ export interface CardModel {
   open: OpenTarget;
   title: string;
   image: string;
+  /** The picture is a square cover: a poster card shows it whole, the title under it. */
+  square?: boolean;
   /** Second line under a landscape card's title (CW: "Serie · S2 · E5"). */
   overline: string;
   /** 0..1, CW only. */
@@ -138,7 +143,7 @@ function heroBackground(i: CatalogItem): string {
   if (e.sport_cat) {
     return '';
   }
-  return i.posterUrl;
+  return isAudioType(i.mediaType) ? fullCoverUrl(i.posterUrl) : i.posterUrl;
 }
 
 function whenShort(e: {[k: string]: string}): string {
@@ -159,11 +164,13 @@ export function catalogCard(
   const e = i.extra ?? {};
   const liveNow = isLiveNow(e);
   const wide = variant !== 'poster';
+  const audio = isAudioType(i.mediaType);
   return {
     key: `${pluginId}:${i.id}`,
     open: {pluginId, mediaId: i.id, mediaType: i.mediaType, isDir: i.isDir, title: i.title, item: i},
     title: i.title,
     image: wide ? i.bannerUrl || i.posterUrl : i.posterUrl,
+    square: audio && !wide,
     overline: '',
     progress: 0,
     progressLabel: '',
@@ -183,6 +190,7 @@ export function catalogCard(
       genres: splitGenres(e.genres),
       plot: e.plot ?? '',
       background: noHeroBackground ? '' : heroBackground(i),
+      square: audio && !e.fanart_url && !e.catalog_bg_url,
     },
   };
 }
@@ -284,7 +292,8 @@ export function cwCard(i: ContinueWatchingItem): CardModel {
       rating: i.rating,
       genres: i.genres.slice(0, 4),
       plot: i.plot,
-      background: i.poster,
+      background: isAudioPlugin(i.pluginId) ? fullCoverUrl(i.poster) : i.poster,
+      square: isAudioPlugin(i.pluginId),
     },
   };
 }

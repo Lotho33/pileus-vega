@@ -50,6 +50,7 @@ import {focusSoon} from '../core/focus';
 import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
 import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
+import {fullCoverUrl, isAudioPlugin} from '../core/covers';
 import {backdropSrc} from '../core/images';
 import {FadeIn, FocusTint, PopIn, Presence, useFocusScale} from '../components/Motion';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
@@ -303,6 +304,8 @@ export function PlayerScreen({
   const speedRef = useRef(1);
   const [videoSize, setVideoSize] = useState({w: 0, h: 0});
   const {width: W, height: H} = useWindowDimensions();
+  const listen = !!req.listen || isAudioPlugin(req.pluginId);
+  const coverSize = Math.round(H * 0.5);
   const {profile, session} = useAuth();
   const prefsJson = profile?.preferencesJson ?? '';
   // Memoised: this render runs on every timeupdate (~4 a second) and both
@@ -1716,14 +1719,23 @@ export function PlayerScreen({
           </Text>
         </View>
       ) : null}
+      {listen && req.poster ? (
+        <View style={styles.center} pointerEvents="none">
+          <Image
+            source={{uri: backdropSrc(fullCoverUrl(req.poster), coverSize, true)}}
+            style={{width: coverSize, height: coverSize, borderRadius: px(18)}}
+            resizeMode="cover"
+          />
+        </View>
+      ) : null}
       {catcherOn ? <FocusCatcher onPress={phase.kind === 'playing' ? togglePlay : bumpOverlay} /> : null}
 
       <Presence feature="player">
         {phase.kind === 'resolving' || phase.kind === 'opening' ? (
           // player_loading_backdrop.dart: the title's picture, darkened, with
           // its name and where it starts — instead of a bare black screen.
-          <View style={styles.backdrop} pointerEvents="none">
-            {req.poster ? (
+          <View style={[styles.backdrop, listen && styles.backdropClear]} pointerEvents="none">
+            {req.poster && !listen ? (
               <Image
                 source={{uri: backdropSrc(req.poster, W, true)}}
                 style={[StyleSheet.absoluteFill, styles.backdropImage]}
@@ -2117,6 +2129,7 @@ const styles = scaledStyles({
     gap: 20,
   },
   backdrop: {...StyleSheet.absoluteFillObject, backgroundColor: '#000'},
+  backdropClear: {backgroundColor: 'transparent'},
   backdropImage: {opacity: 0.45},
   backdropText: {position: 'absolute', left: 80, right: 80, bottom: 72},
   backdropTitle: {

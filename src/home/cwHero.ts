@@ -56,6 +56,7 @@ export async function fetchCwHero(i: ContinueWatchingItem, base: HeroItem): Prom
     if (!d) {
       return hit ?? null;
     }
+    const fanart = d.fanartUrl || r.item?.extra?.fanart_url || '';
     const hero: HeroItem = {
       ...base,
       logo: d.logoUrl || r.item?.logoUrl || '',
@@ -64,7 +65,8 @@ export async function fetchCwHero(i: ContinueWatchingItem, base: HeroItem): Prom
       rating: r.item?.rating || base.rating,
       genres: d.genres.length ? d.genres.slice(0, 4) : base.genres,
       plot: d.plot || base.plot,
-      background: d.fanartUrl || r.item?.extra?.fanart_url || base.background,
+      background: fanart || base.background,
+      square: !fanart && base.square,
     };
     cache.set(key, hero);
     return hero;

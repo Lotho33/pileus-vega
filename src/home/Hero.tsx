@@ -19,13 +19,24 @@ import type {HeroItem} from './model';
 // rendition about as wide as the logo box, as meta_zone.dart's posterSrc.
 const logoSrc = (logo: string, L: HomeLayout) => posterSrc(logoUrlOnly(logo), L.metaW * 0.65);
 
+/**
+ * Where a square cover goes: top right, beside the metadata and above the
+ * row, as high as that room. Never wider than about a third of the screen.
+ */
+export function heroCoverBox(L: HomeLayout) {
+  const size = Math.round(Math.min(L.carouselTop - L.metaTop - L.H * 0.02, L.W * 0.32));
+  return {size, left: L.W - L.hPad - size, top: L.metaTop};
+}
+
 /** URLs the hero will display for `item`, so callers can prefetch them. */
 export function heroImageUrls(item: HeroItem, full: HomeLayout): string[] {
   // The same sizes the hero asks for (hardware modesto: the box's).
   const box = lowPowerUi() ? heroBox(full) : null;
   const L = box ? {...full, metaW: box.metaW} : full;
   const out: string[] = [];
-  if (item.background) {
+  if (item.background && item.square) {
+    out.push(backdropSrc(item.background, heroCoverBox(full).size, true));
+  } else if (item.background) {
     out.push(backdropSrc(item.background, box ? Math.max(box.width, (box.height * 16) / 9) : L.W, true));
   }
   if (item.logo) {
@@ -379,18 +390,25 @@ export const Hero = memo(function Hero({item, L: full}: {item: HeroItem | null; 
   const L = box ? {...full, metaW: box.metaW} : full;
   const left = L.hPad;
   const metaIn = useMetaIn(item?.key ?? '', !!item?.metaFade);
+  const cover = heroCoverBox(full);
+  const wide = item?.square ? '' : item?.background ?? '';
   return (
     <View style={[StyleSheet.absoluteFill, box && styles.lightBg]} pointerEvents="none">
       {box ? (
         <View style={[styles.box, {left: box.left, top: box.top, width: box.width, height: box.height}]}>
-          <HeroBackground url={item?.background ?? ''} W={box.width} H={box.height} boxed />
+          <HeroBackground url={wide} W={box.width} H={box.height} boxed />
         </View>
       ) : (
         <>
-          <HeroBackground url={item?.background ?? ''} W={L.W} H={L.H} />
+          <HeroBackground url={wide} W={L.W} H={L.H} />
           <HeroScrims W={L.W} />
         </>
       )}
+      {item?.square && item.background ? (
+        <View style={[styles.box, {left: cover.left, top: cover.top, width: cover.size, height: cover.size}]}>
+          <HeroBackground url={item.background} W={cover.size} H={cover.size} />
+        </View>
+      ) : null}
       {item ? (
         // Only as big as the text (not the screen): what fades is composed
         // off-screen, and the smaller the cheaper.
