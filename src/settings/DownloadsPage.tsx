@@ -3,12 +3,13 @@
 // server (its signed file_url); nothing is copied to the device. A series
 // is one row that opens on its downloaded episodes; Back closes it first.
 
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {View} from 'react-native';
 import {PopIn} from '../components/Motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
+import {IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {downloadSubtitle, formatBytes, isCancellable} from '../downloads/format';
@@ -21,6 +22,50 @@ import {Note, Page, Row, SectionHeader} from './ui';
 import {Spinner} from '../components/Spinner';
 
 const REFRESH_MS = 5000;
+
+/** What a row does when pressed. Same identities on every render (see below). */
+interface ListRowApi {
+  /** The download `id` opens its dialog; `land` is the key focus comes back to. */
+  open: (id: string, land: string) => void;
+  /** A series' row opens its downloaded episodes. */
+  series: (land: string) => void;
+}
+
+/**
+ * One row of the list, memoized. The 5 s poll answers with brand new
+ * DownloadInfo objects, and an inline `onPress` per row would put every
+ * unchanged row back to work: a series of 300 episodes is ~100 ms of JS per
+ * tick. Only primitives go in, the row reads the live list through the api.
+ */
+const ListRow = memo(function ListRow({
+  id,
+  land,
+  icon,
+  label,
+  subtitle,
+  nav,
+  lands,
+  first,
+  api,
+}: {
+  id: string;
+  /** The key `closed` remembers, so Back from the dialog lands here. */
+  land: string;
+  icon: IconName;
+  label: string;
+  subtitle?: string;
+  /** A series' row (the chevron) opens its episodes instead of the dialog. */
+  nav?: boolean;
+  /** This row takes the focus: the first one, or the one the dialog closed on. */
+  lands: boolean;
+  first: React.RefObject<View | null>;
+  api: ListRowApi;
+}) {
+  const press = useCallback(() => (nav ? api.series(land) : api.open(id, land)), [nav, id, land, api]);
+  return (
+    <Row ref={lands ? first : undefined} icon={icon} label={label} subtitle={subtitle} nav={nav} onPress={press} />
+  );
+});
 
 function ActionDialog({
   info,
@@ -146,10 +191,35 @@ export function DownloadsPage({
     load();
   };
 
-  const list = data?.downloads ?? [];
-  const groups = groupDownloads(list);
+  // Stable identities: the poll's re-render must not rebuild the groups (and
+  // with them every row's props) when the answer did not change the list.
+  const list = useMemo(() => data?.downloads ?? [], [data]);
+  const groups = useMemo(() => groupDownloads(list), [list]);
   // Gone when its last episode was deleted: back to the list.
   const openSeries = series ? groups.find(g => g.key === series) ?? null : null;
+
+  // The poll replaces the list on every read: the rows are handed ids and read
+  // the live download from here, so the api keeps its identity across renders
+  // and memo(ListRow) skips the rows a tick did not change.
+  const dataRef = useRef<ListDownloadsResponse | null>(null);
+  dataRef.current = data;
+  const api = useMemo<ListRowApi>(
+    () => ({
+      open: (id: string, land: string) => {
+        const d = dataRef.current?.downloads.find(x => x.downloadId === id);
+        if (!d) {
+          return;
+        }
+        setClosed(land);
+        setOpen(d);
+      },
+      series: (land: string) => {
+        setSeries(land);
+        setRefocus(t => t + 1);
+      },
+    }),
+    [],
+  );
 
   // The dialog's listener keeps the last word: it is added after this one, and
   // re-adding this listener on a re-render would put it back on top, so Back
@@ -228,16 +298,16 @@ export function DownloadsPage({
             const lands =
               closed && openSeries.items.some(x => x.downloadId === closed) ? d.downloadId === closed : i === 0;
             return (
-              <Row
+              <ListRow
                 key={d.downloadId}
-                ref={lands ? first : undefined}
+                id={d.downloadId}
+                land={d.downloadId}
                 icon={d.status === 'completed' ? 'play' : 'arrowDown'}
                 label={episodeRowLabel(d)}
                 subtitle={downloadSubtitle(d)}
-                onPress={() => {
-                  setClosed(d.downloadId);
-                  setOpen(d);
-                }}
+                lands={lands}
+                first={first}
+                api={api}
               />
             );
           })
@@ -249,17 +319,17 @@ export function DownloadsPage({
               if (!g.isSeries) {
                 const d = g.items[0];
                 return (
-                  <Row
+                  <ListRow
                     key={g.key}
-                    ref={lands ? first : undefined}
+                    id={d.downloadId}
+                    // Remembered so closing the dialog lands focus here back.
+                    land={g.key}
                     icon={d.status === 'completed' ? 'play' : 'arrowDown'}
                     label={d.title}
                     subtitle={downloadSubtitle(d)}
-                    onPress={() => {
-                      // Remembered so closing the dialog lands focus here back.
-                      setClosed(g.key);
-                      setOpen(d);
-                    }}
+                    lands={lands}
+                    first={first}
+                    api={api}
                   />
                 );
               }
@@ -272,17 +342,17 @@ export function DownloadsPage({
                 .filter(Boolean)
                 .join(' · ');
               return (
-                <Row
+                <ListRow
                   key={g.key}
-                  ref={lands ? first : undefined}
+                  id={g.key}
+                  land={g.key}
                   icon="folder"
                   label={g.title}
                   subtitle={sub}
                   nav
-                  onPress={() => {
-                    setSeries(g.key);
-                    setRefocus(t => t + 1);
-                  }}
+                  lands={lands}
+                  first={first}
+                  api={api}
                 />
               );
             })}

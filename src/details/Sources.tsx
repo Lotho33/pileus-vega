@@ -146,16 +146,17 @@ export const ActionChip = forwardRef<
  * "Scarica", or "Scaricato" for a title already downloaded or on its way
  * (still focusable, not offered again — watch_button.dart's _DownloadChip).
  */
-export const DownloadChip = forwardRef<View, {s: number; pluginId: string; mediaId: string; onPress: () => void}>(
-  function DownloadChip({s, pluginId, mediaId, onPress}, ref) {
-    const done = useDownloaded(pluginId, mediaId);
-    return done ? (
-      <ActionChip ref={ref} s={s} icon="check" label="Scaricato" onPress={() => {}} />
-    ) : (
-      <ActionChip ref={ref} s={s} icon="arrowDown" label="Scarica" onPress={onPress} />
-    );
-  },
-);
+export const DownloadChip = forwardRef<
+  View,
+  {s: number; pluginId: string; mediaId: string; onPress: () => void; covered?: boolean}
+>(function DownloadChip({s, pluginId, mediaId, onPress, covered = false}, ref) {
+  const done = useDownloaded(pluginId, mediaId, covered);
+  return done ? (
+    <ActionChip ref={ref} s={s} icon="check" label="Scaricato" onPress={() => {}} />
+  ) : (
+    <ActionChip ref={ref} s={s} icon="arrowDown" label="Scarica" onPress={onPress} />
+  );
+});
 
 /**
  * The buttons for `state`. `focus` moves focus to the first one once they

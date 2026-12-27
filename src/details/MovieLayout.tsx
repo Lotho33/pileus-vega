@@ -224,6 +224,7 @@ export function MovieLayout({
                     s={s}
                     pluginId={pluginId}
                     mediaId={item.id}
+                    covered={covered}
                     onPress={() => setDownload(true)}
                   />
                 ) : undefined

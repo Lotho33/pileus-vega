@@ -45,6 +45,7 @@ export function EpisodeScreen({
   cw,
   refocus,
   canDownload,
+  covered = false,
   onBack,
   onPlay,
 }: {
@@ -58,6 +59,8 @@ export function EpisodeScreen({
   cw: ContinueWatchingItem[];
   refocus: number;
   canDownload: boolean;
+  /** The player is open on top: the download chip stops polling behind it. */
+  covered?: boolean;
   onBack: () => void;
   onPlay: (req: PlayRequest) => void;
 }) {
@@ -260,6 +263,7 @@ export function EpisodeScreen({
                       s={s}
                       pluginId={pluginId}
                       mediaId={mediaId}
+                      covered={covered}
                       onPress={() => setDownload(true)}
                     />
                   ) : undefined

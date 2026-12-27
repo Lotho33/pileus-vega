@@ -162,6 +162,7 @@ export function DetailsScreen({
         cw={cw}
         refocus={refocus}
         canDownload={canDownload}
+        covered={layoutCovered}
         onBack={back}
         onPlay={onPlay}
       />

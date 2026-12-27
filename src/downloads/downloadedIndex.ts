@@ -72,22 +72,31 @@ export const downloadedIndex = {
   },
 };
 
-/** Whether this title is already downloaded (or on its way); refreshes the index on mount and every TTL. */
-export function useDownloaded(pluginId: string, mediaId: string): boolean {
+/**
+ * Whether this title is already downloaded (or on its way); refreshes the
+ * index on mount and every TTL. `covered` (the player is open on top) stops
+ * the poll for the whole playback, and the effect re-reads when it clears.
+ */
+export function useDownloaded(pluginId: string, mediaId: string, covered = false): boolean {
   const [done, setDone] = useState(() => downloadedIndex.has(pluginId, mediaId));
   useEffect(() => {
     const update = () => setDone(downloadedIndex.has(pluginId, mediaId));
     const off = downloadedIndex.subscribe(update);
     update();
     downloadedIndex.refresh();
-    // This page stays mounted under Settings (where a download can be
-    // deleted, or lost to the server's quota): re-read the list on the TTL
-    // instead of only at mount, or "Scaricato" outlives the download.
+    // This page stays mounted under Settings and under the player (where a
+    // download can be deleted, or lost to the server's quota): re-read the
+    // list on the TTL instead of only at mount, or "Scaricato" outlives the
+    // download. Covered, that poll is an hour of ListDownloads behind a
+    // screen nobody is looking at, so it waits for the player to close.
+    if (covered) {
+      return () => off();
+    }
     const t = setInterval(() => downloadedIndex.refresh(), TTL_MS);
     return () => {
       off();
       clearInterval(t);
     };
-  }, [pluginId, mediaId]);
+  }, [pluginId, mediaId, covered]);
   return done;
 }
