@@ -22,7 +22,7 @@ export function audioCard(pluginId: string, i: CatalogItem): CardModel {
 }
 
 /**
- * The server's first, unless it is Opus and this TV has none: servers up to
+ * The server's first, unless it is Opus and this TV doesn't declare it: servers up to
  * 2.1.5 list the formats without telling the plugin what the device plays.
  */
 export function pickAudio(sources: StreamSource[]): StreamSource | undefined {

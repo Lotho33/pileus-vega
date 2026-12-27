@@ -27,8 +27,8 @@ export function videoCapsHeader(): string | undefined {
   return header;
 }
 
-/** False only when the device listed its audio codecs and `codec` isn't one. */
-export const playsAudio = (codec: string): boolean => !audio?.length || audio.includes(codec);
+/** Only what the device declared: unknown counts as no. */
+export const playsAudio = (codec: string): boolean => !!audio?.includes(codec);
 
 export function setVideoCaps(c: VideoCaps | undefined): void {
   header = c ? formatVideoCaps(c) : undefined;

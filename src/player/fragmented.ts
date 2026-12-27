@@ -1,6 +1,7 @@
 // A song in AAC arrives as a fragmented MP4 (one `moof` every ten seconds,
 // indexed by a `sidx`). Samsung's players read such a file as plain MP4 and
-// stop at the end of the first fragment: "10.02 s", then silence. Through MSE
+// stop at the end of the first fragment ("10.02 s", then silence); Vega's
+// stays on the spinner. Through MSE
 // the same bytes play whole, so the file gets a one-track DASH manifest that
 // points Shaka at its own index.
 

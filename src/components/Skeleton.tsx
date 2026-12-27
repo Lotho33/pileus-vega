@@ -81,10 +81,19 @@ function stopPulse() {
  * row's skeleton used Continue Watching's cards, wider and taller than its
  * three-across ones.
  */
-export function RowSkeleton({L: home, variant = 'poster'}: {L: HomeLayout; variant?: 'poster' | 'landscape' | 'live'}) {
+export function RowSkeleton({
+  L: home,
+  variant = 'poster',
+  square = false,
+}: {
+  L: HomeLayout;
+  variant?: 'poster' | 'landscape' | 'live';
+  /** Music covers: a poster's height reached into the next row's title. */
+  square?: boolean;
+}) {
   const L = homeRowLayout(home, variant);
   const w = Math.round(variant === 'live' ? L.liveW : variant === 'landscape' ? L.landscapeW : L.posterW);
-  const h = Math.round(variant === 'live' ? L.liveH : L.posterH);
+  const h = square ? w : Math.round(variant === 'live' ? L.liveH : L.posterH);
   const gap = Math.round(L.gap);
   const n = Math.max(1, Math.ceil((L.W - L.hPad) / (w + gap)));
   return (

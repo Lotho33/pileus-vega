@@ -81,6 +81,7 @@ afterEach(() => {
 beforeEach(() => {
   mockCat.mockReset();
   mockUpdate.mockReset();
+  setVideoCaps({hdr: false, hevc: true, maxHeight: 1080, audio: ['opus', 'aac']});
   mockStreams.mockReset().mockImplementation(async (_p: string, id: string) => opus(id));
   mockKeys.clear();
   Object.keys(mockRows).forEach(k => delete mockRows[k]);
@@ -102,9 +103,10 @@ test('a song starts on the server\'s first format, the songs around it queued', 
 test('a TV without Opus gets the other format, for the next songs too', async () => {
   setVideoCaps({hdr: false, hevc: true, maxHeight: 1080, audio: ['aac', 'mp3']});
   const r = await audioRequest('yt', song('1'), [song('1'), song('2')]);
-  setVideoCaps(undefined);
   expect(r.streamId).toBe('1:aac');
   expect((await requestForEpisode(r, (await stepEpisode('yt', r.nav!, 1))!)).streamId).toBe('2:aac');
+  setVideoCaps(undefined);
+  expect((await audioRequest('yt', song('1'), [song('1')])).streamId).toBe('1:aac');
 });
 
 test('no source: said, not a silent nothing', async () => {

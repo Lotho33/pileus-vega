@@ -12,7 +12,7 @@ import type {IMediaControlHandlerAsync, ITimeValue} from '@amazon-devices/kepler
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {loadDevicePrefs} from '../core/devicePrefs';
 import {FamilyCriteria} from './adaptationSet';
-import {DASH_TYPE, isManifestUri} from './fragmented';
+import {DASH_TYPE, fragmentedAudio, isManifestUri} from './fragmented';
 import {abrRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
 import {loadShaka} from './shakaSetup';
 import {CueStore} from './subtitles';
@@ -205,6 +205,13 @@ export class PlayerEngine {
     }
     this.lastError = '';
     this.stopUpstream();
+    // Set as a plain src, Vega's player never starts such a song.
+    if (!isHlsUrl(url) && !isManifestUri(url)) {
+      url = (await fragmentedAudio(url, opts.headers)) ?? url;
+      if (this.video !== v) {
+        return; // closed meanwhile
+      }
+    }
     const manifest = isManifestUri(url);
     if (manifest || isHlsUrl(url)) {
       const shaka = loadShaka();

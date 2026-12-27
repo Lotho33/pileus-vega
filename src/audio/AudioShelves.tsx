@@ -190,7 +190,7 @@ export function AudioShelves({
                     loadMore={s.loadMore}
                   />
                 ) : (
-                  <RowSkeleton L={home} />
+                  <RowSkeleton L={home} square />
                 )}
               </>
             )}
