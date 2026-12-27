@@ -374,6 +374,10 @@ export function PlayerScreen({
   const lastPos = useRef(-1);
   const lastProgressAt = useRef(0);
   const stallStrikes = useRef(0);
+  // The stream the engine currently holds open: the engine outlives a failed
+  // episode switch, so its position only belongs to the request it was opened
+  // for (retryAt below).
+  const engineStream = useRef('');
   // Kept to hand them to a rebuilt engine ("Riavvia").
   const surfaceHandle = useRef<string | null>(null);
   // The poll waiting for the engine: it stops with the screen, not on the
@@ -601,7 +605,11 @@ export function PlayerScreen({
               clearTimeout(errorGrace.current);
             }
             errorGrace.current = setTimeout(() => {
-              if (alive.current && engine.current === e && lastProgressAt.current <= firedAt) {
+              // A paused picture cannot make progress, and the stall watchdog
+              // below counts paused time as progress: without the paused check
+              // its tick inside the grace window would always hide the error,
+              // leaving the screen with nothing to press.
+              if (alive.current && engine.current === e && (e.paused || lastProgressAt.current <= firedAt)) {
                 if (!failoverRef.current()) {
                   setPhase({kind: 'error', message});
                 }
@@ -649,6 +657,7 @@ export function PlayerScreen({
         if (!alive.current) {
           return;
         }
+        engineStream.current = r.streamId;
         engine.current.play();
         if (!r.isLive && !progressCleared.current) {
           markStarted(r, engine.current.duration)
@@ -686,6 +695,18 @@ export function PlayerScreen({
     setReq(next);
     start(next, false);
     return true;
+  };
+
+  // Where «Riprova» / «Guarda qui» pick up: the engine's own position, but
+  // only while the engine still holds this request's stream. After a switch
+  // whose load failed the engine is the outgoing episode's, and resuming that
+  // one's position in the new episode would start it in the middle.
+  const retryAt = () => {
+    const e = engine.current;
+    if (!e || engineStream.current !== reqRef.current.streamId) {
+      return reqRef.current.startAt;
+    }
+    return e.position || reqRef.current.startAt;
   };
 
   // Previous (-1) / next (+1) episode, across season boundaries, on the
@@ -809,6 +830,18 @@ export function PlayerScreen({
   useEffect(() => {
     if (phase.kind === 'playing' || phase.kind === 'error' || phase.kind === 'elsewhere') {
       switchingRef.current = false;
+    }
+  }, [phase.kind]);
+
+  // A playback that stopped has nothing left to set: the panel, the info and
+  // the "still watching" prompt go with it. Left open they stay mounted under
+  // the error dialog, and the panel's focus guide keeps trapping the D-pad —
+  // OK would act on a row the dialog covers instead of reaching «Riprova».
+  useEffect(() => {
+    if (phase.kind === 'error' || phase.kind === 'elsewhere') {
+      setPanel(null);
+      setInfo(null);
+      setAsking(false);
     }
   }, [phase.kind]);
 
@@ -2218,15 +2251,7 @@ export function PlayerScreen({
                     label="Guarda qui"
                     primary
                     hasTVPreferredFocus
-                    onPress={() =>
-                      start(
-                        {
-                          ...reqRef.current,
-                          startAt: engine.current?.position || reqRef.current.startAt,
-                        },
-                        true,
-                      )
-                    }
+                    onPress={() => start({...reqRef.current, startAt: retryAt()}, true)}
                   />
                 ) : (
                   <FocusButton
@@ -2235,13 +2260,7 @@ export function PlayerScreen({
                     hasTVPreferredFocus
                     onPress={() => {
                       setAttempt(a => a + 1);
-                      start(
-                        {
-                          ...reqRef.current,
-                          startAt: engine.current?.position || reqRef.current.startAt,
-                        },
-                        false,
-                      );
+                      start({...reqRef.current, startAt: retryAt()}, false);
                     }}
                   />
                 )}
