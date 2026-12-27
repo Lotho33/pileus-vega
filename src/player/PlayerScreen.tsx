@@ -51,6 +51,7 @@ import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
 import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
 import {fullCoverUrl, isAudioPlugin} from '../core/covers';
+import {nextRepeat, queueOrder, queueStep, REPEAT_LABELS, RepeatMode} from '../audio/queue';
 import {recentSongs} from '../audio/recentSongs';
 import {backdropSrc} from '../core/images';
 import {FadeIn, FocusTint, PopIn, Presence, useFocusScale} from '../components/Motion';
@@ -126,7 +127,7 @@ type Phase =
   | {kind: 'error'; message: string}
   | {kind: 'elsewhere'; message: string};
 
-type Panel = null | 'master' | 'audio' | 'video' | 'format' | 'speed' | 'text' | 'source';
+type Panel = null | 'master' | 'audio' | 'video' | 'format' | 'speed' | 'text' | 'source' | 'queue';
 
 interface PanelItem {
   key: string;
@@ -328,6 +329,10 @@ export function PlayerScreen({
   const [skipDismissed, setSkipDismissed] = useState<SkipInterval | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [switching, setSwitching] = useState(false);
+  // La coda dei brani (audio/queue.ts): «Casuale» e «Ripeti». Solo musica —
+  // un podcast ha un episodio solo e non ha coda.
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>('off');
 
   const engine = useRef<PlayerEngine | null>(null);
   const alive = useRef(true);
@@ -335,6 +340,18 @@ export function PlayerScreen({
   const playBtn = useRef<View>(null);
   const skipBtn = useRef<View>(null);
   const bannerBtn = useRef<View>(null);
+  const queueBtn = useRef<View>(null);
+  // Set when «Coda» closes with Indietro: the focus goes back to its button
+  // instead of the play/pause the overlay takes.
+  const backToQueue = useRef(false);
+  // The «Ripeti» mode, read where the state is not in scope: the engine's
+  // 'ended' handler is registered once per start().
+  const repeatRef = useRef(repeat);
+  repeatRef.current = repeat;
+  // A step in the songs' queue (+1 / −1); set below, once stepQueue exists.
+  const stepQueueRef = useRef<(delta: number) => boolean>(() => false);
+  // The same song from its start («Ripeti: brano», OK on the current row).
+  const replaySongRef = useRef<() => void>(() => {});
   const reqRef = useRef(req);
   reqRef.current = req;
   // Per episode: the end-of-episode CW update ran (no more saves), the
@@ -592,6 +609,26 @@ export function PlayerScreen({
             }, ERROR_GRACE_MS);
           });
           e.on('ended', () => {
+            if (isSong(reqRef.current)) {
+              // Un brano: «Ripeti: brano» lo ricomincia, altrimenti si passa
+              // al brano dopo nella coda (mischiata o no), e a coda finita
+              // senza «Ripeti» si esce come con un film.
+              if (repeatRef.current === 'track') {
+                replaySongRef.current();
+                return;
+              }
+              if (autoAdvanced.current) {
+                return;
+              }
+              autoAdvanced.current = true;
+              if (stepQueueRef.current(1)) {
+                return;
+              }
+              autoAdvanced.current = false;
+              flushProgress();
+              onExit();
+              return;
+            }
             if (hasNextEpisode(reqRef.current.nav)) {
               if (!autoAdvanced.current) {
                 autoAdvanced.current = true;
@@ -652,9 +689,10 @@ export function PlayerScreen({
   };
 
   // Previous (-1) / next (+1) episode, across season boundaries, on the
-  // source with the label playing now.
+  // source with the label playing now. `wanted` jumps straight to that song
+  // of the queue (see audio/queue.ts) instead of stepping by one.
   const goToEpisode = useCallback(
-    async (delta: number) => {
+    async (delta: number, wanted?: number) => {
       const cur = reqRef.current;
       if (switchingRef.current || !cur.nav) {
         return;
@@ -662,7 +700,7 @@ export function PlayerScreen({
       switchingRef.current = true;
       setSwitching(true);
       try {
-        const nav = await stepEpisode(cur.pluginId, cur.nav, cur.nav.index + delta);
+        const nav = await stepEpisode(cur.pluginId, cur.nav, wanted ?? cur.nav.index + delta);
         if (!nav || !alive.current) {
           switchingRef.current = false;
           return;
@@ -731,6 +769,39 @@ export function PlayerScreen({
   );
   const goToEpisodeRef = useRef(goToEpisode);
   goToEpisodeRef.current = goToEpisode;
+
+  // The songs in play order: «Casuale» mixes the ones still to come (the ones
+  // played, and the one playing, keep their place), «Ripeti» decides what
+  // happens at the ends. Rebuilt when the song or the switch changes.
+  const playOrder = useMemo(
+    () => (req.nav ? queueOrder(req.nav.episodes.length, req.nav.index, shuffle) : []),
+    [req.nav, shuffle],
+  );
+
+  // A step in the songs' queue, «Casuale» and «Ripeti» followed. True when
+  // there was a song to go to (false: nothing moved, e.g. the last one with
+  // «Ripeti: no»).
+  const stepQueue = useCallback(
+    (delta: number) => {
+      const cur = reqRef.current;
+      if (!cur.nav || !isSong(cur)) {
+        return false;
+      }
+      const wanted = queueStep(
+        queueOrder(cur.nav.episodes.length, cur.nav.index, shuffle),
+        cur.nav.index,
+        delta,
+        repeat,
+      );
+      if (wanted === null) {
+        return false;
+      }
+      goToEpisodeRef.current(delta, wanted);
+      return true;
+    },
+    [shuffle, repeat],
+  );
+  stepQueueRef.current = stepQueue;
 
   // The switch's guard goes down when the screen is no longer loading: the
   // new episode plays, or a load failed (start() reports that through the
@@ -990,6 +1061,32 @@ export function PlayerScreen({
     }, HIDE_AFTER_MS);
   }, []);
 
+  // The song from its start: «Ripeti: brano», and OK on the row playing now.
+  const replaySong = useCallback(() => {
+    autoAdvanced.current = false;
+    progressCleared.current = false;
+    setPosition(0);
+    engine.current?.seek(0);
+    engine.current?.play();
+    bumpOverlay();
+  }, [bumpOverlay]);
+  replaySongRef.current = replaySong;
+
+  // OK on a song of the «Coda» panel: the one playing restarts, another one
+  // takes the player.
+  const playFromQueue = useCallback(
+    (index: number) => {
+      setPanel(null);
+      bumpOverlay();
+      if (reqRef.current.nav?.index === index) {
+        replaySongRef.current();
+        return;
+      }
+      goToEpisodeRef.current(0, index);
+    },
+    [bumpOverlay],
+  );
+
   useEffect(() => {
     bumpOverlay();
     return () => {
@@ -999,10 +1096,13 @@ export function PlayerScreen({
     };
   }, [bumpOverlay]);
 
-  // Showing the overlay puts focus on play/pause.
+  // Showing the overlay puts focus on play/pause — or, coming back from the
+  // «Coda» panel, on its button.
   useEffect(() => {
     if (overlay && !panel && phase.kind === 'playing') {
-      return focusSoon(() => playBtn.current);
+      const back = backToQueue.current;
+      backToQueue.current = false;
+      return focusSoon(() => (back ? queueBtn.current : playBtn.current));
     }
   }, [overlay, panel, phase.kind]);
 
@@ -1076,12 +1176,27 @@ export function PlayerScreen({
     // session, and a press while the screen is resolving/opening would start a
     // second load on top of the one running (the switch's own guard is below).
     next: () => {
-      if (phase.kind === 'playing' && hasNextEpisode(reqRef.current.nav)) {
+      if (phase.kind !== 'playing') {
+        return;
+      }
+      // Un brano: il passo segue la coda («Casuale», «Ripeti»).
+      if (isSong(reqRef.current)) {
+        stepQueueRef.current(1);
+        return;
+      }
+      if (hasNextEpisode(reqRef.current.nav)) {
         goToEpisode(1);
       }
     },
     previous: () => {
-      if (phase.kind === 'playing' && hasPrevEpisode(reqRef.current.nav)) {
+      if (phase.kind !== 'playing') {
+        return;
+      }
+      if (isSong(reqRef.current)) {
+        stepQueueRef.current(-1);
+        return;
+      }
+      if (hasPrevEpisode(reqRef.current.nav)) {
         goToEpisode(-1);
       }
     },
@@ -1127,8 +1242,9 @@ export function PlayerScreen({
         subtitles: text.map(t => ({id: t.id, label: t.label, language: t.language})),
         audioId: audio.find(t => t.active)?.id ?? '',
         subtitleId: text.find(t => t.active)?.id ?? '',
-        hasNext: hasNextEpisode(r.nav),
-        hasPrev: hasPrevEpisode(r.nav),
+        // Un brano: il telefono segue la sua coda, non la lista dell'album.
+        hasNext: song ? queueStep(playOrder, r.nav?.index ?? -1, 1, repeat) !== null : hasNextEpisode(r.nav),
+        hasPrev: song ? queueStep(playOrder, r.nav?.index ?? -1, -1, repeat) !== null : hasPrevEpisode(r.nav),
         error: phase.kind === 'error' || phase.kind === 'elsewhere' ? phase.message : '',
         // The skip prompt as the screen shows it (see the skip PromptButton).
         skipLabel: showSkip && skip ? (outroToNext ? 'Prossimo episodio' : SKIP_LABELS[skip.type]) : '',
@@ -1208,8 +1324,10 @@ export function PlayerScreen({
   // ending, with an episode after this one, it jumps there instead.
   const skip = phase.kind === 'playing' && !req.isLive && !switching ? activeSkip(skips, position) : null;
   const showSkipButton = !!skip && skip !== skipDismissed;
-  const hasNext = hasNextEpisode(req.nav);
-  const hasPrev = hasPrevEpisode(req.nav);
+  // Un brano: ⏮/⏭ e la fine seguono la coda («Casuale», «Ripeti»).
+  const nowPlaying = req.nav?.index ?? -1;
+  const hasNext = song ? queueStep(playOrder, nowPlaying, 1, repeat) !== null : hasNextEpisode(req.nav);
+  const hasPrev = song ? queueStep(playOrder, nowPlaying, -1, repeat) !== null : hasPrevEpisode(req.nav);
   const outroToNext = showSkipButton && skip.type === 'ed' && hasNext;
   const endLogic =
     phase.kind === 'playing' && !req.isLive && hasNext && !switching && duration > MIN_DURATION_FOR_END_LOGIC_SEC;
@@ -1247,7 +1365,18 @@ export function PlayerScreen({
   useEffect(() => {
     if (advance && !transitioning.current && !autoAdvanced.current) {
       autoAdvanced.current = true;
-      if (stillWatching.current.shouldAsk && !song) {
+      if (song) {
+        // «Ripeti: brano» ricomincia lo stesso brano; altrimenti si passa al
+        // brano dopo nella coda.
+        if (repeat === 'track') {
+          autoAdvanced.current = false;
+          replaySongRef.current();
+          return;
+        }
+        stepQueueRef.current(1);
+        return;
+      }
+      if (stillWatching.current.shouldAsk) {
         engine.current?.pause();
         setAsking(true);
       } else {
@@ -1255,7 +1384,7 @@ export function PlayerScreen({
         goToEpisode(1);
       }
     }
-  }, [advance, goToEpisode, song]);
+  }, [advance, goToEpisode, song, repeat]);
 
   // Held ←/→ with the overlay hidden: preview the target, seek on release.
   // A held ←/→: where it will land (`target`, shown as the preview), how
@@ -1407,6 +1536,11 @@ export function PlayerScreen({
         onExit();
       } else if (info) {
         setInfo(null);
+        bumpOverlay();
+      } else if (panel === 'queue') {
+        // Indietro sulla «Coda»: la chiude e rimette il fuoco sul pulsante.
+        backToQueue.current = true;
+        setPanel(null);
         bumpOverlay();
       } else if (panel && panel !== 'master') {
         setPanel('master');
@@ -1672,6 +1806,17 @@ export function PlayerScreen({
         done();
       },
     }));
+  } else if (panel === 'queue' && req.nav) {
+    // I brani in coda, in ordine di riproduzione: quello in corso è
+    // evidenziato e ci sopra va il fuoco (prima riga selezionata).
+    const nav = req.nav;
+    panelTitle = 'Coda';
+    panelItems = playOrder.map(i => ({
+      key: `q${i}`,
+      label: nav.episodes[i].title,
+      active: i === nav.index,
+      onPress: () => playFromQueue(i),
+    }));
   }
   const selectable = panelItems.filter(i => !i.heading);
   const firstKey = (selectable.find(i => i.active) ?? selectable[0])?.key;
@@ -1849,7 +1994,11 @@ export function PlayerScreen({
               )}
               <View style={styles.controls}>
                 {hasPrev ? (
-                  <ControlButton icon="skipPrevious" onPress={() => goToEpisode(-1)} onFocus={bumpOverlay} />
+                  <ControlButton
+                    icon="skipPrevious"
+                    onPress={() => (song ? stepQueue(-1) : goToEpisode(-1))}
+                    onFocus={bumpOverlay}
+                  />
                 ) : null}
                 {!req.isLive ? (
                   <ControlButton label="−10" onPress={() => seekBy(-SEEK_STEP)} onFocus={bumpOverlay} />
@@ -1866,10 +2015,38 @@ export function PlayerScreen({
                   <ControlButton label="+10" onPress={() => seekBy(SEEK_STEP)} onFocus={bumpOverlay} />
                 ) : null}
                 {hasNext ? (
-                  <ControlButton icon="skipNext" onPress={() => goToEpisode(1)} onFocus={bumpOverlay} />
+                  <ControlButton
+                    icon="skipNext"
+                    onPress={() => (song ? stepQueue(1) : goToEpisode(1))}
+                    onFocus={bumpOverlay}
+                  />
                 ) : null}
                 {switching ? <Spinner color={colors.textHigh} /> : null}
                 <View style={styles.spacer} />
+                {/* Solo la musica ha una coda (audio/queue.ts). */}
+                {song ? (
+                  <ControlButton
+                    ref={queueBtn}
+                    icon="playlist"
+                    label="Coda"
+                    onPress={() => setPanel('queue')}
+                    onFocus={bumpOverlay}
+                  />
+                ) : null}
+                {song ? (
+                  <ControlButton
+                    label={shuffle ? 'Casuale: sì' : 'Casuale: no'}
+                    onPress={() => setShuffle(s => !s)}
+                    onFocus={bumpOverlay}
+                  />
+                ) : null}
+                {song ? (
+                  <ControlButton
+                    label={REPEAT_LABELS[repeat]}
+                    onPress={() => setRepeat(nextRepeat(repeat))}
+                    onFocus={bumpOverlay}
+                  />
+                ) : null}
                 {req.isLive ? (
                   <ControlButton
                     icon={muted ? 'volumeOff' : 'volumeUp'}
