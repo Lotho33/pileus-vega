@@ -17,6 +17,8 @@ export interface EpisodeEntry {
   seasonNumber: number;
   /** "Filler" / "Riassunto" (episodeKindLabel), absent when not known. */
   kind?: string;
+  /** Songs: who sings it. */
+  artist?: string;
 }
 
 /** Where an episode sits: its season's list, and the series' seasons. */
@@ -137,6 +139,7 @@ export async function requestForEpisode(
     streamId: src.id,
     sourceLabel: src.label,
     title: episodeTitle(ep, cur.showTitle),
+    artist: ep.artist,
     poster: ep.thumb || nav.seriesPoster || cur.poster,
     seasonNumber: ep.seasonNumber || cur.seasonNumber,
     episodeNumber: ep.episodeNumber,

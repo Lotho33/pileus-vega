@@ -51,6 +51,7 @@ import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
 import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
 import {fullCoverUrl, isAudioPlugin} from '../core/covers';
+import {recentSongs} from '../audio/recentSongs';
 import {backdropSrc} from '../core/images';
 import {FadeIn, FocusTint, PopIn, Presence, useFocusScale} from '../components/Motion';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
@@ -82,7 +83,15 @@ import {
   stepEpisode,
   streamIdForNext,
 } from './episodes';
-import {classifyResolveError, fmtClock, markStarted, PlayRequest, resolveWithRetry, saveProgress} from './session';
+import {
+  classifyResolveError,
+  fmtClock,
+  isSong,
+  markStarted,
+  PlayRequest,
+  resolveWithRetry,
+  saveProgress,
+} from './session';
 import {PLAYBACK_SPEEDS, playbackSpeedLabel} from './speed';
 import {getViewMode, setViewMode, surfaceBox, ViewMode, VIEW_MODES} from './viewMode';
 import {LiveFailover} from './liveFailover';
@@ -305,6 +314,7 @@ export function PlayerScreen({
   const [videoSize, setVideoSize] = useState({w: 0, h: 0});
   const {width: W, height: H} = useWindowDimensions();
   const listen = !!req.listen || isAudioPlugin(req.pluginId);
+  const song = isSong(req);
   const coverSize = Math.round(H * 0.5);
   const {profile, session} = useAuth();
   const prefsJson = profile?.preferencesJson ?? '';
@@ -818,6 +828,7 @@ export function PlayerScreen({
   useEffect(() => {
     if (
       req.isLive ||
+      song ||
       phase.kind !== 'playing' ||
       transitioning.current ||
       progressCleared.current ||
@@ -863,7 +874,8 @@ export function PlayerScreen({
         .catch(() => {});
     } else if (!next && frac >= CW_DROP) {
       progressCleared.current = true;
-      if (isEpisodeOfSeries(req.parentId, req.streamId)) {
+      // A podcast episode heard to the end just goes: the next one is a choice.
+      if (!listen && isEpisodeOfSeries(req.parentId, req.streamId)) {
         advanceContinueWatching({
           pluginId: req.pluginId,
           seriesId: req.parentId,
@@ -885,7 +897,18 @@ export function PlayerScreen({
         deleteProgress(req.pluginId, req.streamId);
       }
     }
-  }, [position, duration, phase.kind, req, prefetcher]);
+  }, [position, duration, phase.kind, req, prefetcher, listen, song]);
+
+  // "Ascoltati di recente" in the music home.
+  useEffect(() => {
+    if (song && phase.kind === 'playing') {
+      const r = reqRef.current;
+      const e = r.nav?.episodes[r.nav.index];
+      if (e) {
+        recentSongs.add(r.pluginId, {id: e.id, title: r.title, artist: r.artist ?? '', cover: r.poster});
+      }
+    }
+  }, [song, phase.kind, req.streamId]);
 
   // Resolve the next episode of the season in the background past 80%.
   useEffect(() => {
@@ -1190,7 +1213,7 @@ export function PlayerScreen({
   const outroToNext = showSkipButton && skip.type === 'ed' && hasNext;
   const endLogic =
     phase.kind === 'playing' && !req.isLive && hasNext && !switching && duration > MIN_DURATION_FOR_END_LOGIC_SEC;
-  const tick = endLogic ? nextEpisodeTick(position, duration, skips, bannerDismissed) : null;
+  const tick = endLogic ? nextEpisodeTick(position, duration, skips, bannerDismissed || song) : null;
   const bannerSecs = tick?.bannerSecs ?? null;
   const showBanner = bannerSecs !== null && !asking;
   // The countdown already offers "Vai subito": no second button on the ending.
@@ -1224,7 +1247,7 @@ export function PlayerScreen({
   useEffect(() => {
     if (advance && !transitioning.current && !autoAdvanced.current) {
       autoAdvanced.current = true;
-      if (stillWatching.current.shouldAsk) {
+      if (stillWatching.current.shouldAsk && !song) {
         engine.current?.pause();
         setAsking(true);
       } else {
@@ -1232,7 +1255,7 @@ export function PlayerScreen({
         goToEpisode(1);
       }
     }
-  }, [advance, goToEpisode]);
+  }, [advance, goToEpisode, song]);
 
   // Held ←/→ with the overlay hidden: preview the target, seek on release.
   // A held ←/→: where it will land (`target`, shown as the preview), how
@@ -1452,11 +1475,15 @@ export function PlayerScreen({
 
   const shownPos = preview ?? position;
   const progress = duration > 0 ? Math.min(1, shownPos / duration) : 0;
-  const heading = req.showTitle || req.title;
-  const sub = req.showTitle
+  const heading = (!song && req.showTitle) || req.title;
+  const sub = song
+    ? req.artist || req.showTitle
+    : req.showTitle
     ? [episodeBadge(req.seasonNumber, req.episodeNumber, numberingOf(req.pluginId, req.parentId)), req.title]
         .filter(Boolean)
         .join('  ·  ')
+    : listen
+    ? ''
     : req.sourceLabel;
 
   // "Disponibile solo in inglese" while it loads (languageNotice): a version
@@ -1472,7 +1499,8 @@ export function PlayerScreen({
 
   // For VOD the item's sources are its languages: they live under Audio,
   // together with the stream's own audio tracks when it has several.
-  const languages = !req.isLive && req.sources.length > 1 ? req.sources : [];
+  // Of something to listen to they are file formats: nothing to choose.
+  const languages = !req.isLive && !listen && req.sources.length > 1 ? req.sources : [];
   const activeAudio = audio.find(t => t.active);
   const activeText = text.find(t => t.active);
   const activeVideo = video.find(t => t.active);

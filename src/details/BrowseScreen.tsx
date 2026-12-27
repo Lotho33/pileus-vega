@@ -16,7 +16,8 @@ import {Icon} from '../components/Icon';
 import {browseAll} from '../core/browseAll';
 import {ShortCache} from '../core/shortCache';
 import {episodeKindLabel} from '../core/episodeKind';
-import {isAudioType} from '../core/covers';
+import {AudioFolder} from '../audio/AudioFolder';
+import {isAudioPlugin, isAudioType} from '../core/covers';
 import {focusSoon} from '../core/focus';
 import {CatalogItem} from '../gen/media';
 import type {HomeLayout} from '../home/layout';
@@ -104,7 +105,8 @@ export function BrowseScreen({
   L: HomeLayout;
   onBack: () => void;
   /** Another page on top: a folder, an episode page or a live popup. */
-  onOpen: (card: CardModel) => void;
+  /** `among`: the songs it plays with, for something to listen to. */
+  onOpen: (card: CardModel, among?: CatalogItem[]) => void;
   onPlay: (req: PlayRequest) => void;
 }) {
   const {W, H} = L;
@@ -173,7 +175,8 @@ export function BrowseScreen({
 
   const hPad = W * H_PAD;
   const vPad = H * V_PAD;
-  const episodes = !!items && isEpisodeList(items);
+  const audio = !!items?.length && (isAudioPlugin(pluginId) || isAudioType(items[0].mediaType));
+  const episodes = !!items && !audio && isEpisodeList(items);
 
   const open = (item: CatalogItem, index: number) => {
     lastFocus.set(key, index);
@@ -207,7 +210,6 @@ export function BrowseScreen({
           title: item.title,
           showTitle: episodes ? title : '',
           poster: item.posterUrl,
-          listen: isAudioType(item.mediaType),
           plot: item.extra?.plot ?? '',
           genres: genresOf(item),
           rating: item.rating,
@@ -226,8 +228,8 @@ export function BrowseScreen({
   // back to work (catalogCard for each item, posterSrc for each card mounted)
   // on a re-render of the page behind the player, where nothing changed.
   const gridCards = useMemo(
-    () => (items && !isEpisodeList(items) ? items.map(it => catalogCard(pluginId, it, 'poster')) : []),
-    [items, pluginId],
+    () => (items && !audio && !isEpisodeList(items) ? items.map(it => catalogCard(pluginId, it, 'poster')) : []),
+    [items, pluginId, audio],
   );
 
   // Keep the focused line about a third of the way down.
@@ -280,6 +282,19 @@ export function BrowseScreen({
           <FocusButton label="Indietro" onPress={onBack} hasTVPreferredFocus />
         </View>
       </View>
+    );
+  } else if (audio) {
+    body = (
+      <AudioFolder
+        pluginId={pluginId}
+        items={items}
+        L={L}
+        height={H - vPad - px(64) - H * 0.014}
+        refocus={refocus}
+        startAt={startAt}
+        onFocusItem={i => lastFocus.set(key, i)}
+        onOpen={onOpen}
+      />
     );
   } else if (episodes) {
     body = (

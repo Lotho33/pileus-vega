@@ -279,10 +279,18 @@ export const PosterCard = memo(
               {fontSize: p.captionFs, lineHeight: p.captionFs * 1.3},
               (p.lit ?? focused) && styles.caption2On,
             ]}
-            numberOfLines={2}
+            numberOfLines={p.card.by ? 1 : 2}
             ellipsizeMode="tail">
             {p.card.title}
           </Text>
+          {p.card.by ? (
+            <Text
+              style={[styles.caption2, styles.caption2By, {fontSize: p.captionFs * 0.86, lineHeight: p.captionFs * 1.3}]}
+              numberOfLines={1}
+              ellipsizeMode="tail">
+              {p.card.by}
+            </Text>
+          ) : null}
         </View>
       </View>
     );
@@ -482,6 +490,7 @@ const styles = scaledStyles({
   ring: {...StyleSheet.absoluteFillObject, borderRadius: 20, borderWidth: 6, borderColor: colors.primary},
   caption2Box: {marginTop: 8, overflow: 'hidden'},
   caption2: {color: colors.textMid, fontWeight: '500', textAlign: 'center'},
+  caption2By: {color: colors.textLow},
   caption2On: {color: colors.textHigh},
   // _PosterFallback: 12 type, 8 padding (×2).
   placeholder: {alignItems: 'center', justifyContent: 'center', padding: 16},

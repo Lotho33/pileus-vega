@@ -111,7 +111,7 @@ function FailedRow({active, onRetry}: {active: boolean; onRetry: () => void}) {
 }
 
 /** "Nessun contenuto": the page's only focus point while it's shown. */
-function EmptyPage({active, onRetry}: {active: boolean; onRetry: () => void}) {
+export function EmptyPage({active, onRetry}: {active: boolean; onRetry: () => void}) {
   const ref = useRef<View>(null);
   useEffect(() => (active ? focusSoon(() => ref.current) : undefined), [active]);
   return (

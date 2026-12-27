@@ -24,8 +24,11 @@ import {mycelium} from '../core/api';
 import {deleteProgress, fetchContinueWatching} from '../core/cwOffline';
 import {canSave, myList, myListItemFrom, myListMessage, useMyList} from '../core/myList';
 import {applyCatalogPrefs, applyPluginPrefs, isPluginReady, parsePluginPrefs} from '../core/prefs';
-import type {CatalogDef, ContinueWatchingItem, PluginInfo} from '../gen/media';
+import type {CatalogDef, CatalogItem, ContinueWatchingItem, PluginInfo} from '../gen/media';
 import {useHomeLayout} from '../home/layout';
+import {AudioHome} from '../audio/AudioHome';
+import {audioRequest} from '../audio/request';
+import {isAudioPlugin, isAudioType} from '../core/covers';
 import {CalendarScreen} from '../home/CalendarScreen';
 import {MyListScreen} from '../home/MyListScreen';
 import {PluginHome} from '../home/PluginHome';
@@ -277,7 +280,10 @@ export function HomeScreen() {
 
   // openCatalogItem in pileus-player: live events get their own popup, a
   // Continue Watching card resumes, everything else opens its details.
-  const openItem = useCallback((card: CardModel) => {
+  // Something to listen to plays at once, with no page and no format to pick
+  // (tv_audio_pages.dart openTvAudio). Only the last one asked for starts.
+  const audioAsk = useRef(0);
+  const openItem = useCallback((card: CardModel, among?: CatalogItem[]) => {
     if (card.open.cw) {
       setPlayer(requestFromCw(card.open.cw));
       return;
@@ -285,6 +291,19 @@ export function HomeScreen() {
     // A live folder (a channel list) browses like any folder.
     if (card.open.mediaType === 'live' && card.open.item && !card.open.isDir) {
       setLive(card.open);
+      return;
+    }
+    const it = card.open.item;
+    if (it?.isDir && isAudioType(it.mediaType)) {
+      // Its contents right away: an artist or a genre has no details to ask for.
+      setStack(st => [...st, {...card.open, view: 'browse'}]);
+      return;
+    }
+    if (it && isAudioType(it.mediaType)) {
+      const ask = ++audioAsk.current;
+      audioRequest(card.open.pluginId, it, among, cwRef.current)
+        .then(r => ask === audioAsk.current && setPlayer(r))
+        .catch(e => ask === audioAsk.current && setToast(`Impossibile avviare la riproduzione: ${errorText(e)}`));
       return;
     }
     setStack(st => [...st, card.open]);
@@ -724,10 +743,11 @@ export function HomeScreen() {
     return null;
   }
 
+  const Home = plugin && isAudioPlugin(plugin.pluginId) ? AudioHome : PluginHome;
   return (
     <View style={styles.root}>
       {ready ? (
-        <PluginHome
+        <Home
           key={plugin.pluginId}
           plugin={plugin}
           catalogs={pluginCatalogs}

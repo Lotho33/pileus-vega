@@ -293,7 +293,7 @@ export function myListCatalogItem(i: MyListItem): CatalogItem {
     rating: i.rating,
     logoUrl: i.logoUrl,
     logoMeta: i.logoMeta,
-    isDir: i.mediaType === 'series',
+    isDir: i.mediaType === 'series' || extra.is_dir === '1',
     badge: i.badge,
     extra,
   });

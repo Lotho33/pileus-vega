@@ -20,7 +20,7 @@ import {FocusButton} from '../components/FocusButton';
 import {mycelium} from '../core/api';
 import * as perf from '../core/perf';
 import {focusSoon} from '../core/focus';
-import type {ContinueWatchingItem, DetailsResponse} from '../gen/media';
+import type {CatalogItem, ContinueWatchingItem, DetailsResponse} from '../gen/media';
 import {useHomeLayout} from '../home/layout';
 import type {CardModel, OpenTarget} from '../home/model';
 import {emptyRequest, PlayRequest} from '../player/session';
@@ -64,7 +64,7 @@ export function DetailsScreen({
   onBack: () => void;
   onPlay: (req: PlayRequest) => void;
   /** Open another item (related titles, folder children) on top of this page. */
-  onOpen: (card: CardModel) => void;
+  onOpen: (card: CardModel, among?: CatalogItem[]) => void;
 }) {
   useEffect(() => perf.enterScreen('details'), []);
   const L = useHomeLayout();

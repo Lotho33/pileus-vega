@@ -62,6 +62,8 @@ export interface CardModel {
   square?: boolean;
   /** Second line under a landscape card's title (CW: "Serie · S2 · E5"). */
   overline: string;
+  /** Who is behind a square cover (the artist, the show), under its title. */
+  by?: string;
   /** 0..1, CW only. */
   progress: number;
   progressLabel: string;

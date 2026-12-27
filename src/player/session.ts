@@ -3,6 +3,7 @@
 
 import {mycelium} from '../core/api';
 import {updateProgress} from '../core/cwOffline';
+import {isMusicPlugin} from '../core/covers';
 import {GrpcError, GrpcStatus} from '../core/grpcWeb';
 import type {ContinueWatchingItem, ResolveResponse, StreamSource} from '../gen/media';
 import type {EpisodeNav} from './episodes';
@@ -27,6 +28,10 @@ export interface PlayRequest {
   backdrop?: string;
   /** Music or a podcast: its cover stays on screen, there is no picture to play. */
   listen?: boolean;
+  /** A song: `nav` is its queue, and it leaves no trace in Continue Watching. */
+  song?: boolean;
+  /** Who sings it, under the title. */
+  artist?: string;
   plot: string;
   genres: string[];
   rating: number;
@@ -98,6 +103,9 @@ export function requestFromCw(cw: ContinueWatchingItem): PlayRequest {
     startAt: cw.progressTime,
   });
 }
+
+/** A song (a phone's "Guarda su TV" doesn't say so: its plugin does). */
+export const isSong = (r: PlayRequest): boolean => !!r.song || (!r.isLive && isMusicPlugin(r.pluginId));
 
 export const RETRY_DELAYS_MS = [2000, 5000, 10000];
 
@@ -206,7 +214,7 @@ export const MIN_PROGRESS_SEC = 5;
  * Returns the device now playing instead, when the playback was taken over.
  */
 export async function saveProgress(req: PlayRequest, position: number, duration: number): Promise<string | null> {
-  if (req.isLive || position < MIN_PROGRESS_SEC || duration <= 0) {
+  if (req.isLive || isSong(req) || position < MIN_PROGRESS_SEC || duration <= 0) {
     return null;
   }
   const w = writeProgress(req, position, duration);
@@ -231,7 +239,7 @@ export function progressSettled(): Promise<unknown> {
  * write. Same return as saveProgress.
  */
 export async function markStarted(req: PlayRequest, duration: number): Promise<string | null> {
-  if (req.isLive) {
+  if (req.isLive || isSong(req)) {
     return null;
   }
   return writeProgress(req, req.startAt, duration > 0 ? duration : 0);
