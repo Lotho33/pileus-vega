@@ -80,17 +80,6 @@ export function holdCurve(dist: number, v: number, tail: number, head = 0, v0 = 
   return {ms: tHead + tLin + (2 * tl) / v, dist, v, v0: s0, head: hd, tHead, tLin, tail: tl};
 }
 
-/**
- * The way to go after one held step of `stride` px every `stepMs`, `dist` px
- * from there: at one speed, aiming a little further than the next step so a
- * late one finds it still moving; it brakes only if none comes.
- */
-export function stepCurve(dist: number, stride: number, stepMs: number, moving: boolean): HoldCurve {
-  const pace = stride / stepMs;
-  const v = Math.max(pace * 0.3, Math.min(pace * 1.15, dist / (1.3 * stepMs)));
-  return holdCurve(dist, v, stride * 0.3, moving ? 0 : stride * 0.15, moving ? v : 0);
-}
-
 /** The easing of a held glide: progress 0..1 → distance 0..1. */
 export function holdProgress(x: number, c: HoldCurve): number {
   if (c.dist <= 0 || x >= 1) {

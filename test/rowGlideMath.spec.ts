@@ -1,13 +1,4 @@
-import {
-  holdStepMs,
-  stepCurve,
-  brakeMs,
-  brakePlan,
-  holdCurve,
-  holdProgress,
-  holdSpeed,
-  stopCard,
-} from '../src/home/rowGlideMath';
+import {holdStepMs, brakeMs, brakePlan, holdCurve, holdProgress, holdSpeed, stopCard} from '../src/home/rowGlideMath';
 
 // Distance covered per 16 ms frame along a curve.
 const steps = (c: ReturnType<typeof holdCurve>) => {
@@ -101,31 +92,5 @@ describe('held steps', () => {
     expect(holdStepMs(120, 1920)).toBe(150);
     expect(holdStepMs(1500, 1920)).toBe(320);
     expect(holdStepMs(276 / 2, 960)).toBe(150);
-  });
-
-  test('one speed through the steps, a brake when none follows', () => {
-    const stride = 250;
-    const every = 200;
-    let left = 0;
-    const speeds: number[] = [];
-    for (let i = 0; i < 20; i++) {
-      left += stride;
-      const c = stepCurve(left, stride, every, i > 0);
-      for (let t = 0; t < every; t += 16) {
-        if (i > 4) {
-          speeds.push(holdSpeed(c, t));
-        }
-      }
-      left -= left * holdProgress(every / c.ms, c);
-    }
-    expect(Math.max(...speeds) / Math.min(...speeds)).toBeLessThan(1.1);
-    const last = stepCurve(left + stride, stride, every, true);
-    expect(holdSpeed(last, last.ms - 16)).toBeLessThan(holdSpeed(last, 0) * 0.35);
-    expect(holdProgress(1, last)).toBe(1);
-  });
-
-  test('left behind, it catches up without a leap', () => {
-    const c = stepCurve(900, 250, 200, true);
-    expect(holdSpeed(c, 100)).toBeLessThanOrEqual((250 / 200) * 1.15 + 1e-9);
   });
 });

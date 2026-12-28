@@ -12,10 +12,10 @@ import {focusSoon, useFocusGate} from '../core/focus';
 import {posterSrc} from '../core/images';
 import {MotionFeature, motionOn} from '../core/motion';
 import type {CatalogItem} from '../gen/media';
-import {holdProgress, stepCurve} from '../home/rowGlideMath';
 import {colors, px, scaledStyles} from '../theme';
 import {useAudio} from './controller';
 import {audioHistory} from './history';
+import {holding, Strip, useStrip} from './strip';
 import {AudioTrack, fmtDate, fmtLength, fmtTime, isArtist, itemSubtitle, mixedKinds} from './track';
 
 export type Dir = 'left' | 'right' | 'up' | 'down';
@@ -28,11 +28,8 @@ export const PLAYLIST_PREFIX = '#playlist:';
  *  through the songs, and across covers and rows as in the film rows. */
 const HOLD_STEP_MS = 110;
 const HOLD_CARD_MS = 150;
-/** The last arrow of the page: held, and how long since the step before. */
-const stepping = {held: false, ms: HOLD_CARD_MS, first: true};
 /** A row down: taller than a cover is wide. */
 const HOLD_ROW_MS = 210;
-const GLIDE_MS = 260;
 
 /** The page: takes the focus, and hands over arrows, OK and Back. */
 export function KeyPage({
@@ -81,6 +78,7 @@ export function KeyPage({
     }
     if (evt.eventKeyAction === 1) {
       down.current = '';
+      holding.release();
       return;
     }
     const held = down.current === dir;
@@ -88,14 +86,15 @@ export function KeyPage({
     // Rows are taller than covers are wide: the same speed both ways.
     const pace = !cards ? HOLD_STEP_MS : dir === 'up' || dir === 'down' ? HOLD_ROW_MS : HOLD_CARD_MS;
     const since = Date.now() - last.current;
+    if (held) {
+      holding.heard();
+    }
     if (gate() || (held && since < pace)) {
       return;
     }
     last.current = Date.now();
-    // The first repeat comes after the remote's own delay.
-    stepping.ms = held && since < pace * 2 ? since : pace;
-    stepping.first = held && !stepping.held;
-    stepping.held = held;
+    holding.step(held, since, pace);
+    holding.heard();
     onKey(dir, held);
   });
   const back = useKeplerBackHandler();
@@ -135,14 +134,8 @@ export function KeyPage({
   );
 }
 
-/** An offset that glides to `to`; with an arrow held down, at one speed
- *  through its steps of `stride` px (easing each of them, it went by jerks). */
-export function useGlide(
-  to: number,
-  ms = GLIDE_MS,
-  feature: MotionFeature = 'carouselGlide',
-  stride = 0,
-): Animated.Value {
+/** An offset that glides to `to` (what an arrow scrolls is a Strip). */
+export function useGlide(to: number, ms: number, feature: MotionFeature = 'carouselGlide'): Animated.Value {
   const v = useRef(new Animated.Value(to)).current;
   // Keeps JS up to date on where the native glide is, or a render in the
   // middle of it draws the row back at its start for a frame (Vega).
@@ -155,17 +148,15 @@ export function useGlide(
       v.setValue(to);
       return;
     }
-    const dist = Math.abs(to - (v as unknown as {_value: number})._value);
-    const c = stride && stepping.held && dist > 1 ? stepCurve(dist, stride, stepping.ms, !stepping.first) : null;
     const a = Animated.timing(v, {
       toValue: to,
-      duration: c ? c.ms : ms,
-      easing: c ? k => holdProgress(k, c) : Easing.out(Easing.cubic),
+      duration: ms,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     });
     a.start();
     return () => a.stop();
-  }, [to, v, ms, feature, stride]);
+  }, [to, v, ms, feature]);
   return v;
 }
 
@@ -367,13 +358,16 @@ export function useShelfCursor(shelves: Shelf[]) {
   };
 }
 
+/** Cards kept in view beyond the cursor. */
+const edgeMargin = (fit: number) => (fit > 2 ? 1 : 0);
+
 /** First card in view once the cursor is on `col`: the row stays still until
  *  the cursor is a card from its edge (pileus-player's edgeScrollFirst). */
 export function firstInView(first: number, col: number, fit: number, count: number): number {
   if (count <= fit) {
     return 0;
   }
-  const margin = fit > 2 ? 1 : 0;
+  const margin = edgeMargin(fit);
   const next = col < first + margin ? col - margin : col > first + fit - 1 - margin ? col - fit + 1 + margin : first;
   return Math.max(0, Math.min(next, count - fit));
 }
@@ -382,6 +376,20 @@ const COVER = px(224);
 const STRIDE = COVER + px(26);
 const ROW_H = px(384);
 const PAD = px(56);
+
+/** How many of `all` cards to draw: a row that comes in under a held arrow
+ *  is still off screen, and building it at once held the glide up. */
+function useBitByBit(all: number, whole: boolean): number {
+  const [n, setN] = useState(whole ? all : 0);
+  useEffect(() => {
+    if (n >= all) {
+      return;
+    }
+    const t = setTimeout(() => setN(n + 2), 30);
+    return () => clearTimeout(t);
+  }, [n, all]);
+  return n >= all ? Infinity : n;
+}
 
 export function Shelves({
   shelves,
@@ -397,36 +405,75 @@ export function Shelves({
 }) {
   // Two rows fit: the last ones stay together, with no void under them.
   const row = Math.max(0, Math.min(cursor.row, shelves.length - 2));
-  const y = useGlide(-row * ROW_H, GLIDE_MS, 'carouselGlide', ROW_H);
+  const y = useStrip({stride: ROW_H, lead: row, max: Math.max(0, shelves.length - 2)});
+  const size = useMemo(() => ({height: shelves.length * ROW_H}), [shelves.length]);
+  // The rows there from the start come whole, the later ones bit by bit.
+  const opened = useRef(false);
+  useEffect(() => {
+    opened.current = true;
+  }, []);
   return (
     <View style={styles.window}>
-      <Animated.View collapsable={false} style={{transform: [{translateY: y}]}}>
+      <Strip glide={y} vertical style={size}>
         {shelves.map((s, i) =>
           // The rows by the one on screen: no more pictures than needed.
           i < row - 1 || i > row + 2 ? null : (
             <View key={s.id} style={[styles.row, {top: i * ROW_H}]}>
-              <ShelfRow shelf={s} col={cursor.colOf(s)} active={active && i === cursor.row} width={width} />
+              <ShelfRow
+                shelf={s}
+                col={cursor.colOf(s)}
+                active={active && i === cursor.row}
+                width={width}
+                whole={!opened.current}
+              />
             </View>
           ),
         )}
-      </Animated.View>
+      </Strip>
     </View>
   );
 }
 
 const ShelfRow = memo(
-  function ShelfRow({shelf, col, active, width}: {shelf: Shelf; col: number; active: boolean; width: number}) {
+  function ShelfRow({
+    shelf,
+    col,
+    active,
+    width,
+    whole,
+  }: {
+    shelf: Shelf;
+    col: number;
+    active: boolean;
+    width: number;
+    whole: boolean;
+  }) {
     const fit = Math.max(1, Math.floor((width - PAD) / STRIDE));
     const first = useRef(0);
-    const lead = (first.current = firstInView(first.current, col, fit, shelf.items.length));
-    const x = useGlide(-lead * STRIDE, GLIDE_MS, 'carouselGlide', STRIDE);
+    const count = shelf.items.length;
+    const lead = (first.current = firstInView(first.current, col, fit, count));
+    const [, redraw] = useState(0);
+    const x = useStrip(
+      {
+        stride: STRIDE,
+        lead,
+        max: Math.max(0, count - fit),
+        view: {fit, margin: edgeMargin(fit), focus: col},
+      },
+      f => {
+        first.current = f;
+        redraw(n => n + 1);
+      },
+    );
+    const size = useMemo(() => [styles.strip, {width: PAD * 2 + count * STRIDE}], [count]);
+    const drawn = useBitByBit(fit + 3, whole);
     const kinds = useMemo(() => showsKinds(shelf), [shelf]);
     return (
       <>
         <Text style={styles.shelfTitle} numberOfLines={1}>
           {shelf.title}
         </Text>
-        <Animated.View collapsable={false} style={[styles.strip, {transform: [{translateX: x}]}]}>
+        <Strip glide={x} style={size}>
           {shelf.loading
             ? Array.from({length: fit}, (_, i) => (
                 <View key={i} style={[styles.card, {left: PAD + i * STRIDE}]}>
@@ -434,13 +481,13 @@ const ShelfRow = memo(
                 </View>
               ))
             : shelf.items.map((item, i) =>
-                i < lead - 2 || i > lead + fit + 2 ? null : (
+                i < lead - 2 || i > lead + fit + 2 || i >= lead + drawn ? null : (
                   <View key={`${item.id}:${i}`} style={[styles.card, {left: PAD + i * STRIDE}]}>
                     <Card item={item} on={active && i === col} progress={shelf.progress?.[item.id]} kinds={kinds} />
                   </View>
                 ),
               )}
-        </Animated.View>
+        </Strip>
       </>
     );
   },
@@ -505,10 +552,11 @@ export function TrackList({
   const playing = useAudio().track;
   const fit = Math.max(1, Math.floor(height / TRACK_H));
   const lead = Math.max(0, Math.min(at - 3, tracks.length - fit));
-  const y = useGlide(-lead * TRACK_H, GLIDE_MS, 'carouselGlide', TRACK_H);
+  const y = useStrip({stride: TRACK_H, lead, max: Math.max(0, tracks.length - fit)});
+  const size = useMemo(() => ({height: tracks.length * TRACK_H}), [tracks.length]);
   return (
     <View style={[styles.window, {height}]}>
-      <Animated.View collapsable={false} style={{transform: [{translateY: y}]}}>
+      <Strip glide={y} vertical style={size}>
         {tracks.map((t, i) =>
           i < lead - 3 || i > lead + fit + 3 ? null : (
             <View key={`${t.id}:${i}`} style={[styles.trackSlot, {top: i * TRACK_H}]}>
@@ -520,7 +568,7 @@ export function TrackList({
             </View>
           ),
         )}
-      </Animated.View>
+      </Strip>
     </View>
   );
 }
@@ -618,7 +666,7 @@ const styles = scaledStyles({
   liked: {backgroundColor: '#5B45D9'},
   window: {flex: 1, overflow: 'hidden'},
   row: {position: 'absolute', left: 0, right: 0, height: 384},
-  strip: {position: 'absolute', top: 58, left: 0, right: 0},
+  strip: {position: 'absolute', top: 58, left: 0, height: 326},
   shelfTitle: {color: colors.textHigh, fontSize: 28, fontWeight: '700', marginLeft: 56, marginRight: 56},
   card: {position: 'absolute', top: 0, width: 224},
   ring: {position: 'absolute', left: -6, right: -6, top: -6, bottom: -6, borderWidth: 5, borderColor: colors.textHigh},

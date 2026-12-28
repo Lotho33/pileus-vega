@@ -304,17 +304,21 @@ export function useRowGlide(t: GlideTuning): RowGlide & Internals {
 
 export function RowStrip({
   glide,
+  vertical,
   style,
   children,
 }: {
   glide: RowGlide;
+  /** Up and down instead (the rows and songs of the music pages). */
+  vertical?: boolean;
   style: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
   const {pos, inner} = glide as RowGlide & Internals;
+  const by = (v: Animated.Value | Animated.AnimatedAddition<number>) => (vertical ? {translateY: v} : {translateX: v});
   return (
-    <Animated.View collapsable={false} style={[style, {transform: [{translateX: pos}]}]}>
-      <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, {transform: [{translateX: inner}]}]}>
+    <Animated.View collapsable={false} style={[style, {transform: [by(pos)]}]}>
+      <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, {transform: [by(inner)]}]}>
         {children}
       </Animated.View>
     </Animated.View>
