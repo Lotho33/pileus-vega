@@ -12,7 +12,7 @@
 // to the neighbour itself. The native engine picks "the nearest view in that
 // direction" from on-screen geometry — while the row was still sliding, or
 // with the next cell not mounted yet, a held arrow skipped cards or landed
-// at the end of the row. Held, the row steps at a fixed pace (HOLD_STEP_MS),
+// at the end of the row. Held, the row steps at a fixed pace (holdStepMs),
 // each step gliding and waiting for the previous glide, so they never pile up.
 //
 // Focus the native engine hands the row by itself is redirected (aimFocus):
@@ -23,6 +23,7 @@
 import React, {forwardRef, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {Animated, Easing, Image, Pressable, View} from 'react-native';
 import {RowStrip, useRowGlide} from './rowGlide';
+import {holdStepMs} from './rowGlideMath';
 import {motionOn} from '../core/motion';
 import {lowPowerUi} from '../core/lowPower';
 import {FocusTint, useFocusScale} from '../components/Motion';
@@ -181,15 +182,13 @@ const LoadMoreCard = forwardRef<
   );
 });
 
-/** Pace of the steps while ←/→ is held (the remote repeats faster). */
-const HOLD_STEP_MS = 150;
 /** Held: how far (in cards) the row may trail or lead the focus before
  *  the continuous glide is re-paced. */
 const HOLD_BEHIND_MAX = 1.6;
 const HOLD_AHEAD_MAX = 0.6;
-/** The pace of a held step, from the time between two steps. */
-const HOLD_PACE_MIN_MS = HOLD_STEP_MS;
-const HOLD_PACE_MAX_MS = 260;
+/** The pace of a held step, from the time between two steps, goes at most
+ *  this much over the row's own (holdStepMs). */
+const HOLD_PACE_SLACK_MS = 110;
 /** The remote's repeat on the Fire TV (measured). */
 const HOLD_PACE_TYPICAL_MS = 200;
 /** The last held glide easing to a stop on release, at most this long. */
@@ -224,6 +223,7 @@ export function CarouselRow(p: Props) {
   const w = Math.round(p.variant === 'live' ? p.L.liveW : p.variant === 'landscape' ? p.L.landscapeW : p.L.posterW);
   const h = Math.round(p.variant === 'live' ? p.L.liveH : p.L.posterH);
   const stride = (p.ranked ? rankedSlotWidth(w) : w) + Math.round(p.L.gap);
+  const holdStep = holdStepMs(stride, p.L.W);
   const rowH = Math.round(h * 1.2 + (p.captionFs ? captionBlock(p.captionFs) : 0));
   const hPad = Math.round(p.L.hPad);
   // Slots: the cards plus the load-more card; whole cards that fit.
@@ -499,7 +499,7 @@ export function CarouselRow(p: Props) {
         if (h) {
           h.last = Date.now();
         }
-        stepTo(old, true, HOLD_PACE_TYPICAL_MS, true);
+        stepTo(old, true, Math.max(holdStep, HOLD_PACE_TYPICAL_MS), true);
         return;
       }
       slideTo(old, inRow.current && !p.isInactive());
@@ -590,13 +590,13 @@ export function CarouselRow(p: Props) {
     const pace = !repeat
       ? 0
       : h.steps < 2
-      ? HOLD_PACE_TYPICAL_MS
-      : Math.max(HOLD_PACE_MIN_MS, Math.min(HOLD_PACE_MAX_MS, now - h.last));
+      ? Math.max(holdStep, HOLD_PACE_TYPICAL_MS)
+      : Math.max(holdStep, Math.min(holdStep + HOLD_PACE_SLACK_MS, now - h.last));
     if (repeat) {
       h.seen = now;
     }
-    // Held: one step per HOLD_STEP_MS, each glide as long as the step.
-    if (repeat && now - h.last < HOLD_STEP_MS) {
+    // Held: one step per holdStep, each glide as long as the step.
+    if (repeat && now - h.last < holdStep) {
       return;
     }
     holding.current = {dir: evt.eventType, last: now, steps: repeat ? h.steps + 1 : 1, seen: now};

@@ -3,6 +3,18 @@
 // Positions are the strip's translateX: 0 at the start of the row,
 // -stride·n with the n-th card first in view.
 
+/** Card and gap of a row of posters, over the width of the screen. */
+const POSTER_STRIDE = 276 / 1920;
+
+/**
+ * How often a held ←/→ steps in a row of cards `stride` px apart: about the
+ * same speed whatever they are (a Top 10's slots are nearly twice a poster,
+ * live cards are wide), but wide ones never crawl.
+ */
+export function holdStepMs(stride: number, screenW: number): number {
+  return Math.round(Math.max(150, Math.min(320, (150 * stride) / (POSTER_STRIDE * screenW))));
+}
+
 /** What the release needs to pick where the row stops. */
 export interface StopParams {
   stride: number;
@@ -66,6 +78,17 @@ export function holdCurve(dist: number, v: number, tail: number, head = 0, v0 = 
   const tHead = hd > 0 ? (2 * hd) / (s0 + v) : 0;
   const tLin = (dist - hd - tl) / v;
   return {ms: tHead + tLin + (2 * tl) / v, dist, v, v0: s0, head: hd, tHead, tLin, tail: tl};
+}
+
+/**
+ * The way to go after one held step of `stride` px every `stepMs`, `dist` px
+ * from there: at one speed, aiming a little further than the next step so a
+ * late one finds it still moving; it brakes only if none comes.
+ */
+export function stepCurve(dist: number, stride: number, stepMs: number, moving: boolean): HoldCurve {
+  const pace = stride / stepMs;
+  const v = Math.max(pace * 0.3, Math.min(pace * 1.15, dist / (1.3 * stepMs)));
+  return holdCurve(dist, v, stride * 0.3, moving ? 0 : stride * 0.15, moving ? v : 0);
 }
 
 /** The easing of a held glide: progress 0..1 → distance 0..1. */

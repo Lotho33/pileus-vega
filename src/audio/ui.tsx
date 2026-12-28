@@ -12,6 +12,7 @@ import {focusSoon, useFocusGate} from '../core/focus';
 import {posterSrc} from '../core/images';
 import {MotionFeature, motionOn} from '../core/motion';
 import type {CatalogItem} from '../gen/media';
+import {holdProgress, stepCurve} from '../home/rowGlideMath';
 import {colors, px, scaledStyles} from '../theme';
 import {useAudio} from './controller';
 import {audioHistory} from './history';
@@ -27,6 +28,10 @@ export const PLAYLIST_PREFIX = '#playlist:';
  *  through the songs, and across covers and rows as in the film rows. */
 const HOLD_STEP_MS = 110;
 const HOLD_CARD_MS = 150;
+/** The last arrow of the page: held, and how long since the step before. */
+const stepping = {held: false, ms: HOLD_CARD_MS, first: true};
+/** A row down: taller than a cover is wide. */
+const HOLD_ROW_MS = 210;
 const GLIDE_MS = 260;
 
 /** The page: takes the focus, and hands over arrows, OK and Back. */
@@ -80,10 +85,17 @@ export function KeyPage({
     }
     const held = down.current === dir;
     down.current = dir;
-    if (gate() || (held && Date.now() - last.current < (cards ? HOLD_CARD_MS : HOLD_STEP_MS))) {
+    // Rows are taller than covers are wide: the same speed both ways.
+    const pace = !cards ? HOLD_STEP_MS : dir === 'up' || dir === 'down' ? HOLD_ROW_MS : HOLD_CARD_MS;
+    const since = Date.now() - last.current;
+    if (gate() || (held && since < pace)) {
       return;
     }
     last.current = Date.now();
+    // The first repeat comes after the remote's own delay.
+    stepping.ms = held && since < pace * 2 ? since : pace;
+    stepping.first = held && !stepping.held;
+    stepping.held = held;
     onKey(dir, held);
   });
   const back = useKeplerBackHandler();
@@ -123,8 +135,14 @@ export function KeyPage({
   );
 }
 
-/** An offset that glides to `to`. */
-export function useGlide(to: number, ms = GLIDE_MS, feature: MotionFeature = 'carouselGlide'): Animated.Value {
+/** An offset that glides to `to`; with an arrow held down, at one speed
+ *  through its steps of `stride` px (easing each of them, it went by jerks). */
+export function useGlide(
+  to: number,
+  ms = GLIDE_MS,
+  feature: MotionFeature = 'carouselGlide',
+  stride = 0,
+): Animated.Value {
   const v = useRef(new Animated.Value(to)).current;
   // Keeps JS up to date on where the native glide is, or a render in the
   // middle of it draws the row back at its start for a frame (Vega).
@@ -137,15 +155,17 @@ export function useGlide(to: number, ms = GLIDE_MS, feature: MotionFeature = 'ca
       v.setValue(to);
       return;
     }
+    const dist = Math.abs(to - (v as unknown as {_value: number})._value);
+    const c = stride && stepping.held && dist > 1 ? stepCurve(dist, stride, stepping.ms, !stepping.first) : null;
     const a = Animated.timing(v, {
       toValue: to,
-      duration: ms,
-      easing: Easing.out(Easing.cubic),
+      duration: c ? c.ms : ms,
+      easing: c ? k => holdProgress(k, c) : Easing.out(Easing.cubic),
       useNativeDriver: true,
     });
     a.start();
     return () => a.stop();
-  }, [to, v, ms, feature]);
+  }, [to, v, ms, feature, stride]);
   return v;
 }
 
@@ -377,7 +397,7 @@ export function Shelves({
 }) {
   // Two rows fit: the last ones stay together, with no void under them.
   const row = Math.max(0, Math.min(cursor.row, shelves.length - 2));
-  const y = useGlide(-row * ROW_H);
+  const y = useGlide(-row * ROW_H, GLIDE_MS, 'carouselGlide', ROW_H);
   return (
     <View style={styles.window}>
       <Animated.View collapsable={false} style={{transform: [{translateY: y}]}}>
@@ -399,7 +419,7 @@ const ShelfRow = memo(
     const fit = Math.max(1, Math.floor((width - PAD) / STRIDE));
     const first = useRef(0);
     const lead = (first.current = firstInView(first.current, col, fit, shelf.items.length));
-    const x = useGlide(-lead * STRIDE);
+    const x = useGlide(-lead * STRIDE, GLIDE_MS, 'carouselGlide', STRIDE);
     const kinds = useMemo(() => showsKinds(shelf), [shelf]);
     return (
       <>
@@ -485,7 +505,7 @@ export function TrackList({
   const playing = useAudio().track;
   const fit = Math.max(1, Math.floor(height / TRACK_H));
   const lead = Math.max(0, Math.min(at - 3, tracks.length - fit));
-  const y = useGlide(-lead * TRACK_H);
+  const y = useGlide(-lead * TRACK_H, GLIDE_MS, 'carouselGlide', TRACK_H);
   return (
     <View style={[styles.window, {height}]}>
       <Animated.View collapsable={false} style={{transform: [{translateY: y}]}}>
