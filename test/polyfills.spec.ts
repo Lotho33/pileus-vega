@@ -24,4 +24,18 @@ describe('decodeUtf8', () => {
     const text = 'àbc'.repeat(10000);
     expect(decodeUtf8(enc(text))).toBe(text);
   });
+
+  it('matches the native decoder wherever the accents fall among the blocks', () => {
+    for (const at of [0, 1, 4093, 4094, 4095, 4096, 4097, 8191, 8192, 12000]) {
+      const text = 'a'.repeat(at) + 'è€𝄞' + 'b'.repeat(9000) + 'ù' + 'c'.repeat(at);
+      expect(decodeUtf8(enc(text))).toBe(text);
+    }
+  });
+
+  it('still refuses an invalid byte after plain blocks', () => {
+    const bytes = new Uint8Array(9000).fill(0x61);
+    bytes[8500] = 0xff;
+    expect(decodeUtf8(bytes)).toBe('a'.repeat(8500) + '�' + 'a'.repeat(499));
+    expect(() => decodeUtf8(bytes, true)).toThrow(TypeError);
+  });
 });

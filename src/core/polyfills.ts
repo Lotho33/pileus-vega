@@ -30,6 +30,13 @@ function toBytes(input?: ArrayBuffer | ArrayBufferView): Uint8Array {
   return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
 }
 
+// A long film's HLS playlist is several MB of plain ASCII, and byte by byte in
+// Hermes it held the JS thread until the system closed the app: such a run is
+// turned into text a block at a time by native code.
+const BLOCK = 4096;
+// eslint-disable-next-line no-control-regex
+const NOT_ASCII = /[^\x00-\x7f]/;
+
 export function decodeUtf8(b: Uint8Array, fatal = false): string {
   const out: number[] = [];
   let s = '';
@@ -40,7 +47,21 @@ export function decodeUtf8(b: Uint8Array, fatal = false): string {
     out.push(0xfffd);
   };
   let i = 0;
+  let nextBlock = 0;
   while (i < b.length) {
+    if (i >= nextBlock) {
+      const block = String.fromCharCode.apply(null, b.subarray(i, i + BLOCK) as unknown as number[]);
+      if (!NOT_ASCII.test(block)) {
+        if (out.length) {
+          s += String.fromCharCode(...out);
+          out.length = 0;
+        }
+        s += block;
+        i += block.length;
+        continue;
+      }
+      nextBlock = i + BLOCK;
+    }
     const c = b[i];
     let cp = -1;
     let need = 0;
