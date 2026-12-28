@@ -267,7 +267,6 @@ describe('la coda dei brani nel lettore', () => {
     return (r?.root.findAll(n => n.props.label === label) ?? []).length;
   }
 
-
   /** The «Coda» panel's rows, in play order. */
   function rows(): Array<{label: string; active: boolean; first: boolean}> {
     return (r?.root.findAll(n => 'first' in n.props) ?? []).map(n => ({
@@ -296,8 +295,16 @@ describe('la coda dei brani nel lettore', () => {
     await flush();
     expect(rows().map(x => x.label)).toEqual(['Brano 1', 'Brano 2', 'Brano 3', 'Brano 4']);
     // Il brano in corso è evidenziato, e ci sopra va il fuoco.
-    expect(rows().filter(x => x.active).map(x => x.label)).toEqual(['Brano 2']);
-    expect(rows().filter(x => x.first).map(x => x.label)).toEqual(['Brano 2']);
+    expect(
+      rows()
+        .filter(x => x.active)
+        .map(x => x.label),
+    ).toEqual(['Brano 2']);
+    expect(
+      rows()
+        .filter(x => x.first)
+        .map(x => x.label),
+    ).toEqual(['Brano 2']);
   });
 
   test('OK su un brano della coda lo fa partire', async () => {

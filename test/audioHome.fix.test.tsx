@@ -2,13 +2,11 @@
 // sotto «Seleziona lingua»), con la sua coda; la home è a righe di copertine.
 import React from 'react';
 import TestRenderer, {act, type ReactTestRenderer} from 'react-test-renderer';
-import type {CatalogDef, PluginInfo} from '../src/gen/media';
 
 const mockCat = jest.fn();
 const mockStreams = jest.fn();
 const mockUpdate = jest.fn();
 const mockRows: Record<string, Record<string, any>> = {};
-let mockKey: (e: unknown) => void = () => {};
 const mockKeys = new Set<{current: (e: unknown) => void}>();
 
 jest.mock('../src/core/api', () => ({
@@ -56,7 +54,6 @@ import {computeLayout} from '../src/home/layout';
 import {requestForEpisode, stepEpisode} from '../src/player/episodes';
 import {emptyRequest, isSong, markStarted, saveProgress} from '../src/player/session';
 
-mockKey = e => act(() => [...mockKeys].forEach(h => h.current(e)));
 const L = computeLayout(1920, 1080);
 const song = (id: string, artist = `Artista ${id}`) =>
   CatalogItem.fromPartial({
