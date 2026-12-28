@@ -13,7 +13,7 @@
 //   a card-sized WebP instead of a plugin's original upload. Detail pages
 //   ask for it too (as pileus-player does on a TV).
 
-import {PixelRatio} from 'react-native';
+import {PixelRatio, Platform} from 'react-native';
 import {lowPowerUi} from './lowPower';
 import {encode as base64} from 'base-64';
 
@@ -147,6 +147,19 @@ function source(
  */
 export function posterSrc(upstream: string, widthDp: number, proxy = false): string {
   return source(upstream, toPx(widthDp), POSTER_LADDER, JELLYFIN_POSTER_LADDER, proxy);
+}
+
+// TMDB's own 2:3 cut between w185 and w342. A home card is ~221 px wide on a
+// 1080p screen: w342 has 2.4 times the pixels to decode, for nothing seen.
+const POSTER_CUT = 'w220_and_h330_face';
+const POSTER_CUT_MAX_PX = 235;
+
+/** posterSrc for a 2:3 card, a poster cropped to it. On the web build. */
+export function cardPosterSrc(upstream: string, widthDp: number): string {
+  const url = posterSrc(upstream, widthDp, true);
+  return Platform.OS === 'web' && toPx(widthDp) <= POSTER_CUT_MAX_PX
+    ? url.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)w342(\/)/, `$1${POSTER_CUT}$2`)
+    : url;
 }
 
 // Full-screen backdrops stop at TMDB's w1280, as pileus-player does on TV

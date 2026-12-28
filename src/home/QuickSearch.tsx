@@ -6,8 +6,8 @@
 // the panel: only Back and the X close it.
 
 import {attachRemoteText, detachRemoteText} from '../core/remote';
-import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
-import {Animated, FlatList, Pressable, View} from 'react-native';
+import React, {memo, useCallback, useEffect, useRef, useState, startTransition} from 'react';
+import {Animated, FlatList, Pressable, View, Platform} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -23,6 +23,7 @@ import {audioKindOf} from '../audio/track';
 import {captionBlock} from './CarouselRow';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
 import {FadeAway, FadeIn, FocusTint, useFocusScale} from '../components/Motion';
+import {useLowPower} from '../core/lowPower';
 import {motionOn} from '../core/motion';
 
 /** The page the preview answered, and the term it answered it for. */
@@ -271,6 +272,28 @@ function RecentRow({
   );
 }
 
+/** On the home this long, the closed panel is built. */
+const AHEAD_MS = 3000;
+
+/**
+ * Web build under Hardware modesto: the panel is built once, at rest, and
+ * kept off screen while closed. Its keyboard and chips are ~200 views, 340-480
+ * ms of the 2018 Samsung for every ↑ that opens it. (It has no entrance to
+ * play there: with the animations on, it's built as it opens.)
+ */
+function useBuiltAhead(open: boolean): boolean {
+  const wanted = useLowPower() && Platform.OS === 'web';
+  const [built, setBuilt] = useState(false);
+  useEffect(() => {
+    if (!wanted || built) {
+      return;
+    }
+    const t = setTimeout(() => startTransition(() => setBuilt(true)), open ? 0 : AHEAD_MS);
+    return () => clearTimeout(t);
+  }, [wanted, built, open]);
+  return wanted && built;
+}
+
 export function QuickSearch({
   plugin,
   L,
@@ -322,11 +345,22 @@ export function QuickSearch({
   // A new value sends focus back to the keyboard (a picked chip unmounts).
   const [kbFocus, setKbFocus] = useState(0);
   useEffect(() => () => recorder.dispose(), [recorder]);
+  const kept = useBuiltAhead(open);
+  const asleep = kept && !open && !leaving;
   useEffect(() => {
-    if (open) {
+    if (open || kept) {
       setRecent(recentSearches.list(plugin.pluginId));
     }
-  }, [open, plugin.pluginId]);
+  }, [open, kept, plugin.pluginId]);
+  // Built ahead, the keyboard is there already: it is given the focus, where
+  // a new one takes it.
+  const wasAsleep = useRef(asleep);
+  useEffect(() => {
+    if (wasAsleep.current && open) {
+      setKbFocus(n => n + 1);
+    }
+    wasAsleep.current = asleep;
+  }, [asleep, open]);
 
   // Whole pixels, so the bar's edges land on the screen's.
   const barH = Math.round(L.H * 0.052);
@@ -434,9 +468,13 @@ export function QuickSearch({
   );
 
   return (
-    <View style={[styles.anchor, {top: L.H * (22 / 1080)}]} pointerEvents="box-none">
+    <View
+      style={[styles.anchor, {top: L.H * (22 / 1080)}]}
+      pointerEvents="box-none"
+      // web/spatial.ts: closed, nothing in here takes the arrows.
+      {...(kept ? ({dataSet: open ? AWAKE : ASLEEP} as object) : null)}>
       {!open ? <View style={{width: collapsedW}}>{barView(false)}</View> : null}
-      {open || leaving ? (
+      {open || leaving || kept ? (
         // Opens out of the bar: a short fade, dropping in a touch. Closing,
         // it fades away over the bar, which is back under it already. Same
         // place in the tree open or leaving, so nothing remounts (the
@@ -446,8 +484,10 @@ export function QuickSearch({
           scaleFrom={0.97}
           duration={200}
           feature="quickSearch"
-          pointerEvents={leaving ? 'none' : 'box-none'}
-          style={leaving ? [styles.leaving, {left: Math.round((L.W - expandedW) / 2)}] : undefined}>
+          pointerEvents={open ? 'box-none' : 'none'}
+          style={
+            open ? undefined : [styles.leaving, {left: Math.round((L.W - expandedW) / 2)}, asleep && {top: -2 * L.H}]
+          }>
           <FadeAway away={leaving} onDone={() => setLeaving(false)}>
             {/* No traps while fading away (like PluginNav's !inert): the bar
               underneath has to be able to take the focus back, and a trap
@@ -473,7 +513,7 @@ export function QuickSearch({
                   maxLength={80}
                   width={innerW}
                   keyHeight={L.H * (46 / 1080)}
-                  takeFocus
+                  takeFocus={!asleep}
                   focusToken={kbFocus}
                 />
               </View>
@@ -519,6 +559,9 @@ export function QuickSearch({
     </View>
   );
 }
+
+const ASLEEP = {asleep: ''};
+const AWAKE = {};
 
 const styles = scaledStyles({
   anchor: {position: 'absolute', left: 0, right: 0, alignItems: 'center'},

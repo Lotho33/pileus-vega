@@ -139,3 +139,12 @@ it('refused while buffering: asked again; for good: not said to be on', async ()
   jest.advanceTimersByTime(10000);
   expect([said(), seen()]).toEqual([undefined, null]);
 });
+
+// setSpeed answers "ok" to 1.25 and plays on at 1: a menu that offered it
+// would show a speed the film isn't at.
+test('AVPlay offers, and claims, normal speed only', () => {
+  const e = new AvplayEngine();
+  e.setRate(1.5);
+  expect(e.speeds).toEqual([1]);
+  expect(e.playbackRate).toBe(1);
+});

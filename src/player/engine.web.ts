@@ -17,6 +17,7 @@ import {
   Track,
 } from './shakaEngine';
 import {fragmentedAudio} from './fragmented';
+import {PLAYBACK_SPEEDS} from './speed';
 import {CueStore} from './subtitles';
 
 export {isHlsUrl, shakaErrorText};
@@ -152,7 +153,11 @@ export class PlayerEngine {
   }
 
   get playbackRate(): number {
-    return this.rate;
+    return this.impl?.playbackRate ?? this.rate;
+  }
+
+  get speeds(): number[] {
+    return this.impl?.speeds ?? PLAYBACK_SPEEDS;
   }
 
   setSurface(handle: string) {

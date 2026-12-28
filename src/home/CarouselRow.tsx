@@ -20,7 +20,16 @@
 // the previous row unmounts it reassigns focus to whatever card sits under
 // the old one — both landed mid-row, and the row then slid there.
 
-import React, {forwardRef, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import React, {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {Animated, Easing, Image, Pressable, View} from 'react-native';
 import {RowStrip, useRowGlide} from './rowGlide';
 import {holdStepMs} from './rowGlideMath';
@@ -98,6 +107,11 @@ interface Props {
    * than the redirect to its first card, and the row scrolled right.
    */
   trapVertical?: boolean;
+  /**
+   * Built ahead, off screen (useKeptRows): deaf to keys, until it's the row
+   * on screen. It then starts from its first card, as a new row does.
+   */
+  asleep?: boolean;
 }
 
 // The numbers beside Top 10 cards: rendered once from pileus-player's
@@ -273,7 +287,10 @@ export function CarouselRow(p: Props) {
   // Not while rows go by under a held ↑/↓ (one mounting right after the
   // other): each would sit blank waiting for covers nobody stops to see.
   const quick = useRef<boolean | null>(null);
-  if (quick.current === null) {
+  const asleep = !!p.asleep;
+  if (quick.current === null && asleep) {
+    quick.current = true;
+  } else if (quick.current === null) {
     // On mount only (re-renders on each step mustn't count).
     quick.current = Date.now() - lastRowMount < RAPID_ROWS_MS;
     lastRowMount = Date.now();
@@ -282,18 +299,22 @@ export function CarouselRow(p: Props) {
   // covers, then shows at once instead of fading in.
   const reveals = (motionOn('rowReveal') || lowPowerUi()) && !quick.current;
   // ↑/↓ until the new row is on screen (rendered and committed).
-  useEffect(() => perf.end('row build'), []);
+  useEffect(() => {
+    if (!asleep) {
+      perf.end('row build');
+    }
+  }, [asleep]);
   // A new row mounts only the cards in view; the ones off to the right
   // (WINDOW_BUFFER) follow a moment later, or on the first ←/→. Building
   // the row was ~100 ms of the ↑/↓ press, a third of it for unseen cards.
   const [grown, setGrown] = useState(false);
   useEffect(() => {
-    if (grown) {
+    if (grown || asleep) {
       return;
     }
     const t = setTimeout(() => setGrown(true), GROW_AFTER_MS);
     return () => clearTimeout(t);
-  }, [grown]);
+  }, [grown, asleep]);
   const shown = useRef(new Animated.Value(reveals ? 0.01 : 1)).current;
   const waiting = useRef<Set<number> | null>(null);
   if (waiting.current === null) {
@@ -467,9 +488,9 @@ export function CarouselRow(p: Props) {
   // replaced: after closing details on the second card, ↓ built the next
   // row with that same request, which pulled focus to its second card while
   // takeFocus aimed at the first, and the redirects fought over it.
-  const mountToken = useRef(req?.token).current;
+  const mountToken = useRef(req?.token);
   useEffect(() => {
-    if (!req || req.token === mountToken) {
+    if (!req || req.token === mountToken.current) {
       return;
     }
     const index = Math.max(0, Math.min(req.index, p.cards.length - 1));
@@ -510,7 +531,7 @@ export function CarouselRow(p: Props) {
     // that no longer exists: its cell unmounts and the native engine would
     // pick something at random. Land on the last card instead.
     // Not gated on inRow: the vanishing cell's blur can arrive first.
-    if (p.cards.length < old && !p.isInactive() && current.current >= p.cards.length && p.cards.length > 0) {
+    if (p.cards.length < old && !asleep && !p.isInactive() && current.current >= p.cards.length && p.cards.length > 0) {
       const last = p.cards.length - 1;
       current.current = last;
       slideTo(last, false);
@@ -547,11 +568,47 @@ export function CarouselRow(p: Props) {
       focusSoon(() => nodeAt(target));
     }
   };
+  // Woken (its turn on screen) or put to sleep: in both cases back to the
+  // first card, so it's drawn there well before it is next shown.
+  const wasAsleep = useRef(asleep);
+  useLayoutEffect(() => {
+    if (wasAsleep.current === asleep) {
+      return;
+    }
+    wasAsleep.current = asleep;
+    holding.current = null;
+    queued.current = null;
+    pending.current = null;
+    gliding.current = false;
+    onTrailing.current = false;
+    current.current = 0;
+    if (offset.current !== 0) {
+      offset.current = 0;
+      glider.jump(0);
+    }
+    setWin(0);
+    lit.set(-1);
+    if (asleep) {
+      inRow.current = false;
+      return;
+    }
+    // Requests so far were for the row it replaced (see mountToken).
+    mountToken.current = p.focusRequest?.token;
+    if (!p.takeFocus) {
+      return;
+    }
+    lit.set(0);
+    aimAt(0);
+    requestFocus(refs.current.get(0));
+    return focusSoon(() => refs.current.get(0));
+    // Only falling asleep or waking does this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asleep]);
   // Registered once: kepler re-subscribes the native listener whenever the
   // handler identity changes (as in PlayerScreen).
   const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
   keyHandler.current = evt => {
-    if (evt.eventType !== 'left' && evt.eventType !== 'right') {
+    if (asleep || (evt.eventType !== 'left' && evt.eventType !== 'right')) {
       return;
     }
     if (evt.eventKeyAction === 1) {
@@ -669,7 +726,7 @@ export function CarouselRow(p: Props) {
   // left the spinner card turning with nothing in flight.
   const more = p.loadMore;
   useEffect(() => {
-    if (!more) {
+    if (!more || asleep) {
       return;
     }
     const s = {count: p.cards.length, hasMore: true, loading: more.loading, failed: more.failed};
@@ -677,7 +734,7 @@ export function CarouselRow(p: Props) {
       more.onLoad();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.cards.length, more?.loading, more?.failed, !!more]);
+  }, [p.cards.length, more?.loading, more?.failed, !!more, asleep]);
 
   // What a card does on focus/blur/press, read through a ref so every cell
   // gets the same functions on every render: memo(CardCell) then skips the

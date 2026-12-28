@@ -109,7 +109,6 @@ export class AvplayEngine {
   private watcher: MutationObserver | null = null;
   private wantPlay = false;
   private prepared = false;
-  private rate = 1;
   private pos = 0;
   private lastTimeEmit = 0;
   private live = false;
@@ -326,7 +325,6 @@ export class AvplayEngine {
     } catch {
       // No subtitle support on this stream.
     }
-    this.applyRate();
     this.emit('loadedmetadata');
     this.emit('resize');
     this.emit('tracks');
@@ -408,24 +406,17 @@ export class AvplayEngine {
     }
   }
 
-  setRate(rate: number) {
-    this.rate = rate;
-    this.applyRate();
-  }
+  /**
+   * Normal speed only. Measured on the 2018 Samsung: setSpeed refuses 0.5 and
+   * 0.75, takes 1.25 and 1.5 and goes on at 1, and at 2 the picture skips,
+   * freezes and falls back.
+   */
+  readonly speeds = [1];
+
+  setRate(_rate: number) {}
 
   get playbackRate(): number {
-    return this.rate;
-  }
-
-  private applyRate() {
-    if (!this.prepared || this.live) {
-      return;
-    }
-    try {
-      api()?.setSpeed(this.rate);
-    } catch {
-      // AVPlay takes whole speeds only on some streams: stay at 1×.
-    }
+    return 1;
   }
 
   setSurface(handle: string) {

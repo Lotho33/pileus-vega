@@ -11,6 +11,7 @@ import {FocusTint, useFocusScale} from './Motion';
 import {Icon} from './Icon';
 import {Text} from './Text';
 import {focusSoon} from '../core/focus';
+import {useLowPower} from '../core/lowPower';
 import {colors, px, scaledStyles} from '../theme';
 
 export type KeyboardLayout =
@@ -140,6 +141,8 @@ const Key = memo(function Key({
   const [focused, setFocused] = useState(false);
   const [width, setWidth] = useState(0);
   const isSpecial = SPECIAL.has(label);
+  // No zoom under Hardware modesto: nothing to measure the key for.
+  const light = useLowPower();
   // AppScale.focusScaleIcon (1.06), but growing into less than a third of
   // the gap on each side: keys stretch with the keyboard (≈250 px each on
   // the full search page), and a fixed scale made the focused key overlap
@@ -162,12 +165,16 @@ const Key = memo(function Key({
         }}
         onBlur={() => setFocused(false)}
         onPress={() => api.press(label)}
-        onLayout={e => {
-          // Whole pixels: sub-pixel jitter as the page below fills in redrew
-          // every key for a width that only caps the focus scale.
-          const w = Math.round(e.nativeEvent.layout.width);
-          setWidth(old => (old === w ? old : w));
-        }}
+        onLayout={
+          light
+            ? undefined
+            : e => {
+                // Whole pixels: sub-pixel jitter as the page below fills in redrew
+                // every key for a width that only caps the focus scale.
+                const w = Math.round(e.nativeEvent.layout.width);
+                setWidth(old => (old === w ? old : w));
+              }
+        }
         style={[styles.key, styles.fill, active && styles.keyActive]}>
         <FocusTint on={focused} inset={px(3.2)} style={styles.keyFocused} />
         {/* on_screen_keyboard.dart: letters 20 and special keys 21 (w600) on a 46 key. */}
@@ -239,6 +246,8 @@ export function OnScreenKeyboard({
   }, [land]);
   useEffect(() => {
     if (focusToken) {
+      // From the letters again, as when it was just opened.
+      setSymbols(false);
       return focusSoon(() => refs.current.get('0:0'));
     }
   }, [focusToken]);

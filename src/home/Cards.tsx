@@ -11,7 +11,7 @@ import {useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
 import {Gradient} from '../components/Gradient';
 import {Icon} from '../components/Icon';
-import {posterSrc} from '../core/images';
+import {cardPosterSrc, posterSrc} from '../core/images';
 import {colors, px, scaledStyles} from '../theme';
 import {sportAccentColor} from '../details/live';
 import {FOCUS_SCALE_CARD as FOCUS_SCALE} from './layout';
@@ -224,7 +224,7 @@ export const PosterCard = memo(
               // to the card it ran 12 px past the clip, losing a strip at the
               // right and bottom.
               <CardImage
-                uri={posterSrc(p.card.image, Math.round(p.width), true)}
+                uri={cardPosterSrc(p.card.image, Math.round(p.width))}
                 title={p.card.title}
                 width={p.width - 2 * px(6)}
                 height={p.height - 2 * px(6)}

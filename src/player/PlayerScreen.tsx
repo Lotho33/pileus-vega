@@ -583,9 +583,9 @@ export function PlayerScreen({
             }
             const vid = e.videoTracks();
             const size = e.videoSize;
-            setAudio(c => sameTracks(c, aud) ? c : aud);
-            setText(c => sameTracks(c, tt) ? c : tt);
-            setVideo(c => sameTracks(c, vid) ? c : vid);
+            setAudio(c => (sameTracks(c, aud) ? c : aud));
+            setText(c => (sameTracks(c, tt) ? c : tt));
+            setVideo(c => (sameTracks(c, vid) ? c : vid));
             setVideoSize(c => (c.w === size.w && c.h === size.h ? c : size));
           });
           e.on('error', () => {
@@ -1668,11 +1668,7 @@ export function PlayerScreen({
   const preferredLanguage = useMemo(() => parsePreferredLanguage(prefsJson), [prefsJson]);
   const languageNote = req.isLive
     ? ''
-    : languageNotice(
-        req.sources,
-        req.sources.find(x => x.id === req.streamId) ?? null,
-        preferredLanguage,
-      );
+    : languageNotice(req.sources, req.sources.find(x => x.id === req.streamId) ?? null, preferredLanguage);
 
   // For VOD the item's sources are its languages: they live under Audio,
   // together with the stream's own audio tracks when it has several.
@@ -1690,6 +1686,8 @@ export function PlayerScreen({
       .filter(Boolean)
       .join(' · ') || '—';
 
+  // The Samsung TV's own player has normal speed only: no choice to offer.
+  const speeds = engine.current?.speeds ?? PLAYBACK_SPEEDS;
   let panelTitle = 'Impostazioni';
   let panelItems: PanelItem[] = [];
   if (panel === 'master') {
@@ -1720,7 +1718,7 @@ export function PlayerScreen({
         value: VIEW_MODES.find(m => m.id === viewMode)?.label ?? '',
         onPress: () => setPanel('format'),
       },
-      ...(!req.isLive
+      ...(!req.isLive && speeds.length > 1
         ? [
             {
               key: 'speed',
@@ -1803,7 +1801,7 @@ export function PlayerScreen({
     }));
   } else if (panel === 'speed') {
     panelTitle = 'Velocità';
-    panelItems = PLAYBACK_SPEEDS.map(v => ({
+    panelItems = speeds.map(v => ({
       key: `x${v}`,
       label: playbackSpeedLabel(v),
       active: Math.abs(v - speed) < 0.001,
@@ -2191,9 +2189,7 @@ export function PlayerScreen({
       </Presence>
 
       <Presence feature="player">
-        {info ? (
-          <InfoPanel base={info.base} details={info.details} onClose={closeInfo} />
-        ) : null}
+        {info ? <InfoPanel base={info.base} details={info.details} onClose={closeInfo} /> : null}
       </Presence>
       <Presence feature="player">
         {panel ? (

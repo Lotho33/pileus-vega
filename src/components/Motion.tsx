@@ -5,7 +5,7 @@
 // switched off by name (core/motion).
 
 import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Easing, StyleProp, ViewStyle} from 'react-native';
+import {Animated, Easing, StyleProp, View, ViewStyle} from 'react-native';
 import {useLowPower} from '../core/lowPower';
 import {MotionFeature, motionOn} from '../core/motion';
 
@@ -232,8 +232,12 @@ export const CURTAIN_OUT_MS = 170;
  * the focused style (background, border, radius); it fills its parent,
  * inset by `inset` (the parent's own transparent border). Put it first
  * among the children, so the label draws over it.
+ * Where it doesn't fade (Hardware modesto) it's only there while it shows: a
+ * keyboard has dozens of them, one lit.
  */
 export function FocusTint({on, style, inset = 0}: {on: boolean; style: StyleProp<ViewStyle>; inset?: number}) {
+  useLowPower();
+  const fades = motionOn('focusTint');
   const v = useRef(new Animated.Value(on ? 1 : 0)).current;
   useEffect(() => {
     const to = on ? 1 : 0;
@@ -245,13 +249,11 @@ export function FocusTint({on, style, inset = 0}: {on: boolean; style: StyleProp
     a.start();
     return () => a.stop();
   }, [on, v]);
-  return (
-    <Animated.View
-      collapsable={false}
-      pointerEvents="none"
-      style={[{position: 'absolute', left: -inset, right: -inset, top: -inset, bottom: -inset}, style, {opacity: v}]}
-    />
-  );
+  const box: ViewStyle = {position: 'absolute', left: -inset, right: -inset, top: -inset, bottom: -inset};
+  if (!fades) {
+    return on ? <View pointerEvents="none" style={[box, style]} /> : null;
+  }
+  return <Animated.View collapsable={false} pointerEvents="none" style={[box, style, {opacity: v}]} />;
 }
 
 /**

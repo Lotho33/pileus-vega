@@ -4,7 +4,7 @@
 // itself as focus nears the end (core/paging.ts), up to HOME_ROW_MAX_ITEMS
 // cards; live rows stay on their first page (refreshed every minute).
 
-import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {AppState, Image, Pressable, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {TVFocusGuideView, useTVEventHandler} from '@amazon-devices/react-native-kepler';
@@ -27,6 +27,7 @@ import {CardModel, CardVariant, catalogCard, cwCard, variantFor} from './model';
 import {catalogItemRank, isRankedCatalog, RANKED_MAX_ITEMS, rankFor} from '../core/ranking';
 import {isNewEpisodesCatalog, newEpisodes, withNewEpisodesRow} from '../core/newEpisodes';
 import {SectionHeader} from './SectionHeader';
+import {keepsRows, useKeptRows} from './useKeptRows';
 
 interface CatalogState {
   cards: CardModel[];
@@ -827,9 +828,6 @@ export function PluginHome({
   };
   useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
-  // Once the switched-to row's first card exists it takes focus.
-  const firstCardKey = cards[0]?.key ?? '';
-
   const focusRequest: FocusRequest | null = useMemo(
     () =>
       refocus.token
@@ -840,6 +838,75 @@ export function PluginHome({
         : null,
     [refocus],
   );
+
+  const cardsOf = (r: (typeof rows)[number]) =>
+    r.id === 'cw' ? cwCards : r.def ? state[r.def.id]?.cards ?? NO_CARDS : NO_CARDS;
+  const kept = useKeptRows(
+    rows.map(r => r.id),
+    rowIndex,
+    // Not the live ones: they reload every minute, and sit lower.
+    id => rows.some(r => r.id === id && r.variant !== 'live' && cardsOf(r).length > 0),
+    !inactive && !skimming,
+  );
+  const homeRow = (r: (typeof rows)[number], asleep: boolean) => {
+    const list = cardsOf(r);
+    const s = r.def ? state[r.def.id] : undefined;
+    if (!list.length) {
+      return null;
+    }
+    return (
+      <HomeRow
+        // A new first card remounts the row (focus on it): what closing
+        // the player wants on Continue Watching, where the title just
+        // watched moves to the front. Not on a live row, which reloads
+        // itself every minute: browsing it, focus jumped back to the
+        // first card whenever an event dropped off the front.
+        key={r.def?.type === 'live' ? r.id : `${r.id}:${list[0].key}`}
+        asleep={asleep}
+        trapVertical
+        cards={list}
+        variant={r.variant ?? 'poster'}
+        L={L}
+        isInactive={isInactive}
+        takeFocus={!inactive && !asleep}
+        focusRequest={asleep ? null : focusRequest}
+        highlightFirst={navOpen && !asleep}
+        onFocusCard={onFocusCard}
+        onSettle={onSettle}
+        onLeftEdge={() => {
+          if (!inactive) {
+            suppress();
+            onOpenNav();
+          }
+        }}
+        // Covered (settings, a dialog…): a card that caught stray focus
+        // mustn't act on the OK meant for the panel above.
+        onPressCard={i => !isInactive() && list[i] && onOpenItem(list[i])}
+        onLongPressCard={i => !isInactive() && list[i] && onCardMenu(list[i], r.def)}
+        ranked={isRankedCatalog(r.def)}
+        loadMore={
+          r.def &&
+          r.def.type !== 'live' &&
+          s &&
+          showsMoreSlot(
+            {
+              count: s.cards.length,
+              hasMore: s.hasMore,
+              loading: s.loadingMore,
+              failed: s.moreFailed,
+            },
+            HOME_ROW_MAX_ITEMS,
+          )
+            ? {
+                loading: s.loadingMore,
+                failed: s.moreFailed,
+                onLoad: () => r.def && loadMore(r.def),
+              }
+            : undefined
+        }
+      />
+    );
+  };
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -854,61 +921,17 @@ export function PluginHome({
           styles.strip,
           {top: L.carouselTop + L.headerH + (row?.variant === 'live' ? 1.2 * L.posterH - 1.18 * L.liveH : 0)},
         ]}>
+        {/* Always in the rows' own order: a row moved among its siblings
+            would lose the focus it holds. */}
+        {rows.map(r => {
+          const up = r.id === row?.id && !skimming;
+          return (up || kept.includes(r.id)) && homeRow(r, !up);
+        })}
         {skimming ? (
           // Skimming: the row's shape only, nothing loads or draws covers;
           // the holder keeps the focus (the row's cards are gone).
           <SkimHolder L={L} variant={row?.variant ?? 'poster'} />
-        ) : cards.length ? (
-          <CarouselRow
-            // A new first card remounts the row (focus on it): what closing
-            // the player wants on Continue Watching, where the title just
-            // watched moves to the front. Not on a live row, which reloads
-            // itself every minute: browsing it, focus jumped back to the
-            // first card whenever an event dropped off the front.
-            key={row?.def?.type === 'live' ? row.id : `${row?.id}:${firstCardKey}`}
-            trapVertical
-            cards={cards}
-            variant={row?.variant ?? 'poster'}
-            L={homeRowLayout(L, row?.variant ?? 'poster')}
-            isInactive={isInactive}
-            takeFocus={!inactive}
-            focusRequest={focusRequest}
-            highlightFirst={navOpen}
-            onFocusCard={onFocusCard}
-            onSettle={onSettle}
-            onLeftEdge={() => {
-              if (!inactive) {
-                suppress();
-                onOpenNav();
-              }
-            }}
-            // Covered (settings, a dialog…): a card that caught stray focus
-            // mustn't act on the OK meant for the panel above.
-            onPressCard={i => !isInactive() && cards[i] && onOpenItem(cards[i])}
-            onLongPressCard={i => !isInactive() && cards[i] && onCardMenu(cards[i], row?.def)}
-            ranked={isRankedCatalog(row?.def)}
-            loadMore={
-              row?.def &&
-              row.def.type !== 'live' &&
-              rowState &&
-              showsMoreSlot(
-                {
-                  count: rowState.cards.length,
-                  hasMore: rowState.hasMore,
-                  loading: rowState.loadingMore,
-                  failed: rowState.moreFailed,
-                },
-                HOME_ROW_MAX_ITEMS,
-              )
-                ? {
-                    loading: rowState.loadingMore,
-                    failed: rowState.moreFailed,
-                    onLoad: () => row.def && loadMore(row.def),
-                  }
-                : undefined
-            }
-          />
-        ) : rowState?.failed && row?.def ? (
+        ) : cards.length ? null : rowState?.failed && row?.def ? (
           <FailedRow active={!inactive} onRetry={() => row.def && load(row.def)} />
         ) : empty ? (
           <EmptyPage
@@ -932,11 +955,38 @@ export function PluginHome({
 
 const styles = scaledStyles({
   strip: {position: 'absolute', left: 0, right: 0, bottom: 0},
+  kept: {position: 'absolute', left: 0, right: 0, top: 0, willChange: 'transform'} as object,
   empty: {marginLeft: 56, marginTop: 40, alignItems: 'flex-start'},
   emptyTitle: {color: colors.textHigh, fontSize: 36, fontWeight: '700'},
   emptyText: {color: colors.textMid, fontSize: 24, marginTop: 10},
   emptyButton: {marginTop: 28},
 });
+
+/**
+ * A row of the home. Asleep it waits off the bottom of the screen, drawn on a
+ * layer of its own: waking it moves the layer up. Asleep before and after, it
+ * renders only for new cards.
+ */
+const HomeRow = memo(
+  function HomeRow(p: React.ComponentProps<typeof CarouselRow>) {
+    const L = useMemo(() => homeRowLayout(p.L, p.variant), [p.L, p.variant]);
+    const row = <CarouselRow {...p} L={L} />;
+    if (!keepsRows()) {
+      return row;
+    }
+    return (
+      <View
+        {...({dataSet: p.asleep ? ASLEEP : AWAKE} as object)}
+        style={[styles.kept, {transform: [{translateY: p.asleep ? p.L.H : 0}]}]}>
+        {row}
+      </View>
+    );
+  },
+  (a, b) => !!a.asleep && !!b.asleep && a.cards === b.cards && a.L === b.L,
+);
+/** Read by the web build's arrows (web/spatial.ts): nothing here to focus. */
+const ASLEEP = {asleep: ''};
+const AWAKE = {};
 
 /** The strip while rows are skimmed: skeleton boxes and a focus holder. */
 function SkimHolder({L, variant}: {L: HomeLayout; variant: CardVariant}) {

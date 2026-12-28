@@ -10,6 +10,8 @@
 import React, {Children, forwardRef, useCallback, useEffect, useRef} from 'react';
 import * as RNW from 'react-native-web';
 import {nextFocus} from '../spatial';
+import {animatedView} from './animated';
+import {isLightText, isLightView, lightImg, LightText, lightView} from './light';
 
 export * from 'react-native-web';
 
@@ -102,18 +104,18 @@ function gapChildren(children: React.ReactNode, g: GapInfo): React.ReactNode {
   if (g.wrap) {
     // Each item carries the gap after it, in both directions.
     return items.map((c, i) => (
-      <RNW.View
+      <View
         key={(c as any)?.key ?? `g${i}`}
         style={g.row ? {marginRight: g.main, marginBottom: g.cross} : {marginBottom: g.main, marginRight: g.cross}}>
         {c}
-      </RNW.View>
+      </View>
     ));
   }
   const out: React.ReactNode[] = [];
   items.forEach((c, i) => {
     if (i > 0 && g.main > 0) {
       out.push(
-        <RNW.View
+        <View
           key={`__gap${i}`}
           pointerEvents="none"
           style={g.row ? {width: g.main, flexShrink: 0} : {height: g.main, flexShrink: 0}}
@@ -195,6 +197,9 @@ function hasTVProps(props: any): boolean {
 
 function renderView(props: any, ref: any) {
   const g = splitGap(props.style);
+  if (isLightView(props)) {
+    return lightView(props, ref, g ? g.style : props.style, g ? gapChildren(props.children, g) : props.children);
+  }
   if (g) {
     return (
       <RNW.View {...props} ref={ref} style={g.style}>
@@ -351,7 +356,9 @@ export function findNodeHandle(ref: unknown): any {
 const clip = StyleSheet.create({c: {overflow: 'hidden'}}).c;
 
 export const Text = forwardRef<any, any>((props, ref) =>
-  props.numberOfLines > 1 ? (
+  isLightText(props) ? (
+    <LightText {...props} ref={ref} />
+  ) : props.numberOfLines > 1 ? (
     <RNW.Text {...props} ref={ref} style={[props.style, clip]} />
   ) : (
     <RNW.Text {...props} ref={ref} />
@@ -426,13 +433,10 @@ const LightImage = forwardRef<any, any>((props, ref) => {
   if (!uri) {
     return RNW.unstable_createElement('div', {...rest, ref, style: [imgBase, style]});
   }
-  return RNW.unstable_createElement('img', {
-    ...rest,
-    ref,
+  const img = {
     src: uri,
     alt: accessibilityLabel ?? '',
     draggable: false,
-    style: [imgBase, fitStyles[resizeMode] ?? fitStyles.cover, style, fill],
     onLoad: (e: any) => {
       onLoad?.({nativeEvent: {source: {uri, width: e.target.naturalWidth, height: e.target.naturalHeight}}});
       onLoadEnd?.();
@@ -441,7 +445,15 @@ const LightImage = forwardRef<any, any>((props, ref) => {
       onError?.({nativeEvent: {error: `could not load ${uri}`}});
       onLoadEnd?.();
     },
-  });
+  };
+  const css = [imgBase, fitStyles[resizeMode] ?? fitStyles.cover, style, fill];
+  for (const k in rest) {
+    // Anything more than a picture: RNW knows its names for the DOM.
+    if (k !== 'collapsable') {
+      return RNW.unstable_createElement('img', {...rest, ...img, ref, style: css});
+    }
+  }
+  return lightImg(ref, css, img);
 });
 LightImage.displayName = 'LightImage';
 
@@ -480,6 +492,6 @@ export const Image = Object.assign(LightImage, {
   resolveAssetSource: (s: any) => ({uri: uriOf(s)}),
 }) as unknown as typeof RNW.Image;
 
-const AnimatedView = RNW.Animated.createAnimatedComponent(View as any);
+const AnimatedView = animatedView(View, RNW.Animated.createAnimatedComponent(View as any));
 const AnimatedImage = RNW.Animated.createAnimatedComponent(LightImage as any);
 export const Animated = {...RNW.Animated, View: AnimatedView, Image: AnimatedImage} as typeof RNW.Animated;

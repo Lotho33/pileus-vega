@@ -22,6 +22,10 @@ jest.mock('../src/core/images', () => {
       mockRenders.push(String(upstream));
       return actual.posterSrc(upstream, widthDp, proxy);
     },
+    cardPosterSrc: (upstream: string, widthDp: number) => {
+      mockRenders.push(String(upstream));
+      return actual.cardPosterSrc(upstream, widthDp);
+    },
   };
 });
 

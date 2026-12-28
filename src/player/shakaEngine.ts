@@ -15,6 +15,7 @@ import {DASH_TYPE, fragmentedAudio, isManifestUri} from './fragmented';
 import {mediaControlHandler, MediaKeyActions} from './mediaKeys';
 import {abrRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
 import {loadShaka} from './shakaSetup';
+import {PLAYBACK_SPEEDS} from './speed';
 import {CueStore} from './subtitles';
 import {UpstreamSpeedMonitor} from './upstream';
 
@@ -269,7 +270,11 @@ export class PlayerEngine {
           advanced: {minTotalBytes: 128e3, minBytes: 256e3, fastHalfLife: 2, slowHalfLife: 5},
         },
       });
-      await this.shaka.load(url, opts.startAt && opts.startAt > 0 ? opts.startAt : null, manifest ? DASH_TYPE : undefined);
+      await this.shaka.load(
+        url,
+        opts.startAt && opts.startAt > 0 ? opts.startAt : null,
+        manifest ? DASH_TYPE : undefined,
+      );
       monitor?.start();
       this.emit('tracks');
       // The variant playback opened on: 'adaptation' fires only for later
@@ -358,6 +363,9 @@ export class PlayerEngine {
       v.muted = muted;
     }
   }
+
+  /** The speeds this player really plays at. */
+  readonly speeds = PLAYBACK_SPEEDS;
 
   /** Playback speed, kept across the sources this engine opens. */
   setRate(rate: number) {

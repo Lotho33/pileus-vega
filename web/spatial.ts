@@ -42,7 +42,12 @@ function focusables(scope: ParentNode = document): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (let i = 0; i < all.length; i++) {
     const el = all[i];
-    if (el.tabIndex >= 0 && el.getAttribute('aria-disabled') !== 'true' && isVisible(el)) {
+    if (
+      el.tabIndex >= 0 &&
+      el.getAttribute('aria-disabled') !== 'true' &&
+      !el.closest('[data-asleep]') &&
+      isVisible(el)
+    ) {
       out.push(el);
     }
   }
@@ -50,9 +55,7 @@ function focusables(scope: ParentNode = document): HTMLElement[] {
 }
 
 function isFocusable(el: Element | null | undefined): el is HTMLElement {
-  return (
-    !!el && el instanceof HTMLElement && el.isConnected && el.tabIndex >= 0 && isVisible(el)
-  );
+  return !!el && el instanceof HTMLElement && el.isConnected && el.tabIndex >= 0 && isVisible(el);
 }
 
 /** Innermost guide around `el` that traps `dir`, or null. */

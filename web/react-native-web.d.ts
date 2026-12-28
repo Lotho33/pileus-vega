@@ -4,3 +4,4 @@ declare module 'react-native-web' {
   export * from 'react-native';
   export function unstable_createElement(type: string, props: any): any;
 }
+declare module 'react-native-web/dist/exports/Text/TextAncestorContext';
