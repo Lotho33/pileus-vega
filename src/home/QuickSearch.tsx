@@ -20,6 +20,7 @@ import {LandscapeCard, PosterCard} from './Cards';
 import type {HomeLayout} from './layout';
 import type {SeededResults} from '../search/SearchScreen';
 import {audioKindOf} from '../audio/track';
+import {captionBlock} from './CarouselRow';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
 import {FadeAway, FadeIn, FocusTint, useFocusScale} from '../components/Motion';
 import {motionOn} from '../core/motion';
@@ -128,7 +129,10 @@ const Preview = memo(function Preview({
   // Records and podcasts have square covers.
   const square = !!cards[0] && audioKindOf(cards[0].open.pluginId, cards[0].open.mediaType) !== null;
   const ratio = live ? 9 / 16 : square ? 1 : 1.5;
-  const cardW = Math.round(Math.min((width - pad * 2 - gap * slots) / (slots + PEEK), maxCardH / ratio));
+  // Title and kind under each: a song and its album can look the same.
+  const captionFs = square ? width * 0.0165 : 0;
+  const under = captionFs ? captionBlock(captionFs) : 0;
+  const cardW = Math.round(Math.min((width - pad * 2 - gap * slots) / (slots + PEEK), (maxCardH - under) / ratio));
   const cardH = Math.round(cardW * ratio);
   const Card = live ? LandscapeCard : PosterCard;
   const stride = cardW + gap;
@@ -144,7 +148,7 @@ const Preview = memo(function Preview({
         getItemLayout={(_, index) => ({length: stride, offset: stride * index, index})}
         scrollEnabled={false}
         showsHorizontalScrollIndicator={false}
-        style={{width, height: cardH * 1.12}}
+        style={{width, height: cardH * 1.12 + under}}
         contentContainerStyle={{paddingHorizontal: pad}}
         renderItem={({item, index}) => (
           <View style={[styles.cell, {width: stride}]}>
@@ -152,6 +156,7 @@ const Preview = memo(function Preview({
               card={item}
               width={cardW}
               height={cardH}
+              captionFs={captionFs || undefined}
               preferred={false}
               onFocus={() => {
                 onFocus(index);
@@ -185,9 +190,12 @@ const Results = memo(function Results({
   const title = cards[focused]?.title ?? cards[0]?.title ?? '';
   return (
     <View>
-      <Text style={[styles.resultTitle, {fontSize: width * 0.0195}]} numberOfLines={1}>
-        {title}
-      </Text>
+      {/* Covers of music and podcasts say it themselves. */}
+      {cards[0]?.square ? null : (
+        <Text style={[styles.resultTitle, {fontSize: width * 0.0195}]} numberOfLines={1}>
+          {title}
+        </Text>
+      )}
       <Preview cards={cards} variant={variant} width={width} maxCardH={maxCardH} onOpen={onOpen} onFocus={setFocused} />
     </View>
   );

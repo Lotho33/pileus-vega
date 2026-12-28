@@ -213,6 +213,7 @@ export function useAudioShelves(
           ...recent.slice(0, 12).map(trackItem),
         ],
         {
+          kinds: true,
           forget: i => (i.isDir ? audioHistory.forgetList(id, i.id) : audioHistory.forget(trackOf(id, i))),
         },
       );

@@ -3,7 +3,7 @@
 // JS, so nothing depends on which card the native engine finds nearest while a
 // row slides, and Vega and the Samsung web build behave the same.
 
-import React, {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Easing, Image, Pressable, StyleSheet, View} from 'react-native';
 import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
@@ -15,7 +15,7 @@ import type {CatalogItem} from '../gen/media';
 import {colors, px, scaledStyles} from '../theme';
 import {useAudio} from './controller';
 import {audioHistory} from './history';
-import {AudioTrack, fmtDate, fmtLength, fmtTime, isArtist, itemSubtitle} from './track';
+import {AudioTrack, fmtDate, fmtLength, fmtTime, isArtist, itemSubtitle, mixedKinds} from './track';
 
 export type Dir = 'left' | 'right' | 'up' | 'down';
 /** The liked songs, opened like any other list. */
@@ -279,7 +279,15 @@ export interface Shelf {
   onOpen: (item: CatalogItem, among: CatalogItem[]) => void;
   /** "Rimuovi dagli ascoltati di recente". */
   forget?: (item: CatalogItem) => void;
+  /** Each card says what it is; undefined: when they differ. */
+  kinds?: boolean;
 }
+
+const showsKinds = (s: Shelf) => s.kinds ?? mixedKinds(s.items);
+
+/** A card out loud: its title and the line under it. */
+export const spoken = (s: Shelf, i: CatalogItem) =>
+  [i.title, itemSubtitle(i, showsKinds(s))].filter(Boolean).join(', ');
 
 const usable = (s: Shelf) => !s.loading && s.items.length > 0;
 
@@ -392,6 +400,7 @@ const ShelfRow = memo(
     const first = useRef(0);
     const lead = (first.current = firstInView(first.current, col, fit, shelf.items.length));
     const x = useGlide(-lead * STRIDE);
+    const kinds = useMemo(() => showsKinds(shelf), [shelf]);
     return (
       <>
         <Text style={styles.shelfTitle} numberOfLines={1}>
@@ -407,7 +416,7 @@ const ShelfRow = memo(
             : shelf.items.map((item, i) =>
                 i < lead - 2 || i > lead + fit + 2 ? null : (
                   <View key={`${item.id}:${i}`} style={[styles.card, {left: PAD + i * STRIDE}]}>
-                    <Card item={item} on={active && i === col} progress={shelf.progress?.[item.id]} />
+                    <Card item={item} on={active && i === col} progress={shelf.progress?.[item.id]} kinds={kinds} />
                   </View>
                 ),
               )}
@@ -425,7 +434,17 @@ const ShelfRow = memo(
     a.shelf.progress === b.shelf.progress,
 );
 
-const Card = memo(function Card({item, on, progress}: {item: CatalogItem; on: boolean; progress?: number}) {
+const Card = memo(function Card({
+  item,
+  on,
+  progress,
+  kinds,
+}: {
+  item: CatalogItem;
+  on: boolean;
+  progress?: number;
+  kinds: boolean;
+}) {
   const artist = isArtist(item);
   return (
     <>
@@ -442,7 +461,7 @@ const Card = memo(function Card({item, on, progress}: {item: CatalogItem; on: bo
         {item.title}
       </Text>
       <Text style={[styles.cardSub, artist && styles.centered]} numberOfLines={1}>
-        {itemSubtitle(item)}
+        {itemSubtitle(item, kinds)}
       </Text>
     </>
   );

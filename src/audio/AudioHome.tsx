@@ -12,7 +12,7 @@ import {useAudio} from './controller';
 import {useAudioShelves} from './library';
 import {AudioTrack, pluginAudioKind} from './track';
 import {useTrackMenu} from './TrackMenu';
-import {KeyPage, Message, Shelves, useShelfCursor} from './ui';
+import {KeyPage, Message, Shelves, spoken, useShelfCursor} from './ui';
 
 function greeting(h: number): string {
   return h >= 5 && h < 13 ? 'Buongiorno' : h >= 13 && h < 18 ? 'Buon pomeriggio' : 'Buonasera';
@@ -64,7 +64,7 @@ export function AudioHome({
         onMenu={() => openMenu?.()}
         onHold={openMenu ? () => openMenu(true) : undefined}
         cards
-        label={cursor.item?.title ?? (empty ? 'Riprova' : 'Caricamento')}
+        label={(shelf && item && spoken(shelf, item)) ?? (empty ? 'Riprova' : 'Caricamento')}
         onKey={(dir, held) => {
           if (!cursor.move(dir) && !held) {
             if (dir === 'left') {

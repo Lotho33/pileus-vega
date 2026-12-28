@@ -28,6 +28,7 @@ import {
   PLAYLIST_PREFIX,
   Shelf,
   Shelves,
+  spoken,
   TrackList,
   useShelfCursor,
 } from './ui';
@@ -281,7 +282,11 @@ export function AudioList({
       onPlay(podcast ? [tracks[at]] : tracks, {index: podcast ? 0 : at, source: item});
     }
   };
-  const label = inButtons ? buttons[button]?.label : asRows ? cursor.item?.title : tracks[at]?.title;
+  const label = inButtons
+    ? buttons[button]?.label
+    : asRows
+    ? cursor.shelf && cursor.item && spoken(cursor.shelf, cursor.item)
+    : tracks[at]?.title;
   const total = tracks.reduce((n, t) => n + t.duration, 0);
   const bar = <ButtonBar buttons={buttons} at={inButtons && !covered ? button : -1} />;
 

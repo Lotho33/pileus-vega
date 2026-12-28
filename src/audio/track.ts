@@ -138,9 +138,48 @@ export function tracksOf(pluginId: string, items: CatalogItem[], show?: CatalogI
 
 export const isArtist = (i: CatalogItem) => i.isDir && i.extra?.kind === 'artist';
 
-/** The line under a card. */
-export function itemSubtitle(i: CatalogItem): string {
-  return isArtist(i) ? 'Artista' : i.isDir ? i.extra?.plot ?? '' : trackOf('', i).subtitle;
+/** What a cover is, in a word; '' where the title says it ("Brani che ti piacciono", a genre). */
+export function audioKindLabel(i: CatalogItem): string {
+  const kind = asKind(i.mediaType);
+  if (kind === 'podcast') {
+    return i.isDir ? 'Podcast' : 'Episodio';
+  }
+  if (!kind) {
+    return '';
+  }
+  switch (i.isDir ? i.extra?.kind : 'song') {
+    case 'song':
+      return 'Brano';
+    case 'album':
+      return 'Album';
+    case 'artist':
+      return 'Artista';
+    case 'playlist':
+      return 'Playlist';
+    default:
+      return '';
+  }
+}
+
+/** Things of several kinds together: only there each says which it is. */
+export const mixedKinds = (items: CatalogItem[]) => new Set(items.map(audioKindLabel).filter(Boolean)).size > 1;
+
+// A plugin may say it already, in a word of its own: "Singolo • 2024".
+const SAYS_KIND = /^(Album|Singolo|EP|Raccolta|Playlist|Artista|Podcast)(?=\s*[•·]|$)/;
+
+/** The line under a card: who made it, and what it is with `kind`. */
+export function itemSubtitle(i: CatalogItem, kind = false): string {
+  if (isArtist(i)) {
+    return 'Artista';
+  }
+  const by = i.isDir ? i.extra?.plot ?? '' : trackOf('', i).subtitle;
+  if (!kind) {
+    return by;
+  }
+  if (i.isDir && SAYS_KIND.test(by)) {
+    return by.replace(/ • /g, ' · ');
+  }
+  return [audioKindLabel(i), by].filter(Boolean).join(' · ');
 }
 
 export function fmtTime(secs: number): string {

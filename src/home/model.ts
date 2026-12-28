@@ -2,6 +2,7 @@
 // feed the same hero + carousel widgets, so they're normalized here
 // (the Flutter app does the same with its SDUI CardData).
 
+import {itemSubtitle} from '../audio/track';
 import {LangBadge, languageBadges} from '../core/language';
 import {fullCoverUrl, isAudioPlugin, isAudioType} from '../core/covers';
 import {cardBadgeLabel, catalogItemBadge} from '../core/ranking';
@@ -62,7 +63,7 @@ export interface CardModel {
   square?: boolean;
   /** Second line under a landscape card's title (CW: "Serie · S2 · E5"). */
   overline: string;
-  /** Who is behind a square cover (the artist, the show), under its title. */
+  /** What a square cover is and who is behind it ("Brano · Artista"), under its title. */
   by?: string;
   /** 0..1, CW only. */
   progress: number;
@@ -173,6 +174,7 @@ export function catalogCard(
     title: i.title,
     image: wide ? i.bannerUrl || i.posterUrl : i.posterUrl,
     square: audio && !wide,
+    by: audio ? itemSubtitle(i, true) : undefined,
     overline: '',
     progress: 0,
     progressLabel: '',

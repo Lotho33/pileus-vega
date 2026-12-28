@@ -86,9 +86,12 @@ function CardImage({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [src, setSrc] = useState(uri);
   const [failed, setFailed] = useState(false);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
   const errored = () => {
     done.current?.();
     fails.current += 1;
@@ -172,7 +175,7 @@ export const PosterCard = memo(
         <Pressable
           ref={ref}
           hasTVPreferredFocus={p.preferred}
-          accessibilityLabel={p.card.title}
+          accessibilityLabel={p.card.by ? `${p.card.title}, ${p.card.by}` : p.card.title}
           onFocus={() => {
             // The row already says how the card looks (`lit`, moved on the key
             // press): tracking the native focus as well re-rendered the card a
@@ -285,7 +288,11 @@ export const PosterCard = memo(
           </Text>
           {p.card.by ? (
             <Text
-              style={[styles.caption2, styles.caption2By, {fontSize: p.captionFs * 0.86, lineHeight: p.captionFs * 1.3}]}
+              style={[
+                styles.caption2,
+                styles.caption2By,
+                {fontSize: p.captionFs * 0.86, lineHeight: p.captionFs * 1.3},
+              ]}
               numberOfLines={1}
               ellipsizeMode="tail">
               {p.card.by}

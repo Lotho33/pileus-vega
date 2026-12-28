@@ -143,11 +143,13 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
   const year = h.year > 0 ? String(h.year) : '';
   const rating = h.rating > 0 ? h.rating : 0;
   const meta = year || rating;
+  const kind = card.square ? card.by : '';
   return (
     <View style={{paddingHorizontal: hPad, marginTop: 8 * s}}>
       <Text style={[styles.infoTitle, {fontSize: 34 * s}]} numberOfLines={1}>
         {h.title}
       </Text>
+      {kind ? <Text style={[styles.infoMeta, {fontSize: 20 * s}]}>{kind}</Text> : null}
       {meta ? (
         <View style={styles.infoMetaRow}>
           {year ? <Text style={[styles.infoMeta, {fontSize: 20 * s}]}>{year}</Text> : null}
@@ -164,7 +166,8 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
           ))}
         </View>
       ) : null}
-      {h.plot ? (
+      {/* An album's is that same line. */}
+      {h.plot && !(card.square && card.open.isDir && card.open.mediaType === 'music') ? (
         <Text style={[styles.infoPlot, {fontSize: 17 * s, lineHeight: 17 * s * 1.5}]} numberOfLines={3}>
           {h.plot}
         </Text>
@@ -172,6 +175,9 @@ function ItemInfo({card, H, hPad}: {card: CardModel; H: number; hPad: number}) {
     </View>
   );
 }
+
+/** Title and kind under a square cover. */
+const CAPTION = 21 / 1080;
 
 export function SearchScreen({
   plugin,
@@ -196,7 +202,7 @@ export function SearchScreen({
   const L = useMemo(() => {
     const l = computeLayout(W, H);
     // Records and podcasts have square covers.
-    return square ? {...l, posterW: l.posterH * 0.8, posterH: l.posterH * 0.8} : l;
+    return square ? {...l, posterW: l.posterH * 0.7, posterH: l.posterH * 0.7} : l;
   }, [W, H, square]);
   const keplerBack = useKeplerBackHandler();
   const hPad = W * (48 / 1920);
@@ -613,6 +619,7 @@ export function SearchScreen({
               cards={cards}
               variant={results?.variant ?? 'poster'}
               L={L}
+              captionFs={square ? H * CAPTION : undefined}
               isInactive={gate}
               takeFocus={false}
               focusRequest={refocus ? {index: focused, token: refocus} : null}

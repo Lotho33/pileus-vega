@@ -52,7 +52,8 @@ import {NowPlaying} from '../src/audio/NowPlaying';
 import {firstInView} from '../src/audio/ui';
 import {audioHistory} from '../src/audio/history';
 import {mixesFrom} from '../src/audio/library';
-import {trackOf} from '../src/audio/track';
+import {itemSubtitle, mixedKinds, trackItem, trackOf} from '../src/audio/track';
+import {catalogCard} from '../src/home/model';
 
 const plugin = PluginInfo.fromPartial({
   pluginId: 'yt',
@@ -79,7 +80,9 @@ const press = (eventType: string) =>
   });
 /** The only thing with the focus: what OK does, and what it is called. */
 const sink = () => tree.root.findAll(n => n.props.accessibilityRole === 'button' && !!n.props.onPress)[0];
-const label = () => sink().props.accessibilityLabel;
+const spoken = (): string => sink().props.accessibilityLabel;
+/** The title alone: a cover also says what it is. */
+const label = () => spoken().split(', ')[0];
 const ok = () => act(() => sink().props.onPress());
 
 afterEach(() => {
@@ -315,6 +318,59 @@ const home = (onOpen = jest.fn()) =>
     />,
   ).then(() => onOpen);
 const settled = () => wait(320);
+
+describe('brano o album', () => {
+  const song = CatalogItem.fromPartial({
+    id: 's',
+    title: "Un gol sotto l'albero",
+    mediaType: 'music',
+    extra: {artist: 'Banda'},
+  });
+  const dir = (kind: string, plot: string, mediaType = 'music') =>
+    CatalogItem.fromPartial({id: 'd', title: song.title, mediaType, isDir: true, extra: {kind, plot}});
+
+  test('la riga sotto il titolo', () => {
+    expect(itemSubtitle(song, true)).toBe('Brano · Banda');
+    expect(itemSubtitle(song)).toBe('Banda');
+    expect(itemSubtitle(dir('album', 'Banda'), true)).toBe('Album · Banda');
+    // Said once, in the plugin's own word.
+    expect(itemSubtitle(dir('album', 'Album • Banda • 2024'), true)).toBe('Album · Banda · 2024');
+    expect(itemSubtitle(dir('album', 'Singolo • 2024'), true)).toBe('Singolo · 2024');
+    expect(itemSubtitle(dir('album', 'EPica'), true)).toBe('Album · EPica');
+    expect(itemSubtitle(dir('playlist', ''), true)).toBe('Playlist');
+    expect(itemSubtitle(dir('artist', ''), true)).toBe('Artista');
+    expect(itemSubtitle(dir('genre', ''), true)).toBe('');
+    expect(itemSubtitle(dir('', 'Autore', 'podcast'), true)).toBe('Podcast · Autore');
+    expect(itemSubtitle(trackItem({...trackOf('p', song), podcast: true}), true)).toBe('Episodio · Banda');
+  });
+
+  test('solo dove i tipi sono diversi', () => {
+    expect(mixedKinds([song, song])).toBe(false);
+    expect(mixedKinds([song, dir('genre', '')])).toBe(false);
+    expect(mixedKinds([song, dir('album', '')])).toBe(true);
+  });
+
+  test('nella ricerca, non sui film', () => {
+    expect(catalogCard('yt', song, 'poster').by).toBe('Brano · Banda');
+    expect(catalogCard('yt', dir('album', 'Banda'), 'poster').by).toBe('Album · Banda');
+    expect(catalogCard('m', {...song, mediaType: 'movie'}, 'poster').by).toBeUndefined();
+  });
+
+  test('ascoltati di recente: stesso titolo, etichette diverse, anche a voce', async () => {
+    audioHistory._reset();
+    audioHistory.addRecent(trackOf('yt', song));
+    audioHistory.addRecentList('yt', dir('album', 'Banda'));
+    await home();
+    press('right');
+    expect(spoken()).toBe("Un gol sotto l'albero, Album · Banda");
+    press('right');
+    expect(spoken()).toBe("Un gol sotto l'albero, Brano · Banda");
+    // A row of songs only: its title says it.
+    press('down');
+    expect(spoken()).not.toContain('Brano');
+    audioHistory._reset();
+  });
+});
 
 describe('home: OK tenuto premuto', () => {
   beforeEach(() => {
