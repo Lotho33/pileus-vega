@@ -5,13 +5,14 @@
 // so that one press is dropped — and only that one: the next OK goes down
 // fresh and counts at once, however quickly it follows.
 
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 import {FocusTint, PopIn, useFocusScale, usePresenceLeaving} from './Motion';
 import {Animated} from 'react-native';
 import {Text} from './Text';
-import {TVFocusGuideView, useKeplerBackHandler, useTVEventHandler} from '@amazon-devices/react-native-kepler';
+import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {focusSoon} from '../core/focus';
+import {useOkArmed} from '../core/okArmed';
 import {colors, px, scaledStyles} from '../theme';
 import {Icon, IconName} from './Icon';
 
@@ -24,8 +25,6 @@ export interface MenuAction {
 }
 
 const DESTRUCTIVE = '#EF4444';
-// If the opening key's release never shows up (opened some other way).
-const ARM_FALLBACK_MS = 1200;
 
 function MenuRow({action, first, armed}: {action: MenuAction; first: boolean; armed: () => boolean}) {
   const ref = useRef<View>(null);
@@ -96,49 +95,7 @@ export function ContextMenu({
     return () => sub.remove();
   }, [keplerBack]);
 
-  const armedRef = useRef(false);
-  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const arm = (ms: number) => {
-    if (armTimer.current) {
-      clearTimeout(armTimer.current);
-    }
-    armTimer.current = setTimeout(() => (armedRef.current = true), ms);
-  };
-  useEffect(() => {
-    arm(ARM_FALLBACK_MS);
-    return () => {
-      if (armTimer.current) {
-        clearTimeout(armTimer.current);
-      }
-    };
-  }, []);
-  // 'held' until the opening OK goes up, then 'released' until a new OK goes
-  // down: that key-down arms the rows, so its own press works. The opening
-  // release's press (whichever side of its key-up it lands) finds them inert.
-  const phase = useRef<'held' | 'released'>('held');
-  // Registered once: kepler re-subscribes the native listener whenever the
-  // handler identity changes, so it is held in a ref (as in PlayerScreen).
-  const keyHandler = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
-  keyHandler.current = evt => {
-    // Vega names OK 'enter' ('select' elsewhere).
-    if (armedRef.current || (evt.eventType !== 'select' && evt.eventType !== 'enter')) {
-      return;
-    }
-    if (evt.eventKeyAction === 1) {
-      phase.current = 'released';
-      arm(ARM_FALLBACK_MS);
-    } else if (phase.current === 'released') {
-      if (armTimer.current) {
-        clearTimeout(armTimer.current);
-      }
-      armedRef.current = true;
-    } else {
-      // Repeats of the held key push the fallback back.
-      arm(ARM_FALLBACK_MS);
-    }
-  };
-  useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
-  const armed = () => armedRef.current;
+  const armed = useOkArmed();
   return (
     <PopIn style={styles.scrim}>
       <TVFocusGuideView

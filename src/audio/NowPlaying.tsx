@@ -133,10 +133,10 @@ export function NowPlaying({
     }, SEEK_COMMIT_MS);
   };
 
-  const openMenu = () => {
+  const openMenu = (held?: boolean) => {
     if (inQueue) {
       const e = upcoming[row];
-      menu.open(e.track, () => a.removeFromQueue(e));
+      menu.open(e.track, () => a.removeFromQueue(e), held);
     } else if (t) {
       menu.open(t);
     }
@@ -193,7 +193,8 @@ export function NowPlaying({
         label={label}
         onKey={onKey}
         onOk={onOk}
-        onMenu={openMenu}
+        onMenu={() => openMenu()}
+        onHold={inQueue ? () => openMenu(true) : undefined}
         onBack={() => {
           if (queue) {
             setQueue(false);

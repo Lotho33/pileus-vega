@@ -850,6 +850,7 @@ export function HomeScreen() {
           onOpenSearch={() => setSearchOpen(true)}
           onOpen={item => openAudio(plugin.pluginId, item)}
           onResume={(t, from) => playAudio([t], {from})}
+          onToast={setToast}
         />
       ) : ready ? (
         <PluginHome

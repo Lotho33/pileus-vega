@@ -1,5 +1,6 @@
 // What can be done with a song or an episode, from the right of the screen:
 // → on its row, or "Altro" in the player (pileus-player's tv_track_menu.dart).
+// Held OK on a cover of the home: the same, for albums and artists too.
 
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, StyleSheet, View} from 'react-native';
@@ -12,8 +13,9 @@ import {colors, px, scaledStyles} from '../theme';
 import {audio} from './controller';
 import {audioHistory} from './history';
 import {albumOf} from './library';
-import {artistItem, AudioTrack, showItem, trackItem} from './track';
-import {Cover, KeyPage} from './ui';
+import {useOkArmed} from '../core/okArmed';
+import {artistItem, AudioTrack, isArtist, showItem, trackItem, trackOf} from './track';
+import {Cover, KeyPage, LIKED_ID, PLAYLIST_PREFIX} from './ui';
 
 const WIDTH = px(620);
 
@@ -21,6 +23,13 @@ interface Action {
   icon: IconName;
   label: string;
   run: () => void;
+}
+
+interface Head {
+  cover: string;
+  title: string;
+  sub: string;
+  podcast: boolean;
 }
 
 export interface MenuHost {
@@ -102,13 +111,54 @@ function actionsOf(t: AudioTrack, {onOpen, onToast}: MenuHost, remove?: () => vo
   return out;
 }
 
+/** What can be done with the cover of a home: `forget` takes it out of the recent ones. */
+function actionsOfItem(pluginId: string, i: CatalogItem, host: MenuHost, forget?: () => void): Action[] {
+  const out: Action[] = [];
+  const own = i.id === LIKED_ID || i.id.startsWith(PLAYLIST_PREFIX);
+  if (!i.isDir) {
+    out.push(...actionsOf(trackOf(pluginId, i), host));
+  } else if (!own && i.extra?.kind !== 'genre') {
+    const list = myList.snapshot();
+    if (list.supported) {
+      const saved = list.items.some(x => x.pluginId === pluginId && x.mediaId === i.id);
+      const follow = isArtist(i) || i.mediaType === 'podcast';
+      out.push({
+        icon: saved ? 'heart' : 'heartBorder',
+        label: follow
+          ? saved
+            ? 'Smetti di seguire'
+            : 'Segui'
+          : saved
+          ? 'Togli dalla libreria'
+          : 'Aggiungi alla libreria',
+        run: () => {
+          myList.toggle(myListItemFrom(pluginId, i)).then(r => {
+            if (r !== true && r !== false) {
+              host.onToast('Non è stato possibile aggiornare la libreria');
+            }
+          });
+        },
+      });
+    }
+  }
+  if (forget && i.id !== LIKED_ID) {
+    out.push({icon: 'close', label: 'Rimuovi dagli ascoltati di recente', run: forget});
+  }
+  return out;
+}
+
+const headOf = (t: AudioTrack): Head => ({cover: t.cover, title: t.title, sub: t.subtitle, podcast: t.podcast});
+
 /** `open` it, draw `node` after the page, and cover the page while `isOpen`. */
 export function useTrackMenu(host: MenuHost): {
-  open: (t: AudioTrack, remove?: () => void) => void;
+  /** `held`: with OK still down. */
+  open: (t: AudioTrack, remove?: () => void, held?: boolean) => void;
+  /** null: there is nothing to do with it, no menu. */
+  forItem: (pluginId: string, i: CatalogItem, forget?: () => void) => ((held?: boolean) => void) | null;
   isOpen: boolean;
   node: React.ReactNode;
 } {
-  const [menu, setMenu] = useState<{t: AudioTrack; actions: Action[]; n: number} | null>(null);
+  const [menu, setMenu] = useState<{head: Head; actions: Action[]; held: boolean; n: number} | null>(null);
   const last = useRef(menu);
   if (menu) {
     last.current = menu;
@@ -116,33 +166,55 @@ export function useTrackMenu(host: MenuHost): {
   const isOpen = !!menu;
   const held = useLinger(isOpen, 'dialogs');
   const shown = last.current;
+  const show = (head: Head, actions: Action[], byHold = false) =>
+    setMenu({head, actions, held: byHold, n: (last.current?.n ?? 0) + 1});
   return {
-    open: (t, remove) => {
+    open: (t, remove, byHold) => {
       const actions = actionsOf(t, host, remove);
       if (actions.length) {
-        setMenu({t, actions, n: (last.current?.n ?? 0) + 1});
+        show(headOf(t), actions, byHold);
       }
+    },
+    forItem: (pluginId, i, forget) => {
+      const actions = actionsOfItem(pluginId, i, host, forget);
+      if (!actions.length) {
+        return null;
+      }
+      const head = i.isDir
+        ? {cover: i.posterUrl, title: i.title, sub: i.extra?.plot ?? '', podcast: i.mediaType === 'podcast'}
+        : headOf(trackOf(pluginId, i));
+      return byHold => show(head, actions, byHold);
     },
     isOpen,
     node:
       held && shown ? (
-        <TrackMenu key={shown.n} t={shown.t} actions={shown.actions} leaving={!isOpen} onClose={() => setMenu(null)} />
+        <TrackMenu
+          key={shown.n}
+          head={shown.head}
+          held={shown.held}
+          actions={shown.actions}
+          leaving={!isOpen}
+          onClose={() => setMenu(null)}
+        />
       ) : null,
   };
 }
 
 function TrackMenu({
-  t,
+  head,
+  held,
   actions,
   leaving,
   onClose,
 }: {
-  t: AudioTrack;
+  head: Head;
+  held: boolean;
   actions: Action[];
   leaving: boolean;
   onClose: () => void;
 }) {
   const [at, setAt] = useState(0);
+  const armed = useOkArmed(held);
   const v = useInOut(leaving, 'dialogs', undefined, EXIT_MS);
   const slide = useMemo(() => v.interpolate({inputRange: [0, 1], outputRange: [WIDTH, 0]}), [v]);
   const closing = useRef(leaving);
@@ -163,7 +235,7 @@ function TrackMenu({
       covered={leaving}
       label={actions[at]?.label ?? ''}
       onBack={() => close()}
-      onOk={() => close(actions[at]?.run)}
+      onOk={() => armed() && close(actions[at]?.run)}
       onKey={(dir, isHeld) => {
         if (dir === 'left') {
           if (!isHeld) {
@@ -176,13 +248,13 @@ function TrackMenu({
       <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, styles.scrim, {opacity: v}]} />
       <Animated.View collapsable={false} style={[styles.panel, {transform: [{translateX: slide}]}]}>
         <View style={styles.head}>
-          <Cover uri={t.cover} size={px(96)} radius={px(8)} icon={t.podcast ? 'mic' : 'note'} />
+          <Cover uri={head.cover} size={px(96)} radius={px(8)} icon={head.podcast ? 'mic' : 'note'} />
           <View style={styles.words}>
             <Text style={styles.title} numberOfLines={2}>
-              {t.title}
+              {head.title}
             </Text>
             <Text style={styles.sub} numberOfLines={1}>
-              {t.subtitle}
+              {head.sub}
             </Text>
           </View>
         </View>

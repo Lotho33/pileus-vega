@@ -228,11 +228,16 @@ export function AudioList({
   }, [tracks, opened.id]);
 
   const empty = !!items && !items.length;
-  const openMenu = () => {
-    if (!inButtons && !asRows && tracks[at] && !error) {
-      menu.open(tracks[at]);
-    }
-  };
+  // Null where there is nothing to do: no menu, and a slow OK still opens.
+  const onCover = asRows ? cursor.item : undefined;
+  const openMenu: ((held?: boolean) => void) | null =
+    inButtons || error || !items
+      ? null
+      : onCover
+      ? menu.forItem(pluginId, onCover)
+      : !asRows && tracks[at]
+      ? held => menu.open(tracks[at], undefined, held)
+      : null;
   const onKey = (dir: Dir, held: boolean) => {
     if (!items || empty || error) {
       return;
@@ -254,7 +259,7 @@ export function AudioList({
       setButton(0);
     } else if (dir === 'right') {
       if (!held) {
-        openMenu();
+        openMenu?.();
       }
     } else {
       setAt(a => Math.max(0, Math.min(tracks.length - 1, a + (dir === 'down' ? 1 : -1))));
@@ -288,7 +293,8 @@ export function AudioList({
         label={label ?? item.title}
         onKey={onKey}
         onOk={onOk}
-        onMenu={openMenu}
+        onMenu={() => openMenu?.()}
+        onHold={openMenu ? () => openMenu(true) : undefined}
         onBack={onBack}>
         <Backdrop uri={item.posterUrl} />
         {error ? (

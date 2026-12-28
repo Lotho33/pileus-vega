@@ -37,6 +37,7 @@ export function KeyPage({
   onKey,
   onOk,
   onMenu,
+  onHold,
   onBack,
   children,
 }: {
@@ -51,6 +52,8 @@ export function KeyPage({
   onOk: () => void;
   /** The remote's ☰ key. */
   onMenu?: () => void;
+  /** OK held down. Absent where there is no menu: a slow press still opens. */
+  onHold?: () => void;
   /** Absent: Back is the host's. */
   onBack?: () => void;
   children: React.ReactNode;
@@ -111,6 +114,7 @@ export function KeyPage({
         accessibilityRole="button"
         accessibilityLabel={label}
         onPress={() => !gate() && onOk()}
+        onLongPress={onHold && (() => !gate() && onHold())}
       />
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         {children}
@@ -273,6 +277,8 @@ export interface Shelf {
   /** How far each item was listened to, by id (0..1). */
   progress?: Record<string, number>;
   onOpen: (item: CatalogItem, among: CatalogItem[]) => void;
+  /** "Rimuovi dagli ascoltati di recente". */
+  forget?: (item: CatalogItem) => void;
 }
 
 const usable = (s: Shelf) => !s.loading && s.items.length > 0;
@@ -321,6 +327,7 @@ export function useShelfCursor(shelves: Shelf[]) {
     row,
     colOf,
     move,
+    shelf,
     item: shelf ? shelf.items[colOf(shelf)] : undefined,
     open: () => {
       const s = now.current.shelves[now.current.row];

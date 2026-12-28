@@ -11,6 +11,7 @@ import {colors, px, scaledStyles} from '../theme';
 import {useAudio} from './controller';
 import {useAudioShelves} from './library';
 import {AudioTrack, pluginAudioKind} from './track';
+import {useTrackMenu} from './TrackMenu';
 import {KeyPage, Message, Shelves, useShelfCursor} from './ui';
 
 function greeting(h: number): string {
@@ -25,6 +26,7 @@ export function AudioHome({
   onOpenSearch,
   onOpen,
   onResume,
+  onToast,
 }: {
   plugin: PluginInfo;
   cw: ContinueWatchingItem[];
@@ -34,6 +36,7 @@ export function AudioHome({
   onOpenSearch: () => void;
   onOpen: (item: CatalogItem, among: CatalogItem[]) => void;
   onResume: (t: AudioTrack, from: number) => void;
+  onToast: (text: string) => void;
 }) {
   useEffect(() => perf.enterScreen('audio home'), []);
   const {width} = useWindowDimensions();
@@ -50,47 +53,56 @@ export function AudioHome({
   const cursor = useShelfCursor(shelves);
   const now = useAudio().track;
   const empty = !shelves.length;
+  const menu = useTrackMenu({onOpen: i => onOpen(i, [i]), onToast});
+  const {item, shelf} = cursor;
+  const forget = shelf?.forget;
+  const openMenu = item && menu.forItem(plugin.pluginId, item, forget && (() => forget(item)));
   return (
-    <KeyPage
-      covered={inactive}
-      cards
-      label={cursor.item?.title ?? (empty ? 'Riprova' : 'Caricamento')}
-      onKey={(dir, held) => {
-        if (!cursor.move(dir) && !held) {
-          if (dir === 'left') {
-            onOpenNav();
-          } else if (dir === 'up') {
-            onOpenSearch();
+    <>
+      <KeyPage
+        covered={inactive || menu.isOpen}
+        onMenu={() => openMenu?.()}
+        onHold={openMenu ? () => openMenu(true) : undefined}
+        cards
+        label={cursor.item?.title ?? (empty ? 'Riprova' : 'Caricamento')}
+        onKey={(dir, held) => {
+          if (!cursor.move(dir) && !held) {
+            if (dir === 'left') {
+              onOpenNav();
+            } else if (dir === 'up') {
+              onOpenSearch();
+            }
           }
-        }
-      }}
-      onOk={() => (empty ? retry() : cursor.open())}>
-      <View style={styles.header}>
-        <Icon name={pluginAudioKind(plugin) === 'podcast' ? 'mic' : 'note'} size={px(44)} color={colors.primary} />
-        <Text style={styles.hello}>{greeting(new Date().getHours())}</Text>
-        <View style={styles.flex} />
-        {now ? (
-          <>
-            <Icon name="equalizer" size={px(26)} color={colors.primary} />
-            <Text style={styles.now} numberOfLines={1}>
-              {[now.title, now.subtitle].filter(Boolean).join(' · ')}
-            </Text>
-          </>
-        ) : null}
-      </View>
-      {empty ? (
-        <Message
-          button="Riprova"
-          text={
-            failed
-              ? 'Non è stato possibile caricare la home.'
-              : `Nessuna proposta da ${plugin.name} al momento. La ricerca funziona comunque.`
-          }
-        />
-      ) : (
-        <Shelves shelves={shelves} cursor={cursor} active={!inactive} width={width} />
-      )}
-    </KeyPage>
+        }}
+        onOk={() => (empty ? retry() : cursor.open())}>
+        <View style={styles.header}>
+          <Icon name={pluginAudioKind(plugin) === 'podcast' ? 'mic' : 'note'} size={px(44)} color={colors.primary} />
+          <Text style={styles.hello}>{greeting(new Date().getHours())}</Text>
+          <View style={styles.flex} />
+          {now ? (
+            <>
+              <Icon name="equalizer" size={px(26)} color={colors.primary} />
+              <Text style={styles.now} numberOfLines={1}>
+                {[now.title, now.subtitle].filter(Boolean).join(' · ')}
+              </Text>
+            </>
+          ) : null}
+        </View>
+        {empty ? (
+          <Message
+            button="Riprova"
+            text={
+              failed
+                ? 'Non è stato possibile caricare la home.'
+                : `Nessuna proposta da ${plugin.name} al momento. La ricerca funziona comunque.`
+            }
+          />
+        ) : (
+          <Shelves shelves={shelves} cursor={cursor} active={!inactive && !menu.isOpen} width={width} />
+        )}
+      </KeyPage>
+      {menu.node}
+    </>
   );
 }
 

@@ -201,14 +201,21 @@ export function useAudioShelves(
     } else {
       const mine = savedOf(id, saved);
       const recent = audioHistory.recent(id);
-      add('#recent', 'Ascoltati di recente', [
-        ...(supported ? [likedItem()] : []),
-        ...audioHistory
-          .recentLists(id)
-          .filter(i => i.id !== LIKED_ID)
-          .slice(0, 5),
-        ...recent.slice(0, 12).map(trackItem),
-      ]);
+      add(
+        '#recent',
+        'Ascoltati di recente',
+        [
+          ...(supported ? [likedItem()] : []),
+          ...audioHistory
+            .recentLists(id)
+            .filter(i => i.id !== LIKED_ID)
+            .slice(0, 5),
+          ...recent.slice(0, 12).map(trackItem),
+        ],
+        {
+          forget: i => (i.isDir ? audioHistory.forgetList(id, i.id) : audioHistory.forget(trackOf(id, i))),
+        },
+      );
       add('#own', 'Le tue playlist', playlists.map(playlistItem));
       add('#mixes', 'Fatti per te', mixesFrom([...recent, ...likedSongs(id, saved).map(i => trackOf(id, i))]));
       add('#artists', 'I tuoi artisti', mine.filter(isArtist));

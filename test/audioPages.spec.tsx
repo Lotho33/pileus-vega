@@ -50,6 +50,8 @@ import {AudioList} from '../src/audio/AudioList';
 import {audio} from '../src/audio/controller';
 import {NowPlaying} from '../src/audio/NowPlaying';
 import {firstInView} from '../src/audio/ui';
+import {audioHistory} from '../src/audio/history';
+import {mixesFrom} from '../src/audio/library';
 import {trackOf} from '../src/audio/track';
 
 const plugin = PluginInfo.fromPartial({
@@ -107,6 +109,7 @@ test('home: the rows, each with its own place, and the menu on the left edge', a
       onOpenSearch={() => {}}
       onOpen={onOpen}
       onResume={() => {}}
+      onToast={() => {}}
     />,
   );
   // "Ascoltati di recente" has the liked songs, on a server with La mia lista.
@@ -267,4 +270,127 @@ test('a long list: the next page comes near the end, the cursor stays', async ()
   }
   expect(asked).toEqual([1, 2]);
   api.browse = was;
+});
+
+// ── held OK in the home ─────────────────────────────────────────────────────
+
+const track = (id: string) => trackOf('yt', mockSongs.find(s => s.id === id)!);
+const key = (eventType: string, eventKeyAction: number) =>
+  act(() => mockKeys.forEach(k => k.current({eventType, eventKeyAction})));
+/** The menu is drawn over the page: the last one with the focus. */
+const over = () => {
+  const all = tree.root.findAll(n => n.props.accessibilityRole === 'button' && !!n.props.onPress);
+  return all[all.length - 1].props;
+};
+/** As the remote does it: down, the long press, then the release with its stray press. */
+const hold = () => {
+  key('select', 0);
+  act(() => over().onLongPress());
+  key('select', 1);
+  act(() => over().onPress());
+};
+const okOver = () => {
+  key('select', 0);
+  act(() => over().onPress());
+  key('select', 1);
+};
+const FORGET = 'Rimuovi dagli ascoltati di recente';
+const toForget = () => {
+  for (let i = 0; i < 12 && over().accessibilityLabel !== FORGET; i++) {
+    press('down');
+  }
+  expect(over().accessibilityLabel).toBe(FORGET);
+};
+const home = (onOpen = jest.fn()) =>
+  mount(
+    <AudioHome
+      plugin={plugin}
+      cw={[]}
+      inactive={false}
+      onOpenNav={() => {}}
+      onOpenSearch={() => {}}
+      onOpen={onOpen}
+      onResume={() => {}}
+      onToast={() => {}}
+    />,
+  ).then(() => onOpen);
+const settled = () => wait(320);
+
+describe('home: OK tenuto premuto', () => {
+  beforeEach(() => {
+    audioHistory._reset();
+    audioHistory.addRecent(track('Uno'));
+    audioHistory.addRecent(track('Due'));
+    audioHistory.addRecentList('yt', album);
+    audioHistory.savePosition(track('Uno'), 50, 200);
+  });
+  afterEach(() => audioHistory._reset());
+
+  test('apre il menu, il rilascio non sceglie niente; tolta una voce, tocca alla successiva', async () => {
+    const onOpen = await home();
+    // The liked songs, always there: nothing to do with them, a held OK opens.
+    expect(label()).toBe('Brani che ti piacciono');
+    expect(over().onLongPress).toBeUndefined();
+    press('right');
+    expect(label()).toBe('Album');
+    press('right');
+    expect(label()).toBe('Due');
+    hold();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(audioHistory.recent('yt')).toHaveLength(2);
+    toForget();
+    okOver();
+    expect(audioHistory.recent('yt').map(t => t.id)).toEqual(['Uno']);
+    expect(audioHistory.recentLists('yt').map(i => i.id)).toEqual(['al']);
+    await settled();
+    expect(label()).toBe('Uno');
+    ok();
+    expect(onOpen.mock.calls[0][0].id).toBe('Uno');
+  });
+
+  test('una lista, poi tutto: il cursore resta su una voce che c’è; i punti di ripresa restano', async () => {
+    await home();
+    press('right');
+    for (const left of ['Due', 'Uno']) {
+      hold();
+      toForget();
+      okOver();
+      await settled();
+      expect(label()).toBe(left);
+    }
+    hold();
+    toForget();
+    okOver();
+    await settled();
+    expect(audioHistory.recentLists('yt')).toEqual([]);
+    expect(audioHistory.recent('yt')).toEqual([]);
+    expect(audioHistory.position('yt', 'Uno')?.at).toBe(50);
+    // The last one gone, the one before it.
+    expect(label()).toBe('Brani che ti piacciono');
+  });
+
+  test('«Rimuovi» solo in quella riga', async () => {
+    await home();
+    press('down');
+    while (label() !== 'Due') {
+      press('right');
+    }
+    hold();
+    const seen = new Set<string>();
+    for (let i = 0; i < 8; i++) {
+      seen.add(over().accessibilityLabel);
+      press('down');
+    }
+    expect([...seen]).toEqual(['Aggiungi ai preferiti']);
+  });
+});
+
+test('«Fatti per te» segue gli ascoltati di recente', () => {
+  const radio = {...track('Uno'), radioId: 'R1'};
+  expect(mixesFrom([radio])).toHaveLength(1);
+  audioHistory.addRecent(track('Uno'));
+  const before = audioHistory.version();
+  audioHistory.forget(track('Uno'));
+  expect(audioHistory.version()).toBeGreaterThan(before);
+  expect(mixesFrom(audioHistory.recent('yt'))).toEqual([]);
 });

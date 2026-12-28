@@ -84,9 +84,18 @@ export const audioHistory = {
     write(t.pluginId, {recent: onTop(trackItem(t), items(shelf(t.pluginId)?.recent), MAX_RECENT)});
     changed();
   },
+  /** Out of the songs played last; where an episode was left stays. */
+  forget(t: AudioTrack) {
+    write(t.pluginId, {recent: items(shelf(t.pluginId)?.recent).filter(i => i.id !== t.id)});
+    changed();
+  },
   recentLists: (pluginId: string): CatalogItem[] => items(shelf(pluginId)?.lists),
   addRecentList(pluginId: string, i: CatalogItem) {
     write(pluginId, {lists: onTop(i, items(shelf(pluginId)?.lists), MAX_LISTS)});
+    changed();
+  },
+  forgetList(pluginId: string, id: string) {
+    write(pluginId, {lists: items(shelf(pluginId)?.lists).filter(i => i.id !== id)});
     changed();
   },
   /** Where an episode was left on this device, in seconds; null = never opened. */
