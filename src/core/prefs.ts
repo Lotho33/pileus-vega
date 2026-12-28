@@ -7,6 +7,7 @@
 //   "plugins": { "order": [...], "hiddenPlugins": [...],
 //                "catalogs": { "<pluginId>": {"order": [...], "hidden": [...]} } } }
 
+import {pluginAudioKind} from '../audio/track';
 import type {CatalogDef, PluginInfo} from '../gen/media';
 
 export interface PluginPrefs {
@@ -15,8 +16,7 @@ export interface PluginPrefs {
   catalogs: Record<string, {order: string[]; hidden: Set<string>}>;
 }
 
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
 export function parsePluginPrefs(json: string): PluginPrefs {
   const empty: PluginPrefs = {order: [], hidden: new Set(), catalogs: {}};
@@ -68,11 +68,7 @@ export function applyPluginPrefs(plugins: PluginInfo[], prefs: PluginPrefs): Plu
   );
 }
 
-export function applyCatalogPrefs(
-  pluginId: string,
-  catalogs: CatalogDef[],
-  prefs: PluginPrefs,
-): CatalogDef[] {
+export function applyCatalogPrefs(pluginId: string, catalogs: CatalogDef[], prefs: PluginPrefs): CatalogDef[] {
   const c = prefs.catalogs[pluginId];
   if (!c) {
     return catalogs;
@@ -86,7 +82,13 @@ export function applyCatalogPrefs(
 
 /** Same gate as home_view.dart's _isPluginReady. */
 export function isPluginReady(p: PluginInfo): boolean {
-  return !p.needsConfig && p.statusLabel !== 'syncing' && p.statusLabel !== 'error' && p.catalogs.length > 0;
+  return (
+    !p.needsConfig &&
+    p.statusLabel !== 'syncing' &&
+    p.statusLabel !== 'error' &&
+    // Music and podcasts have a home of their own, whatever the catalogs.
+    (p.catalogs.length > 0 || pluginAudioKind(p) !== null)
+  );
 }
 
 /**

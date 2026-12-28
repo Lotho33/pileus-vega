@@ -1078,6 +1078,64 @@ export interface SetMyListItemResponse {
 }
 
 /**
+ * A playlist the profile made (or imported from the dashboard): songs of one
+ * plugin, in order. The server stores the cards as sent, like MyListItem.
+ */
+export interface Playlist {
+  id: string;
+  pluginId: string;
+  name: string;
+  /** set by the server: the first song's */
+  coverUrl: string;
+  /** set by the server */
+  count: number;
+  /** unix seconds, set by the server */
+  updatedAt: number;
+  /** only in GetPlaylist's answer */
+  items: CatalogItem[];
+}
+
+/** Empty plugin_id = every plugin. Last changed first, without the items. */
+export interface PlaylistsRequest {
+  pluginId: string;
+}
+
+export interface PlaylistsResponse {
+  playlists: Playlist[];
+}
+
+export interface PlaylistRequest {
+  id: string;
+}
+
+/**
+ * Empty id = a new playlist. set_items replaces the songs (reorder, remove);
+ * without it only the name changes. Answers the playlist without the items.
+ */
+export interface SavePlaylistRequest {
+  playlist: Playlist | undefined;
+  setItems: boolean;
+}
+
+/** Appends; a song already there is left where it is and not counted. */
+export interface AddToPlaylistRequest {
+  id: string;
+  items: CatalogItem[];
+}
+
+export interface AddToPlaylistResponse {
+  added: number;
+}
+
+export interface DeletePlaylistRequest {
+  id: string;
+}
+
+export interface DeletePlaylistResponse {
+  ok: boolean;
+}
+
+/**
  * New episodes of the series this profile follows (in its list, or watched):
  * the server checks each followed series once a day (the plugin's
  * SeriesDetails.latest_episode) and lists the ones with an episode out after
@@ -9994,6 +10052,599 @@ export const SetMyListItemResponse: MessageFns<SetMyListItemResponse> = {
   },
   fromPartial<I extends Exact<DeepPartial<SetMyListItemResponse>, I>>(object: I): SetMyListItemResponse {
     const message = createBaseSetMyListItemResponse();
+    message.ok = object.ok ?? false;
+    return message;
+  },
+};
+
+function createBasePlaylist(): Playlist {
+  return { id: "", pluginId: "", name: "", coverUrl: "", count: 0, updatedAt: 0, items: [] };
+}
+
+export const Playlist: MessageFns<Playlist> = {
+  encode(message: Playlist, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.pluginId !== "") {
+      writer.uint32(18).string(message.pluginId);
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.coverUrl !== "") {
+      writer.uint32(34).string(message.coverUrl);
+    }
+    if (message.count !== 0) {
+      writer.uint32(40).int32(message.count);
+    }
+    if (message.updatedAt !== 0) {
+      writer.uint32(48).int64(message.updatedAt);
+    }
+    for (const v of message.items) {
+      CatalogItem.encode(v!, writer.uint32(58).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Playlist {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePlaylist();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.pluginId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.coverUrl = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.count = reader.int32();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.updatedAt = longToNumber(reader.int64());
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.items.push(CatalogItem.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<Playlist>, I>>(base?: I): Playlist {
+    return Playlist.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Playlist>, I>>(object: I): Playlist {
+    const message = createBasePlaylist();
+    message.id = object.id ?? "";
+    message.pluginId = object.pluginId ?? "";
+    message.name = object.name ?? "";
+    message.coverUrl = object.coverUrl ?? "";
+    message.count = object.count ?? 0;
+    message.updatedAt = object.updatedAt ?? 0;
+    message.items = object.items?.map((e) => CatalogItem.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBasePlaylistsRequest(): PlaylistsRequest {
+  return { pluginId: "" };
+}
+
+export const PlaylistsRequest: MessageFns<PlaylistsRequest> = {
+  encode(message: PlaylistsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.pluginId !== "") {
+      writer.uint32(10).string(message.pluginId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PlaylistsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePlaylistsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.pluginId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PlaylistsRequest>, I>>(base?: I): PlaylistsRequest {
+    return PlaylistsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PlaylistsRequest>, I>>(object: I): PlaylistsRequest {
+    const message = createBasePlaylistsRequest();
+    message.pluginId = object.pluginId ?? "";
+    return message;
+  },
+};
+
+function createBasePlaylistsResponse(): PlaylistsResponse {
+  return { playlists: [] };
+}
+
+export const PlaylistsResponse: MessageFns<PlaylistsResponse> = {
+  encode(message: PlaylistsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.playlists) {
+      Playlist.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PlaylistsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePlaylistsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.playlists.push(Playlist.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PlaylistsResponse>, I>>(base?: I): PlaylistsResponse {
+    return PlaylistsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PlaylistsResponse>, I>>(object: I): PlaylistsResponse {
+    const message = createBasePlaylistsResponse();
+    message.playlists = object.playlists?.map((e) => Playlist.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBasePlaylistRequest(): PlaylistRequest {
+  return { id: "" };
+}
+
+export const PlaylistRequest: MessageFns<PlaylistRequest> = {
+  encode(message: PlaylistRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PlaylistRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePlaylistRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PlaylistRequest>, I>>(base?: I): PlaylistRequest {
+    return PlaylistRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PlaylistRequest>, I>>(object: I): PlaylistRequest {
+    const message = createBasePlaylistRequest();
+    message.id = object.id ?? "";
+    return message;
+  },
+};
+
+function createBaseSavePlaylistRequest(): SavePlaylistRequest {
+  return { playlist: undefined, setItems: false };
+}
+
+export const SavePlaylistRequest: MessageFns<SavePlaylistRequest> = {
+  encode(message: SavePlaylistRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.playlist !== undefined) {
+      Playlist.encode(message.playlist, writer.uint32(10).fork()).join();
+    }
+    if (message.setItems !== false) {
+      writer.uint32(16).bool(message.setItems);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SavePlaylistRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSavePlaylistRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.playlist = Playlist.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.setItems = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SavePlaylistRequest>, I>>(base?: I): SavePlaylistRequest {
+    return SavePlaylistRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SavePlaylistRequest>, I>>(object: I): SavePlaylistRequest {
+    const message = createBaseSavePlaylistRequest();
+    message.playlist = (object.playlist !== undefined && object.playlist !== null)
+      ? Playlist.fromPartial(object.playlist)
+      : undefined;
+    message.setItems = object.setItems ?? false;
+    return message;
+  },
+};
+
+function createBaseAddToPlaylistRequest(): AddToPlaylistRequest {
+  return { id: "", items: [] };
+}
+
+export const AddToPlaylistRequest: MessageFns<AddToPlaylistRequest> = {
+  encode(message: AddToPlaylistRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    for (const v of message.items) {
+      CatalogItem.encode(v!, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AddToPlaylistRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAddToPlaylistRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.items.push(CatalogItem.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AddToPlaylistRequest>, I>>(base?: I): AddToPlaylistRequest {
+    return AddToPlaylistRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AddToPlaylistRequest>, I>>(object: I): AddToPlaylistRequest {
+    const message = createBaseAddToPlaylistRequest();
+    message.id = object.id ?? "";
+    message.items = object.items?.map((e) => CatalogItem.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseAddToPlaylistResponse(): AddToPlaylistResponse {
+  return { added: 0 };
+}
+
+export const AddToPlaylistResponse: MessageFns<AddToPlaylistResponse> = {
+  encode(message: AddToPlaylistResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.added !== 0) {
+      writer.uint32(8).int32(message.added);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AddToPlaylistResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAddToPlaylistResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.added = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AddToPlaylistResponse>, I>>(base?: I): AddToPlaylistResponse {
+    return AddToPlaylistResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AddToPlaylistResponse>, I>>(object: I): AddToPlaylistResponse {
+    const message = createBaseAddToPlaylistResponse();
+    message.added = object.added ?? 0;
+    return message;
+  },
+};
+
+function createBaseDeletePlaylistRequest(): DeletePlaylistRequest {
+  return { id: "" };
+}
+
+export const DeletePlaylistRequest: MessageFns<DeletePlaylistRequest> = {
+  encode(message: DeletePlaylistRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeletePlaylistRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDeletePlaylistRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<DeletePlaylistRequest>, I>>(base?: I): DeletePlaylistRequest {
+    return DeletePlaylistRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeletePlaylistRequest>, I>>(object: I): DeletePlaylistRequest {
+    const message = createBaseDeletePlaylistRequest();
+    message.id = object.id ?? "";
+    return message;
+  },
+};
+
+function createBaseDeletePlaylistResponse(): DeletePlaylistResponse {
+  return { ok: false };
+}
+
+export const DeletePlaylistResponse: MessageFns<DeletePlaylistResponse> = {
+  encode(message: DeletePlaylistResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ok !== false) {
+      writer.uint32(8).bool(message.ok);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeletePlaylistResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDeletePlaylistResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.ok = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<DeletePlaylistResponse>, I>>(base?: I): DeletePlaylistResponse {
+    return DeletePlaylistResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeletePlaylistResponse>, I>>(object: I): DeletePlaylistResponse {
+    const message = createBaseDeletePlaylistResponse();
     message.ok = object.ok ?? false;
     return message;
   },

@@ -24,7 +24,7 @@ import {mycelium} from '../core/api';
 import {deleteProgress, fetchContinueWatching} from '../core/cwOffline';
 import {canSave, myList, myListItemFrom, myListMessage, useMyList} from '../core/myList';
 import {applyCatalogPrefs, applyPluginPrefs, isPluginReady, parsePluginPrefs} from '../core/prefs';
-import type {CatalogDef, ContinueWatchingItem, PluginInfo} from '../gen/media';
+import type {CatalogDef, CatalogItem, ContinueWatchingItem, PluginInfo} from '../gen/media';
 import {useHomeLayout} from '../home/layout';
 import {CalendarScreen} from '../home/CalendarScreen';
 import {MyListScreen} from '../home/MyListScreen';
@@ -33,6 +33,13 @@ import type {CardModel, OpenTarget} from '../home/model';
 import {SLIDE} from '../components/SlideIn';
 import {NAV_IN_MS, NAV_OUT_MS, PluginNav, prefetchPluginIcons} from '../home/PluginNav';
 import {QuickSearch} from '../home/QuickSearch';
+import {AudioHome} from '../audio/AudioHome';
+import {AudioList, PlayOptions} from '../audio/AudioList';
+import {audio, useAudio} from '../audio/controller';
+import {audioHistory} from '../audio/history';
+import {NowPlaying} from '../audio/NowPlaying';
+import {audioKindOf, AudioTrack, pluginAudioKind, trackFromCw, trackOf} from '../audio/track';
+import {useAudioHost} from '../audio/useAudioHost';
 import {errorText, useAuth} from '../state/auth';
 import {SearchScreen} from '../search/SearchScreen';
 import {SettingsScreen} from './SettingsScreen';
@@ -52,6 +59,7 @@ const REFOCUS_AFTER_HIDE_MS = 50;
 const MY_LIST = 'La mia lista';
 const CALENDAR = 'Calendario';
 const SETTINGS = 'Impostazioni';
+const NOW_PLAYING = 'In riproduzione';
 
 function NotReady({plugin, onOpenNav}: {plugin: PluginInfo; onOpenNav: () => void}) {
   const text = plugin.needsConfig
@@ -115,12 +123,21 @@ export function HomeScreen() {
     setRemoteEnabled(true);
     return () => setRemoteEnabled(false);
   }, []);
+  const [player, openPlayer] = useState<PlayRequest | null>(null);
+  // One sound at a time, and the decoder to the film.
+  const setPlayer = useCallback((p: PlayRequest | null) => {
+    if (p) {
+      audio.releaseForVideo();
+    }
+    openPlayer(p);
+  }, []);
   // A phone's "Guarda su TV": like resuming from Continue Watching (the
   // player loads the episode list itself), over whatever was open — a
   // player included, which is replaced (its key is the stream).
   useEffect(() => {
     setRemotePlayHandler(p => {
       setLive(null);
+      setNowPlaying(false);
       setPlayer(
         emptyRequest({
           pluginId: p.pluginId,
@@ -141,10 +158,15 @@ export function HomeScreen() {
       );
     });
     return () => setRemotePlayHandler(null);
-  }, []);
+  }, [setPlayer]);
   const [fullSearch, setFullSearch] = useState<{query: string} | null>(null);
   const [stack, setStack] = useState<OpenTarget[]>([]);
-  const [player, setPlayer] = useState<PlayRequest | null>(null);
+  // Music and podcasts: their lists one over the other, and the player's
+  // page over them. The sound doesn't depend on any of these (audio/controller).
+  const [audioStack, setAudioStack] = useState<{pluginId: string; item: CatalogItem}[]>([]);
+  const [nowPlaying, setNowPlaying] = useState(false);
+  const audioOpen = audioStack.length > 0 || nowPlaying;
+  const hasAudio = useAudio().active;
   const [live, setLive] = useState<OpenTarget | null>(null);
   const [detailsRefocus, setDetailsRefocus] = useState(0);
   const [settingsRefocus, setSettingsRefocus] = useState(0);
@@ -194,6 +216,8 @@ export function HomeScreen() {
     [sessionExpired],
   );
 
+  // Known before any of their cards is opened from another page.
+  useMemo(() => rawPlugins?.forEach(pluginAudioKind), [rawPlugins]);
   const plugins = useMemo(() => (rawPlugins ? applyPluginPrefs(rawPlugins, prefs) : null), [rawPlugins, prefs]);
 
   useEffect(() => {
@@ -214,7 +238,7 @@ export function HomeScreen() {
   // the search panel opens its page in the same press, after the close, so
   // it is only known once this tick is over.
   const coveredRef = useRef(false);
-  coveredRef.current = stack.length > 0 || !!fullSearch || pageOpen;
+  coveredRef.current = stack.length > 0 || !!fullSearch || pageOpen || audioOpen;
   const closeSearch = useCallback(() => {
     if (!searchOpenRef.current) {
       return;
@@ -240,18 +264,55 @@ export function HomeScreen() {
 
   // openCatalogItem in pileus-player: live events get their own popup, a
   // Continue Watching card resumes, everything else opens its details.
-  const openItem = useCallback((card: CardModel) => {
-    if (card.open.cw) {
-      setPlayer(requestFromCw(card.open.cw));
+  const playAudio = useCallback((tracks: AudioTrack[], o: PlayOptions & {from?: number} = {}) => {
+    const {source, ...rest} = o;
+    const t = tracks[rest.index ?? 0];
+    if (!t) {
       return;
     }
-    // A live folder (a channel list) browses like any folder.
-    if (card.open.mediaType === 'live' && card.open.item && !card.open.isDir) {
-      setLive(card.open);
-      return;
+    if (source) {
+      audioHistory.addRecentList(t.pluginId, source);
     }
-    setStack(st => [...st, card.open]);
+    // What is already playing is shown, not started over.
+    if (rest.shuffle || !audio.playing || audio.track?.id !== t.id || audio.track.pluginId !== t.pluginId) {
+      audio.play(tracks, {...rest, context: source?.title});
+    }
+    setNowPlaying(true);
   }, []);
+  const openAudio = useCallback(
+    (pluginId: string, item: CatalogItem) => {
+      if (item.isDir) {
+        setAudioStack(st => [...st, {pluginId, item}]);
+      } else {
+        playAudio([trackOf(pluginId, item)]);
+      }
+    },
+    [playAudio],
+  );
+
+  const openItem = useCallback(
+    (card: CardModel) => {
+      if (audioKindOf(card.open.pluginId, card.open.cw ? '' : card.open.mediaType)) {
+        if (card.open.cw) {
+          playAudio([trackFromCw(card.open.cw)], {from: card.open.cw.progressTime});
+        } else if (card.open.item) {
+          openAudio(card.open.pluginId, card.open.item);
+        }
+        return;
+      }
+      if (card.open.cw) {
+        setPlayer(requestFromCw(card.open.cw));
+        return;
+      }
+      // A live folder (a channel list) browses like any folder.
+      if (card.open.mediaType === 'live' && card.open.item && !card.open.isDir) {
+        setLive(card.open);
+        return;
+      }
+      setStack(st => [...st, card.open]);
+    },
+    [openAudio, playAudio, setPlayer],
+  );
 
   const openFromInfo = useCallback((card: CardModel) => {
     setInfo(null);
@@ -266,6 +327,7 @@ export function HomeScreen() {
       .then(setCw)
       .catch(() => {});
   }, []);
+  useAudioHost({videoOpen: !!player, onProgress: refreshCw});
 
   // Back from the player: the CW row picks up the new position (the effect
   // below, once the player is gone and its final save sent); focus goes
@@ -281,7 +343,9 @@ export function HomeScreen() {
   }, [player, refreshCw]);
 
   const closePlayer = useCallback(() => {
-    if (settingsOpen) {
+    if (audioOpen) {
+      setPlayer(null);
+    } else if (settingsOpen) {
       setPlayer(null);
       setSettingsRefocus(t => t + 1);
     } else if (stack.length) {
@@ -292,7 +356,7 @@ export function HomeScreen() {
     } else {
       refocusRow(true, () => setPlayer(null));
     }
-  }, [settingsOpen, stack.length, fullSearch, pageOpen, refocusRow]);
+  }, [audioOpen, settingsOpen, stack.length, fullSearch, pageOpen, refocusRow, setPlayer]);
 
   const closeLive = useCallback(() => {
     if (stack.length) {
@@ -306,6 +370,20 @@ export function HomeScreen() {
       refocusRow(true, () => setLive(null));
     }
   }, [stack.length, fullSearch, pageOpen, refocusRow]);
+
+  // The player's page, else the list on top. What is under it takes the focus
+  // back itself but for the home's rows and the details.
+  const closeAudio = useCallback(() => {
+    const pop = () => (nowPlaying ? setNowPlaying(false) : setAudioStack(st => st.slice(0, -1)));
+    if (audioStack.length > (nowPlaying ? 0 : 1) || fullSearch || pageOpen) {
+      pop();
+    } else if (stack.length) {
+      pop();
+      setDetailsRefocus(t => t + 1);
+    } else {
+      refocusRow(true, pop);
+    }
+  }, [nowPlaying, audioStack.length, fullSearch, pageOpen, stack.length, refocusRow]);
 
   // Over La mia lista the page puts focus back itself (it was "covered").
   const closeMenu = useCallback(
@@ -345,32 +423,35 @@ export function HomeScreen() {
   }, []);
 
   // "Riproduci" from the card menu: the first source, like _fetchAndPlay.
-  const playFirstSource = useCallback(async (card: CardModel) => {
-    const o = card.open;
-    try {
-      const sources = await mycelium.getStreams(o.pluginId, o.mediaId);
-      if (!sources.length) {
-        setToast('Nessuna sorgente disponibile.');
-        return;
+  const playFirstSource = useCallback(
+    async (card: CardModel) => {
+      const o = card.open;
+      try {
+        const sources = await mycelium.getStreams(o.pluginId, o.mediaId);
+        if (!sources.length) {
+          setToast('Nessuna sorgente disponibile.');
+          return;
+        }
+        const it = o.item;
+        setPlayer(
+          emptyRequest({
+            pluginId: o.pluginId,
+            streamId: sources[0].id,
+            sourceLabel: sources[0].label,
+            title: o.title,
+            poster: it?.extra?.cover_url || it?.extra?.fanart_url || it?.posterUrl || '',
+            plot: it?.extra?.plot ?? '',
+            rating: it?.rating ?? 0,
+            year: it?.year ?? 0,
+            sources,
+          }),
+        );
+      } catch (e) {
+        setToast(`Impossibile avviare la riproduzione: ${errorText(e)}`);
       }
-      const it = o.item;
-      setPlayer(
-        emptyRequest({
-          pluginId: o.pluginId,
-          streamId: sources[0].id,
-          sourceLabel: sources[0].label,
-          title: o.title,
-          poster: it?.extra?.cover_url || it?.extra?.fanart_url || it?.posterUrl || '',
-          plot: it?.extra?.plot ?? '',
-          rating: it?.rating ?? 0,
-          year: it?.year ?? 0,
-          sources,
-        }),
-      );
-    } catch (e) {
-      setToast(`Impossibile avviare la riproduzione: ${errorText(e)}`);
-    }
-  }, []);
+    },
+    [setPlayer],
+  );
 
   // Long-press menu (_CardContextMenu / _CwContextMenu in pileus-player).
   const menuActions = useMemo((): MenuAction[] => {
@@ -510,6 +591,10 @@ export function HomeScreen() {
   // The side menu's order, for the plugin filters of Calendario and La mia lista.
   const pluginOrder = useMemo(() => (plugins ?? []).map(p => p.pluginId), [plugins]);
   const ready = plugin ? isPluginReady(plugin) : false;
+  const audioPlugin = useMemo(
+    () => (plugin && pluginAudioKind(plugin) ? {...plugin, catalogs: pluginCatalogs} : null),
+    [plugin, pluginCatalogs],
+  );
   // An open nav is closable whatever is behind it: the plugin on screen may be
   // one in error or to configure, and → / Back still have to put it away.
   const canCloseNav = navOpen;
@@ -531,7 +616,7 @@ export function HomeScreen() {
   // newer, so it steps aside while they're up).
   useEffect(() => {
     const sub = keplerBack.addEventListener('hardwareBackPress', () => {
-      if (settingsOpen || fullSearch || pageOpen || stack.length || player || live || menu || info) {
+      if (settingsOpen || fullSearch || pageOpen || stack.length || audioOpen || player || live || menu || info) {
         return false;
       }
       if (searchOpen) {
@@ -569,6 +654,7 @@ export function HomeScreen() {
     fullSearch,
     pageOpen,
     stack.length,
+    audioOpen,
     player,
     live,
     menu,
@@ -592,7 +678,7 @@ export function HomeScreen() {
 
   // → closes the nav; ← at its edge does nothing (focus is trapped in it).
   useTVEventHandler(evt => {
-    if (!canCloseNav || settingsOpen || pageOpen || evt.eventKeyAction === 1) {
+    if (!canCloseNav || settingsOpen || pageOpen || audioOpen || evt.eventKeyAction === 1) {
       return;
     }
     if (evt.eventType === 'right') {
@@ -624,9 +710,26 @@ export function HomeScreen() {
     return null;
   }
 
+  // A page or a popup over the home (not the side nav, nor the quick search).
+  const covered =
+    settingsOpen || pageOpen || !!fullSearch || stack.length > 0 || audioOpen || !!player || !!live || !!menu || !!info;
   return (
     <View style={styles.root}>
-      {ready ? (
+      {ready && audioPlugin ? (
+        <AudioHome
+          key={plugin.pluginId}
+          plugin={audioPlugin}
+          cw={pluginCw}
+          inactive={covered || navOpen || searchOpen}
+          onOpenNav={() => {
+            setBackTo('');
+            setNavOpen(true);
+          }}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpen={item => openAudio(plugin.pluginId, item)}
+          onResume={(t, from) => playAudio([t], {from})}
+        />
+      ) : ready ? (
         <PluginHome
           key={plugin.pluginId}
           plugin={plugin}
@@ -634,18 +737,7 @@ export function HomeScreen() {
           cw={pluginCw}
           L={L}
           navOpen={navOpen}
-          inactive={
-            navOpen ||
-            settingsOpen ||
-            pageOpen ||
-            searchOpen ||
-            !!fullSearch ||
-            stack.length > 0 ||
-            !!player ||
-            !!live ||
-            !!menu ||
-            !!info
-          }
+          inactive={covered || navOpen || searchOpen}
           refocus={refocus}
           onOpenNav={() => {
             setBackTo('');
@@ -704,6 +796,18 @@ export function HomeScreen() {
             closeNav();
           }}
           actions={[
+            ...(hasAudio
+              ? [
+                  {
+                    label: NOW_PLAYING,
+                    icon: 'equalizer' as const,
+                    onPress: () => {
+                      setNavOpen(false);
+                      setNowPlaying(true);
+                    },
+                  },
+                ]
+              : []),
             ...(myListSupported ? [{label: MY_LIST, icon: 'bookmark' as const, onPress: openMyList}] : []),
             {label: CALENDAR, icon: 'calendar', onPress: openCalendar},
             {label: SETTINGS, icon: 'settings', onPress: () => setSettingsOpen(true)},
@@ -723,7 +827,7 @@ export function HomeScreen() {
       {myListOpen ? (
         <MyListScreen
           L={L}
-          covered={stack.length > 0 || !!player || !!live || !!menu || !!info}
+          covered={stack.length > 0 || audioOpen || !!player || !!live || !!menu || !!info}
           pluginNames={pluginNames}
           pluginOrder={pluginOrder}
           hiddenPlugins={prefs.hidden}
@@ -735,7 +839,7 @@ export function HomeScreen() {
       {page === 'calendar' ? (
         <CalendarScreen
           L={L}
-          covered={stack.length > 0 || !!player || !!live || !!menu || !!info}
+          covered={stack.length > 0 || audioOpen || !!player || !!live || !!menu || !!info}
           pluginNames={pluginNames}
           pluginOrder={pluginOrder}
           hiddenPlugins={prefs.hidden}
@@ -749,7 +853,7 @@ export function HomeScreen() {
           <SearchScreen
             plugin={plugin}
             initialQuery={fullSearch.query}
-            covered={stack.length > 0 || !!player || !!live}
+            covered={stack.length > 0 || audioOpen || !!player || !!live}
             onClose={closeFullSearch}
             onOpenItem={openItem}
           />
@@ -765,9 +869,34 @@ export function HomeScreen() {
             onOpen={openItem}
             onPlay={setPlayer}
             refocus={detailsRefocus}
-            covered={!!player || !!live}
+            covered={audioOpen || !!player || !!live}
             onToast={setToast}
             canDownload={pluginSupportsDownload(plugins.find(p => p.pluginId === stack[stack.length - 1].pluginId))}
+          />
+        </ErrorBoundary>
+      ) : null}
+      {audioStack.length ? (
+        <ErrorBoundary key={`audio${audioStack.length}`} name="audio list" onReset={closeAudio}>
+          <AudioList
+            {...audioStack[audioStack.length - 1]}
+            covered={nowPlaying || !!player}
+            onBack={closeAudio}
+            onOpen={item => openAudio(audioStack[audioStack.length - 1].pluginId, item)}
+            onPlay={playAudio}
+            onToast={setToast}
+          />
+        </ErrorBoundary>
+      ) : null}
+      {nowPlaying ? (
+        <ErrorBoundary name="audio player" onReset={closeAudio}>
+          <NowPlaying
+            covered={!!player}
+            onBack={closeAudio}
+            onToast={setToast}
+            onOpen={item => {
+              setNowPlaying(false);
+              openAudio(audio.track?.pluginId ?? '', item);
+            }}
           />
         </ErrorBoundary>
       ) : null}

@@ -56,6 +56,30 @@ export const VideoPlayer = function VideoPlayer(this: unknown) {
   return v;
 } as unknown as {new (): VideoPlayer};
 
+export interface AudioPlayer extends HTMLAudioElement {
+  initialize(): Promise<void>;
+  deinitialize(): Promise<void>;
+  setMediaControlFocus(...a: unknown[]): void;
+}
+
+// eslint-disable-next-line no-redeclare
+export const AudioPlayer = function AudioPlayer(this: unknown) {
+  const a = document.createElement('audio') as AudioPlayer;
+  a.initialize = async () => {};
+  a.deinitialize = async () => {
+    a.pause();
+    a.removeAttribute('src');
+    try {
+      a.load();
+    } catch {
+      // Already torn down.
+    }
+  };
+  // The keys come as TV events here (web/remote.ts).
+  a.setMediaControlFocus = () => {};
+  return a;
+} as unknown as {new (): AudioPlayer};
+
 export function KeplerVideoSurfaceView({
   style,
   onSurfaceViewCreated,

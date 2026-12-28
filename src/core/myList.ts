@@ -235,6 +235,10 @@ export function myListItemFrom(
   if (o.plot) {
     extra.plot = o.plot;
   }
+  // An album or a podcast opens a list, and MyListItem has no field for it.
+  if (item.isDir && (item.mediaType === 'music' || item.mediaType === 'podcast')) {
+    extra.is_dir = '1';
+  }
   if (o.genres?.length) {
     extra.genres = o.genres.join(', ');
   }
@@ -293,7 +297,7 @@ export function myListCatalogItem(i: MyListItem): CatalogItem {
     rating: i.rating,
     logoUrl: i.logoUrl,
     logoMeta: i.logoMeta,
-    isDir: i.mediaType === 'series',
+    isDir: i.mediaType === 'series' || i.extra?.is_dir === '1',
     badge: i.badge,
     extra,
   });

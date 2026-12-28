@@ -13,6 +13,7 @@ import {FocusButton} from '../components/FocusButton';
 import {Icon, IconName} from '../components/Icon';
 import {Rating} from '../components/Rating';
 import {OnScreenKeyboard} from '../components/OnScreenKeyboard';
+import {pluginAudioKind} from '../audio/track';
 import {mycelium} from '../core/api';
 import * as perf from '../core/perf';
 import {recentSearches} from '../core/recentSearches';
@@ -178,7 +179,12 @@ export function SearchScreen({
 }) {
   useEffect(() => perf.enterScreen('search'), []);
   const {width: W, height: H} = useWindowDimensions();
-  const L = useMemo(() => computeLayout(W, H), [W, H]);
+  const square = pluginAudioKind(plugin) !== null;
+  const L = useMemo(() => {
+    const l = computeLayout(W, H);
+    // Records and podcasts have square covers.
+    return square ? {...l, posterW: l.posterH * 0.8, posterH: l.posterH * 0.8} : l;
+  }, [W, H, square]);
   const keplerBack = useKeplerBackHandler();
   const hPad = W * (48 / 1920);
   const vPad = H * (52 / 1080);

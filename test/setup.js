@@ -8,3 +8,10 @@ jest.mock('@amazon-devices/react-native-async-storage__async-storage', () => {
     removeItem: jest.fn(async k => void store.delete(k)),
   };
 });
+// The system's players have no native module either (a spec that needs one
+// mocks its own).
+jest.mock('@amazon-devices/react-native-w3cmedia', () => ({
+  __esModule: true,
+  AudioPlayer: class {},
+  VideoPlayer: class {},
+}));

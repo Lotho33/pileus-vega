@@ -1,0 +1,141 @@
+// The subtitle the menu says is on must be the one the TV shows. AVPlay takes
+// a choice on HLS only once it plays, and starts every open (a new quality,
+// the next episode) on the first of the list.
+
+import {AvplayEngine} from '../web/avplay';
+
+const text = (...names: string[]) => [
+  {index: 0, type: 'VIDEO', extra_info: '{}'},
+  {index: 1, type: 'AUDIO', extra_info: '{"language":"ita"}'},
+  {index: 2, type: 'AUDIO', extra_info: '{"language":"eng"}'},
+  ...names.map((n, i) => ({index: i + 3, type: 'TEXT', extra_info: JSON.stringify({track_lang: n})})),
+];
+
+function fakeTv() {
+  let state = 'NONE';
+  const tv = {
+    tracks: text('ita', 'eng', 'forced-ita'),
+    shown: 3,
+    audio: 1,
+    silent: true,
+    refuse: 0,
+    open: () => {
+      state = 'IDLE';
+      tv.shown = 3;
+      tv.audio = 1;
+      tv.silent = false;
+    },
+    prepareAsync: (ok: () => void) => {
+      state = 'READY';
+      ok();
+    },
+    play: () => {
+      state = 'PLAYING';
+    },
+    stop: () => {
+      state = 'IDLE';
+    },
+    close: () => {
+      state = 'NONE';
+    },
+    getState: () => state,
+    setListener: () => {},
+    setStreamingProperty: () => {},
+    setBufferingParam: () => {},
+    setSpeed: () => {},
+    setSilentSubtitle: (v: boolean) => {
+      tv.silent = v;
+    },
+    setSelectTrack: (type: string, i: number) => {
+      if (state !== 'PLAYING' && state !== 'PAUSED') {
+        return; // ignored without a word
+      }
+      if (tv.refuse > 0) {
+        tv.refuse--;
+        throw new Error('InvalidStateError');
+      }
+      if (type === 'TEXT') {
+        tv.shown = i;
+      } else {
+        tv.audio = i;
+      }
+    },
+    getTotalTrackInfo: () => tv.tracks,
+    getCurrentStreamInfo: () => [
+      {index: tv.audio, type: 'AUDIO'},
+      {index: tv.shown, type: 'TEXT'},
+    ],
+  };
+  return tv;
+}
+
+let tv: ReturnType<typeof fakeTv>;
+let e: AvplayEngine;
+/** What the viewer reads (null: nothing), and what the menu says. */
+const seen = () => (tv.silent ? null : tv.shown);
+const said = () => e.textTracks().find(t => t.active)?.id;
+const start = async (url: string) => {
+  await e.open(url);
+  (e as any).surface = 's';
+  e.play();
+};
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  tv = fakeTv();
+  ((globalThis as any).window.webapis ??= {}).avplay = tv;
+  e = new AvplayEngine();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+});
+afterEach(() => {
+  jest.restoreAllMocks();
+  delete (globalThis as any).window.webapis.avplay;
+  jest.useRealTimers();
+});
+
+it('forced ones chosen before it plays: shown once it does', async () => {
+  e.on('tracks', () => {
+    if (!said()) {
+      e.selectText(e.textTracks().find(t => t.forced)!.id);
+    }
+  });
+  await e.open('http://s/1.mp4');
+  expect(seen()).toBeNull();
+  (e as any).surface = 's';
+  e.play();
+  expect([said(), seen()]).toEqual(['t5', 5]);
+});
+
+it('the stream reopened under an episode keeps subtitles and audio', async () => {
+  await start('http://s/1.mp4');
+  e.selectText('t5');
+  e.selectAudio('a2');
+  await start('http://s/1.mp4');
+  expect([said(), seen(), tv.audio]).toEqual(['t5', 5, 2]);
+});
+
+it('the next episode: the same subtitles, wherever they are in its list', async () => {
+  await start('http://s/1.mp4');
+  e.selectText('t5');
+  tv.tracks = text('ita', 'forced-ita');
+  await start('http://s/2.mp4');
+  expect([said(), seen()]).toEqual(['t4', 4]);
+  // None like them: off, and said so.
+  tv.tracks = text('ita');
+  await start('http://s/3.mp4');
+  expect([said(), seen()]).toEqual([undefined, null]);
+});
+
+it('refused while buffering: asked again; for good: not said to be on', async () => {
+  await start('http://s/1.mp4');
+  tv.refuse = 2;
+  e.selectText('t4');
+  expect(seen()).toBeNull();
+  jest.advanceTimersByTime(3000);
+  expect([said(), seen()]).toEqual(['t4', 4]);
+  tv.refuse = 99;
+  e.selectText('t5');
+  jest.advanceTimersByTime(10000);
+  expect([said(), seen()]).toEqual([undefined, null]);
+});
