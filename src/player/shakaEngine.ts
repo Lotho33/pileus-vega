@@ -11,6 +11,7 @@ import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {loadDevicePrefs} from '../core/devicePrefs';
 import {FamilyCriteria} from './adaptationSet';
+import {errorForLog, mediaErrorText, shakaErrorText} from './errorText';
 import {DASH_TYPE, fragmentedAudio, isManifestUri} from './fragmented';
 import {mediaControlHandler, MediaKeyActions} from './mediaKeys';
 import {abrRestrictions, qualityTier, rememberBandwidth, startBandwidth, tierLabel} from './quality';
@@ -20,6 +21,7 @@ import {CueStore} from './subtitles';
 import {UpstreamSpeedMonitor} from './upstream';
 
 export type {MediaKeyActions};
+export {shakaErrorText};
 
 export interface Track {
   id: string;
@@ -40,33 +42,6 @@ export type EngineEvent =
   | 'loadedmetadata'
   | 'resize'
   | 'tracks';
-
-/**
- * Shaka's error as text: BAD_HTTP_STATUS (1001) carries the status and the
- * URL in data[1] / data[0], which tell a missing segment (404) from the
- * proxy's "playing on another device" (409) or an expired link (403).
- */
-export function shakaErrorText(detail: any): string {
-  if (!detail) {
-    return 'Shaka';
-  }
-  const code = detail.code ?? '';
-  if (code === 1001 && Array.isArray(detail.data)) {
-    const [uri, status] = detail.data;
-    let path = '';
-    try {
-      path = String(uri ?? '')
-        .split('?')[0]
-        .split('/')
-        .slice(-2)
-        .join('/');
-    } catch {
-      path = '';
-    }
-    return `Shaka 1001: HTTP ${status ?? '?'}${path ? ` su ${path}` : ''}`;
-  }
-  return detail.message || `Shaka ${code}`.trim();
-}
 
 export function isHlsUrl(url: string): boolean {
   const path = url.split('?')[0].toLowerCase();
@@ -115,7 +90,8 @@ export class PlayerEngine {
       v.addEventListener(type, () => {
         if (type === 'error') {
           const err = (v as any).error;
-          this.lastError = err?.message || (err?.code ? `codice ${err.code}` : 'errore di riproduzione');
+          this.lastError = mediaErrorText(err);
+          console.warn(`[player] video error ${errorForLog(err)}`);
         }
         this.emit(type);
       });
@@ -189,7 +165,7 @@ export class PlayerEngine {
         });
         this.shaka.addEventListener('error', (e: any) => {
           this.lastError = shakaErrorText(e?.detail);
-          console.warn(`[player] shaka error ${this.lastError}`, JSON.stringify(e?.detail?.data ?? []).slice(0, 800));
+          console.warn(`[player] shaka error ${errorForLog(e?.detail)}`);
           this.emit('error');
         });
         this.shaka.addEventListener('trackschanged', () => this.emit('tracks'));
@@ -270,11 +246,21 @@ export class PlayerEngine {
           advanced: {minTotalBytes: 128e3, minBytes: 256e3, fastHalfLife: 2, slowHalfLife: 5},
         },
       });
-      await this.shaka.load(
-        url,
-        opts.startAt && opts.startAt > 0 ? opts.startAt : null,
-        manifest ? DASH_TYPE : undefined,
-      );
+      try {
+        await this.shaka.load(
+          url,
+          opts.startAt && opts.startAt > 0 ? opts.startAt : null,
+          manifest ? DASH_TYPE : undefined,
+        );
+      } catch (e: any) {
+        // A failed load rejects without an 'error' event. 7000: another load
+        // or a close took its place, nothing to say.
+        if (e?.code !== 7000) {
+          this.lastError = shakaErrorText(e);
+          console.warn(`[player] shaka load failed ${errorForLog(e)}`);
+        }
+        throw e;
+      }
       monitor?.start();
       this.emit('tracks');
       // The variant playback opened on: 'adaptation' fires only for later
