@@ -1,7 +1,7 @@
 // An album, a playlist, a podcast, an artist, a genre, the liked songs or a
 // playlist of the profile's own (pileus-player's TvAudioList).
 
-import React, {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
+import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {useWindowDimensions, View} from 'react-native';
 import {Spinner} from '../components/Spinner';
 import {Text} from '../components/Text';
@@ -66,6 +66,10 @@ export function AudioList({
   const [about, setAbout] = useState<CatalogItem | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  // A long podcast or playlist comes a page at a time: the last one read, and
+  // whether others follow.
+  const [page, setPage] = useState({n: 1, more: false});
+  const asking = useRef(false);
   const menu = useTrackMenu({onOpen, onToast});
   // An episode marked as listened to is drawn so at once.
   useSyncExternalStore(audioHistory.subscribe, audioHistory.version);
@@ -87,7 +91,12 @@ export function AudioList({
         d => alive && setAbout(d.item ?? null),
         () => {},
       );
-      return (await mycelium.browse(pluginId, opened.id)).items;
+      const r = await mycelium.browse(pluginId, opened.id);
+      if (alive) {
+        asking.current = false;
+        setPage({n: 1, more: r.hasMore});
+      }
+      return r.items;
     };
     load().then(
       l => alive && setItems(l),
@@ -97,6 +106,25 @@ export function AudioList({
       alive = false;
     };
   }, [pluginId, opened.id, liked, own, attempt]);
+
+  const nextPage = async () => {
+    if (!page.more || asking.current) {
+      return;
+    }
+    asking.current = true;
+    try {
+      const r = await mycelium.browse(pluginId, opened.id, '', page.n + 1);
+      const had = new Set((items ?? []).map(i => i.id));
+      const added = r.items.filter(i => !had.has(i.id));
+      setItems([...(items ?? []), ...added]);
+      // Nothing new: a plugin that doesn't page gives the same answer again.
+      setPage({n: page.n + 1, more: r.hasMore && added.length > 0});
+    } catch {
+      // Asked again at the next step down.
+    } finally {
+      asking.current = false;
+    }
+  };
 
   const item = useMemo(
     () =>
@@ -187,11 +215,17 @@ export function AudioList({
   const [button, setButton] = useState(0);
   const [at, setAt] = useState(0);
   const inButtons = zone === 'buttons' && buttons.length > 0;
-  // The song playing is where the list opens.
+  // The song playing is where the list opens; the pages that follow leave the
+  // cursor alone.
+  const placed = useRef('');
   useEffect(() => {
+    if (!tracks.length || placed.current === opened.id) {
+      return;
+    }
+    placed.current = opened.id;
     const i = tracks.findIndex(t => t.id === audio.track?.id);
     setAt(Math.max(0, i));
-  }, [tracks]);
+  }, [tracks, opened.id]);
 
   const empty = !!items && !items.length;
   const openMenu = () => {
@@ -224,6 +258,9 @@ export function AudioList({
       }
     } else {
       setAt(a => Math.max(0, Math.min(tracks.length - 1, a + (dir === 'down' ? 1 : -1))));
+      if (dir === 'down' && at >= tracks.length - 10) {
+        nextPage();
+      }
     }
   };
   const onOk = () => {
@@ -287,7 +324,9 @@ export function AudioList({
               </Text>
               <Text style={styles.facts}>
                 {podcast
-                  ? `${tracks.length} episodi`
+                  ? `${tracks.length}${page.more ? '+' : ''} episodi`
+                  : page.more
+                  ? `${tracks.length}+ brani`
                   : [tracks.length === 1 ? '1 brano' : `${tracks.length} brani`, fmtLength(total)]
                       .filter(Boolean)
                       .join(' · ')}

@@ -232,3 +232,39 @@ test('album: → on a song opens its menu; ← goes back to it', async () => {
   await wait(400);
   expect(top().accessibilityLabel).toBe('Due');
 });
+
+test('a long list: the next page comes near the end, the cursor stays', async () => {
+  const many = (from: number, n: number) =>
+    Array.from({length: n}, (_, i) =>
+      CatalogItem.fromPartial({id: `e${from + i}`, title: `Puntata ${from + i}`, mediaType: 'podcast'}),
+    );
+  const asked: number[] = [];
+  const api = jest.requireMock('../src/core/api').mycelium;
+  const was = api.browse;
+  api.browse = async (_p: string, _id: string, _c = '', page = 1) => {
+    asked.push(page);
+    return page === 1 ? {items: many(0, 15), hasMore: true} : {items: many(15, 5), hasMore: false};
+  };
+  await mount(
+    <AudioList
+      pluginId="yt"
+      item={album}
+      covered={false}
+      onBack={() => {}}
+      onOpen={() => {}}
+      onPlay={() => {}}
+      onToast={() => {}}
+    />,
+  );
+  while (label() !== 'Puntata 0') {
+    press('right');
+  }
+  expect(asked).toEqual([1]);
+  for (let i = 0; i < 19; i++) {
+    press('down');
+    await wait();
+    expect(label()).toBe(`Puntata ${i + 1}`);
+  }
+  expect(asked).toEqual([1, 2]);
+  api.browse = was;
+});
