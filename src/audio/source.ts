@@ -5,7 +5,9 @@ export async function setSource(
   a: {src: string},
   url: string,
   _onError: (message: string) => void,
+  onReady: () => void,
 ): Promise<() => void> {
   a.src = url;
+  onReady();
   return () => {};
 }

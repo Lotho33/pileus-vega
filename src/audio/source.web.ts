@@ -9,10 +9,13 @@ export async function setSource(
   a: {src: string},
   url: string,
   onError: (message: string) => void,
+  /** It can be played: a play() asked for before is lost, the player reloads the element. */
+  onReady: () => void,
 ): Promise<() => void> {
   const song = await fragmentedAudio(url);
   if (!song) {
     a.src = url;
+    onReady();
     return () => {};
   }
   const shaka = loadShaka();
@@ -24,9 +27,10 @@ export async function setSource(
     gone = true;
     Promise.resolve(player.destroy()).catch(() => {});
   };
-  // Not awaited: the song starts by itself as its first bytes come.
+  // Not awaited: whoever changes song meanwhile must be able to let it go.
   Promise.resolve(player.attach(a))
     .then(() => gone || player.load(song, null, DASH_TYPE))
+    .then(() => gone || onReady())
     .catch(failed);
   return letGo;
 }

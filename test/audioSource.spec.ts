@@ -29,7 +29,9 @@ beforeEach(() => void (mockPlayers.length = 0));
 test('a podcast goes straight to the player', async () => {
   mockManifest.mockResolvedValue(null);
   const a = {src: ''};
-  await setSource(a, 'http://h/p.mp3', () => {});
+  const ready = jest.fn();
+  await setSource(a, 'http://h/p.mp3', () => {}, ready);
+  expect(ready).toHaveBeenCalledTimes(1);
   expect(a.src).toBe('http://h/p.mp3');
   expect(mockPlayers).toHaveLength(0);
 });
@@ -38,7 +40,12 @@ test('a song in fragments plays through MSE; errors are told until it is let go'
   mockManifest.mockResolvedValue('data:x');
   const a = {src: ''};
   const errors: string[] = [];
-  const letGo = await setSource(a, 'http://h/s', m => errors.push(m));
+  const letGo = await setSource(
+    a,
+    'http://h/s',
+    m => errors.push(m),
+    () => {},
+  );
   await settle();
   const [p] = mockPlayers;
   expect(a.src).toBe('');

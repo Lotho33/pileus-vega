@@ -56,15 +56,21 @@ export class AudioEngine {
       }
     });
     this.wanted = o.play;
-    const letGo = await setSource(a, url, message => !this.dead && this.events.onError(message));
+    const letGo = await setSource(
+      a,
+      url,
+      message => !this.dead && this.events.onError(message),
+      () => {
+        if (!this.dead && this.wanted) {
+          this.play();
+        }
+      },
+    );
     if (this.dead) {
       letGo();
       return;
     }
     this.letGo = letGo;
-    if (this.wanted) {
-      this.play();
-    }
   }
 
   play() {
