@@ -556,16 +556,20 @@ export function PlayerScreen({
             // screen had changed. setAudio/… below keep the old identity when
             // the content is the same, so 'tracks' with identical tracks costs
             // no render at all.
-            const aud = e.audioTracks();
+            // Read again after each choice made here: selecting fires 'tracks'
+            // inside this one, which then put the list from before back, and
+            // the menu ticked "Disattivati" with the forced ones on.
+            let aud = e.audioTracks();
             const want = audioPref.pick(aud);
             // Only when it isn't on already: 'tracks' also fires on every
             // quality switch, and Shaka's selectAudioTrack re-picks the
             // variant, which right after load dropped 1080p to 720p.
             if (want && !want.active) {
               e.selectAudio(want.id);
+              aud = e.audioTracks();
             }
             const subs = subsAuto.current;
-            const tt = e.textTracks();
+            let tt = e.textTracks();
             const heard = heardLanguage(aud, reqRef.current.sourceLabel);
             if (!subs.user && tt.length && heard && heard !== subs.heard) {
               subs.heard = heard;
@@ -576,8 +580,10 @@ export function PlayerScreen({
                 const forced = forcedTrackFor(tt, heard);
                 if (forced && !forced.active) {
                   e.selectText(forced.id);
+                  tt = e.textTracks();
                 } else if (!forced && on) {
                   e.selectText(null);
+                  tt = e.textTracks();
                 }
               }
             }

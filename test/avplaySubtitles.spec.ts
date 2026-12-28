@@ -148,3 +148,25 @@ test('AVPlay offers, and claims, normal speed only', () => {
   expect(e.speeds).toEqual([1]);
   expect(e.playbackRate).toBe(1);
 });
+
+it('more subtitles than AVPlay survives: refused before it sees them', async () => {
+  const list = (n: number) =>
+    ['#EXTM3U']
+      .concat(
+        Array.from({length: n}, (_, i) => `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="S${i}",URI="${i}.m3u8"`),
+      )
+      .concat('#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480,SUBTITLES="s"', 'v.m3u8')
+      .join('\n');
+  const before = globalThis.fetch;
+  const open = jest.spyOn(tv, 'open');
+  try {
+    globalThis.fetch = (async () => ({ok: true, text: async () => list(32)})) as any;
+    await e.open('http://s/32.m3u8');
+    expect(open).toHaveBeenCalledTimes(1);
+    globalThis.fetch = (async () => ({ok: true, text: async () => list(33)})) as any;
+    await expect(e.open('http://s/33.m3u8')).rejects.toThrow('33');
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally {
+    globalThis.fetch = before;
+  }
+});

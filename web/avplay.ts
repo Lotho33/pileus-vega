@@ -20,6 +20,13 @@ import {surfaces} from './surfaces';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+/**
+ * Subtitle tracks AVPlay can open. Measured on the 2018 Samsung: 32 play, at 33
+ * prepareAsync takes the whole app down, with no error to catch. Past it the
+ * source is refused here, and Shaka plays it with every language.
+ */
+const MAX_TEXT_TRACKS = 32;
+
 type AvState = 'NONE' | 'IDLE' | 'READY' | 'PLAYING' | 'PAUSED';
 
 function api(): any {
@@ -210,6 +217,10 @@ export class AvplayEngine {
     }
     if (!this.variants.length) {
       this.live = !!opts.isLive;
+    }
+    const texts = this.renditions.filter(r => r.type === 'SUBTITLES').length;
+    if (texts > MAX_TEXT_TRACKS) {
+      throw new Error(`troppi sottotitoli per il lettore della TV (${texts})`);
     }
 
     av.open(url);
