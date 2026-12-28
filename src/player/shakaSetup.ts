@@ -5,6 +5,8 @@
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 
+import {ignoreBitrateRefusals} from './decodingBitrate';
+
 let shaka: any = null;
 
 export function loadShaka(): any {
@@ -21,6 +23,7 @@ export function loadShaka(): any {
   const mod = require('../vendor/shaka/shaka-player.compiled.js');
   shaka = mod.default ?? mod;
   shaka.polyfill.installAll();
+  ignoreBitrateRefusals((globalThis as any).navigator?.mediaCapabilities);
   // Plain fetch for segments and playlists (the build's own patch avoids
   // ReadableStream, which Hermes on Vega lacks).
   for (const scheme of ['http', 'https']) {
