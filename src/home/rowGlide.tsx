@@ -14,7 +14,7 @@
 // `fix` then takes away the error of JS's idea of where the glide was.
 
 import React, {useRef, useState} from 'react';
-import {Animated, Easing, StyleSheet, type StyleProp, type ViewStyle} from 'react-native';
+import {Animated, Easing, Platform, StyleSheet, type StyleProp, type ViewStyle} from 'react-native';
 import {
   brakePlan,
   holdCurve,
@@ -302,6 +302,10 @@ export function useRowGlide(t: GlideTuning): RowGlide & Internals {
   return api;
 }
 
+/** Samsung/LG: without a layer of its own a strip that moves had the whole
+ *  screen painted again at each frame (100-190 ms at worst, 50-80 with). */
+const OWN_LAYER = Platform.OS === 'web' ? ({willChange: 'transform'} as ViewStyle) : null;
+
 export function RowStrip({
   glide,
   vertical,
@@ -318,7 +322,7 @@ export function RowStrip({
   const by = (v: Animated.Value | Animated.AnimatedAddition<number>) => (vertical ? {translateY: v} : {translateX: v});
   return (
     <Animated.View collapsable={false} style={[style, {transform: [by(pos)]}]}>
-      <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, {transform: [by(inner)]}]}>
+      <Animated.View collapsable={false} style={[StyleSheet.absoluteFill, OWN_LAYER, {transform: [by(inner)]}]}>
         {children}
       </Animated.View>
     </Animated.View>

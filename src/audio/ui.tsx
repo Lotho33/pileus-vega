@@ -376,6 +376,10 @@ const COVER = px(224);
 const STRIDE = COVER + px(26);
 const ROW_H = px(384);
 const PAD = px(56);
+/** Rows drawn on each side of the one the cursor is on, at most. */
+const ROWS_KEPT = 8;
+/** Between a row built ahead and the next, and after a step. */
+const ROW_AHEAD_MS = 350;
 
 /** How many of `all` cards to draw: a row that comes in under a held arrow
  *  is still off screen, and building it at once held the glide up. */
@@ -389,6 +393,38 @@ function useBitByBit(all: number, whole: boolean): number {
     return () => clearTimeout(t);
   }, [n, all]);
   return n >= all ? Infinity : n;
+}
+
+/** The rows to draw (by id): the ones by `row`, and further ones built while
+ *  nothing moves. Building and dropping a row at each step of a held arrow
+ *  was most of its jerks on the Samsung (frames of 100-240 ms). */
+function useRowsAhead(shelves: Shelf[], row: number): Set<string> {
+  const [, redraw] = useState(0);
+  const kept = useRef(new Set<string>()).current;
+  shelves.forEach((s, i) => {
+    if (i >= row - 1 && i <= row + 2) {
+      kept.add(s.id);
+    } else if (Math.abs(i - row) > ROWS_KEPT) {
+      kept.delete(s.id);
+    }
+  });
+  const near = shelves.slice(Math.max(0, row - ROWS_KEPT), row + ROWS_KEPT + 1);
+  const next = (shelves.slice(row, row + ROWS_KEPT + 1).find(s => !kept.has(s.id)) ?? near.find(s => !kept.has(s.id)))
+    ?.id;
+  useEffect(() => {
+    if (next === undefined) {
+      return;
+    }
+    const t = setInterval(() => {
+      if (!holding.held) {
+        clearInterval(t);
+        kept.add(next);
+        redraw(n => n + 1);
+      }
+    }, ROW_AHEAD_MS);
+    return () => clearInterval(t);
+  }, [next, row, kept]);
+  return kept;
 }
 
 export function Shelves({
@@ -407,6 +443,7 @@ export function Shelves({
   const row = Math.max(0, Math.min(cursor.row, shelves.length - 2));
   const y = useStrip({stride: ROW_H, lead: row, max: Math.max(0, shelves.length - 2)});
   const size = useMemo(() => ({height: shelves.length * ROW_H}), [shelves.length]);
+  const drawn = useRowsAhead(shelves, row);
   // The rows there from the start come whole, the later ones bit by bit.
   const opened = useRef(false);
   useEffect(() => {
@@ -416,8 +453,7 @@ export function Shelves({
     <View style={styles.window}>
       <Strip glide={y} vertical style={size}>
         {shelves.map((s, i) =>
-          // The rows by the one on screen: no more pictures than needed.
-          i < row - 1 || i > row + 2 ? null : (
+          !drawn.has(s.id) ? null : (
             <View key={s.id} style={[styles.row, {top: i * ROW_H}]}>
               <ShelfRow
                 shelf={s}
@@ -538,6 +574,30 @@ const Card = memo(function Card({
 
 const TRACK_H = px(92);
 
+/** The cursor is the fourth in view. A held arrow let go may leave the list up
+ *  to two songs further ([off]): held to one place, it turned back to it. */
+export interface ListPlace {
+  at: number;
+  off: number;
+}
+export const listView = (at: number) => ({fit: 7, margin: 1, focus: at});
+
+/** The first song in view with the cursor on `at`. */
+export function listLead(p: ListPlace, at: number, max: number): number {
+  // Going on the same way the cursor takes its place again first, and the
+  // list has all its room to stop in.
+  const by = at - p.at;
+  p.at = at;
+  p.off = by * p.off > 0 ? Math.sign(p.off) * Math.max(0, Math.abs(p.off) - Math.abs(by)) : p.off;
+  return Math.max(0, Math.min(at - 3 + p.off, max));
+}
+
+/** Let go, the list stopped with `f` first. */
+export function listStopped(p: ListPlace, f: number, max: number) {
+  const still = Math.max(0, Math.min(p.at - 3, max)) === f;
+  p.off = still ? 0 : Math.max(-2, Math.min(2, f - (p.at - 3)));
+}
+
 export function TrackList({
   tracks,
   at,
@@ -551,8 +611,14 @@ export function TrackList({
 }) {
   const playing = useAudio().track;
   const fit = Math.max(1, Math.floor(height / TRACK_H));
-  const lead = Math.max(0, Math.min(at - 3, tracks.length - fit));
-  const y = useStrip({stride: TRACK_H, lead, max: Math.max(0, tracks.length - fit)});
+  const max = Math.max(0, tracks.length - fit);
+  const place = useRef<ListPlace>({at, off: 0}).current;
+  const [, redraw] = useState(0);
+  const lead = listLead(place, at, max);
+  const y = useStrip({stride: TRACK_H, lead, max, view: listView(at)}, f => {
+    listStopped(place, f, max);
+    redraw(n => n + 1);
+  });
   const size = useMemo(() => ({height: tracks.length * TRACK_H}), [tracks.length]);
   return (
     <View style={[styles.window, {height}]}>

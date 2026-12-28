@@ -49,7 +49,7 @@ import {AudioHome} from '../src/audio/AudioHome';
 import {AudioList} from '../src/audio/AudioList';
 import {audio} from '../src/audio/controller';
 import {NowPlaying} from '../src/audio/NowPlaying';
-import {firstInView} from '../src/audio/ui';
+import {firstInView, listLead, listStopped} from '../src/audio/ui';
 import {audioHistory} from '../src/audio/history';
 import {mixesFrom} from '../src/audio/library';
 import {itemSubtitle, mixedKinds, trackItem, trackOf} from '../src/audio/track';
@@ -98,6 +98,22 @@ test('a row stays still until the cursor is a card from its edge', () => {
   expect(go([0, 3, 5, 6, 7, 11])).toEqual([0, 0, 0, 1, 2, 5]);
   expect(go([10, 7, 6, 5, 0])).toEqual([5, 5, 5, 4, 0]);
   expect(firstInView(4, 2, 7, 5)).toBe(0);
+});
+
+test('songs: where the list stopped is taken back by the next steps, never by turning round', () => {
+  const p = {at: 10, off: 0};
+  expect(listLead(p, 10, 40)).toBe(7);
+  listStopped(p, 9, 40);
+  // Down again: it waits for the cursor, then goes along.
+  expect([10, 11, 12, 13, 14].map(i => listLead(p, i, 40))).toEqual([9, 9, 9, 10, 11]);
+  listStopped(p, 13, 40);
+  // Up at once: no need to wait.
+  expect([14, 13, 12].map(i => listLead(p, i, 40))).toEqual([13, 12, 11]);
+  // At either end there is nothing to take back.
+  listLead(p, 0, 40);
+  listStopped(p, 0, 40);
+  expect(p.off).toBe(0);
+  expect([1, 2, 3, 4].map(i => listLead(p, i, 40))).toEqual([0, 0, 0, 1]);
 });
 
 test('home: the rows, each with its own place, and the menu on the left edge', async () => {
