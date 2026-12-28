@@ -538,6 +538,16 @@ export class Mycelium {
     return r.items;
   }
 
+  /** The profile's playlists, last changed first, without their songs. */
+  async getPlaylists() {
+    const r = await this.rpc.unary(M + 'GetPlaylists', media.PlaylistsRequest, media.PlaylistsResponse, {});
+    return r.playlists;
+  }
+
+  getPlaylist(id: string) {
+    return this.rpc.unary(M + 'GetPlaylist', media.PlaylistRequest, media.Playlist, {id});
+  }
+
   /** inList false removes (only plugin_id/media_id matter then). */
   setMyListItem(item: media.MyListItem, inList: boolean) {
     return this.rpc.unary(

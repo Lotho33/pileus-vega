@@ -1,6 +1,6 @@
 // La coda dei brani nel lettore: ordine mischiato («Casuale») e cosa segue a
-// fine coda («Ripeti»). Logica pura di src/audio/queue.ts.
-import {nextRepeat, queueOrder, queueStep, REPEAT_LABELS, REPEAT_MODES} from '../src/audio/queue';
+// fine coda («Ripeti»). Logica pura di src/audio/playerQueue.ts.
+import {nextRepeat, queueOrder, queueStep, REPEAT_LABELS, REPEAT_MODES} from '../src/audio/playerQueue';
 
 // Un mischio fissato: con rand sempre 0 ogni scambio prende il primo, e la
 // coda di 4 brani con l'indice 0 in corso diventa [0, 2, 3, 1].

@@ -39,7 +39,10 @@ const Track = forwardRef<
       <FocusTint on={on} inset={px(2)} style={styles.tileOn} />
       <Text style={[styles.num, {fontSize: h * 0.26}]}>{index + 1}</Text>
       {item.posterUrl ? (
-        <Image source={{uri: posterSrc(item.posterUrl, cover, true)}} style={[styles.cover, {width: cover, height: cover}]} />
+        <Image
+          source={{uri: posterSrc(item.posterUrl, cover, true)}}
+          style={[styles.cover, {width: cover, height: cover}]}
+        />
       ) : (
         <View style={[styles.cover, {width: cover, height: cover}]} />
       )}
@@ -164,7 +167,12 @@ export function AudioFolder({
 
 const styles = scaledStyles({
   tile: {flexDirection: 'row', alignItems: 'center', borderRadius: 16, paddingHorizontal: 20, gap: 20},
-  tileOn: {borderRadius: 16, borderWidth: 2, backgroundColor: 'rgba(255,255,255,0.12)', borderColor: 'rgba(255,255,255,0.54)'},
+  tileOn: {
+    borderRadius: 16,
+    borderWidth: 2,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(255,255,255,0.54)',
+  },
   num: {color: colors.textLow, fontWeight: '600', width: 56, textAlign: 'right'},
   cover: {borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.06)'},
   names: {flex: 1},

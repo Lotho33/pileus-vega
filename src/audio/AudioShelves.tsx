@@ -69,7 +69,13 @@ export function AudioShelves({
   const [activeId, setActiveId] = useState('');
   const found = shelves.findIndex(s => s.id === activeId);
   // The first row with something in it, until ↑/↓ choose one.
-  const active = found >= 0 ? found : Math.max(0, shelves.findIndex(s => s.cards.length > 0));
+  const active =
+    found >= 0
+      ? found
+      : Math.max(
+          0,
+          shelves.findIndex(s => s.cards.length > 0),
+        );
   const cardOf = useRef(new Map<string, number>());
   const [ask, setAsk] = useState<FocusRequest | null>(null);
   const asked = useRef(0);

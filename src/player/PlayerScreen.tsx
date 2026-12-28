@@ -51,7 +51,7 @@ import * as perf from '../core/perf';
 import {AudioLangPref, languageNotice, parsePreferredLanguage, sourceMemory} from '../core/language';
 import {forcedTrackFor, heardLanguage, isForced} from './forcedSubs';
 import {fullCoverUrl, isAudioPlugin} from '../core/covers';
-import {nextRepeat, queueOrder, queueStep, REPEAT_LABELS, RepeatMode} from '../audio/queue';
+import {nextRepeat, queueOrder, queueStep, REPEAT_LABELS, RepeatMode} from '../audio/playerQueue';
 import {recentSongs} from '../audio/recentSongs';
 import {backdropSrc} from '../core/images';
 import {FadeIn, FocusTint, PopIn, Presence, useFocusScale} from '../components/Motion';
@@ -329,7 +329,7 @@ export function PlayerScreen({
   const [skipDismissed, setSkipDismissed] = useState<SkipInterval | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [switching, setSwitching] = useState(false);
-  // La coda dei brani (audio/queue.ts): «Casuale» e «Ripeti». Solo musica —
+  // La coda dei brani (audio/playerQueue.ts): «Casuale» e «Ripeti». Solo musica —
   // un podcast ha un episodio solo e non ha coda.
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
@@ -716,7 +716,7 @@ export function PlayerScreen({
 
   // Previous (-1) / next (+1) episode, across season boundaries, on the
   // source with the label playing now. `wanted` jumps straight to that song
-  // of the queue (see audio/queue.ts) instead of stepping by one.
+  // of the queue (see audio/playerQueue.ts) instead of stepping by one.
   const goToEpisode = useCallback(
     async (delta: number, wanted?: number) => {
       const cur = reqRef.current;
@@ -2066,7 +2066,7 @@ export function PlayerScreen({
                 ) : null}
                 {switching ? <Spinner color={colors.textHigh} /> : null}
                 <View style={styles.spacer} />
-                {/* Solo la musica ha una coda (audio/queue.ts). */}
+                {/* Solo la musica ha una coda (audio/playerQueue.ts). */}
                 {song ? (
                   <ControlButton
                     ref={queueBtn}

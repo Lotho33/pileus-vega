@@ -12,6 +12,7 @@ import {Text} from '../components/Text';
 import {TVFocusGuideView, useKeplerBackHandler} from '@amazon-devices/react-native-kepler';
 import {FocusButton} from '../components/FocusButton';
 import {PluginChips} from '../components/FilterChip';
+import {audioKindOf} from '../audio/track';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {myList, myListCatalogItem, useMyList} from '../core/myList';
@@ -53,7 +54,10 @@ export function MyListScreen({
   const {W, H} = L;
   const keplerBack = useKeplerBackHandler();
   const s = H / 1080;
-  const {items, failed} = useMyList();
+  const {items: all, failed} = useMyList();
+  // Songs, albums and podcasts are on their plugin's own home: among the
+  // posters they are neither found nor opened well.
+  const items = useMemo(() => all.filter(i => audioKindOf(i.pluginId, i.mediaType) === null), [all]);
   const profileId = mycelium.creds.profileId;
   // Opening the page loads again: only the profile change used to, so a load
   // that failed once (the server still booting) left the list empty all session.

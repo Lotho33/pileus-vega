@@ -124,3 +124,10 @@ id = "com.amazon.network.service"
 
 [[wants.privilege]]
 id = "com.amazon.devconf.privilege.accessibility"
+
+# Without this the system's own player refuses http:// addresses ("Cleartext
+# check: no cleartext policy configured"): songs and plain video files, which
+# come through the user's Mycelium, on the LAN and without TLS. Its address is
+# the user's, so no list of domains can be given.
+[network-traffic-policy.cleartext]
+allowed-domains = ["*"]

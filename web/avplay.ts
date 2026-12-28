@@ -80,6 +80,10 @@ const OPEN_TIMEOUT_MS = 15000;
 // it; not more often than CAP_REOPEN_GAP_MS.
 const STALL_REOPEN_MS = 2500;
 const CAP_REOPEN_GAP_MS = 60000;
+// A chosen track is asked for again this much later when the TV refused it
+// (buffering) or still reports another one.
+const TRACK_RETRY_MS = 700;
+const TRACK_TRIES = 6;
 
 /** `p`, or a reject naming `what` after `ms`: no await of open() may hang. */
 function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
@@ -125,7 +129,15 @@ export class AvplayEngine {
   private openedCap = 0;
   private capReopenAt = 0;
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  // The tracks chosen (AVPlay's indexes; null: its own audio, no subtitles),
+  // and what is still to be asked of the TV. On HLS it takes a choice only
+  // once it plays: before, it keeps its first track without a word.
   private textOn: number | null = null;
+  private textChosen: Track | null = null;
+  private audioOn: number | null = null;
+  private textPending = false;
+  private audioPending = false;
+  private trackTimer: ReturnType<typeof setTimeout> | null = null;
   private muted = false;
   private onVisibility = () => this.visibilityChanged();
 
@@ -170,6 +182,8 @@ export class AvplayEngine {
     if (!av) {
       throw new Error('AVPlay non disponibile');
     }
+    // The next episode: its list may be in another order.
+    const next = url !== this.url;
     this.url = url;
     this.opts = opts;
     this.lastError = '';
@@ -295,9 +309,20 @@ export class AvplayEngine {
         'seek',
       ).catch(() => {});
     }
-    // Subtitles start off, as with Shaka (the screen turns the chosen one on).
+    if (next) {
+      this.audioOn = null;
+      const c = this.textOn === null ? null : this.textChosen;
+      const same =
+        c && this.textTracks().find(t => t.label === c.label && t.language === c.language && !!t.forced === !!c.forced);
+      this.textOn = same ? Number(same.id.slice(1)) : null;
+    }
+    // Every open starts on the TV's own tracks: the chosen ones are asked for
+    // again as it starts playing. Silent until then, or the first subtitle of
+    // the list shows in the place of the chosen one.
+    this.textPending = this.textOn !== null;
+    this.audioPending = this.audioOn !== null;
     try {
-      av.setSilentSubtitle(this.textOn === null);
+      av.setSilentSubtitle(true);
     } catch {
       // No subtitle support on this stream.
     }
@@ -312,6 +337,7 @@ export class AvplayEngine {
 
   private close() {
     this.clearStallTimer();
+    this.clearTrackTimer();
     this.seekingTo = null;
     this.pendingSeek = null;
     const av = api();
@@ -435,6 +461,7 @@ export class AvplayEngine {
     if (this.surface && this.prepared && (st === 'READY' || st === 'PAUSED')) {
       try {
         api().play();
+        this.applyTracks();
         this.emit('playing');
       } catch (e) {
         this.lastError = `Lettore TV: ${String(e)}`;
@@ -578,18 +605,81 @@ export class AvplayEngine {
         id: `a${t.index}`,
         label: named[i]?.name || lang || `Traccia ${i + 1}`,
         language: lang,
-        active: Number(t.index) === cur,
+        // On its way: said as chosen, or the screen asks for it over and over.
+        active: Number(t.index) === (this.audioPending ? this.audioOn : cur),
       };
     });
   }
 
   selectAudio(id: string) {
-    try {
-      api().setSelectTrack('AUDIO', Number(id.slice(1)));
-    } catch (e) {
-      console.warn(`[player] avplay audio switch failed ${String(e)}`);
-    }
+    this.audioOn = Number(id.slice(1));
+    this.audioPending = true;
+    this.applyTracks();
     this.emit('tracks');
+  }
+
+  private clearTrackTimer() {
+    if (this.trackTimer) {
+      clearTimeout(this.trackTimer);
+      this.trackTimer = null;
+    }
+  }
+
+  /**
+   * Asks the TV for the chosen tracks it hasn't been given yet; before it
+   * plays, play() comes back here. `taken`: times it took the audio without
+   * reporting it.
+   */
+  private applyTracks(tries = TRACK_TRIES, taken = 0) {
+    this.clearTrackTimer();
+    const st = this.state();
+    if (!this.prepared || (st !== 'PLAYING' && st !== 'PAUSED') || !(this.audioPending || this.textPending)) {
+      return;
+    }
+    const av = api();
+    let again = false;
+    if (this.audioPending && this.audioOn !== null) {
+      if (taken >= 2 || this.currentIndex('AUDIO') === this.audioOn) {
+        this.audioPending = false;
+      } else {
+        again = true;
+        try {
+          av.setSelectTrack('AUDIO', this.audioOn);
+          taken++;
+        } catch (e) {
+          console.warn(`[player] avplay audio switch failed ${String(e)}`);
+        }
+      }
+    }
+    if (this.textPending && this.textOn !== null) {
+      try {
+        av.setSelectTrack('TEXT', this.textOn);
+        av.setSilentSubtitle(false);
+        this.cues.remove(0, Infinity);
+        this.cues.setTextVisibility(true);
+        this.textPending = false;
+        console.log(`[player] avplay subtitle ${this.textOn}, the TV reports ${this.currentIndex('TEXT')}`);
+      } catch (e) {
+        console.warn(`[player] avplay subtitle switch failed ${String(e)}`);
+        again = true;
+      }
+    }
+    if (again && tries > 1) {
+      this.trackTimer = setTimeout(() => this.applyTracks(tries - 1, taken), TRACK_RETRY_MS);
+      return;
+    }
+    // Refused for good: the menu says what really plays.
+    if (this.audioPending) {
+      this.audioPending = false;
+      this.audioOn = null;
+    }
+    if (this.textPending) {
+      this.textPending = false;
+      this.textOn = null;
+    }
+    if (tries < TRACK_TRIES) {
+      this.emit('tracks');
+    }
   }
 
   /** 'auto' first, then one entry per quality tier (from the master playlist), best first. */
@@ -754,7 +844,10 @@ export class AvplayEngine {
 
   textTracks(): Track[] {
     const list = this.trackList('TEXT');
-    const named = this.named('SUBTITLES', list.length);
+    // Same count but another order would put "forced" on the wrong one.
+    const isForced = (t: any) => /^forced/i.test(String(info(t).track_lang ?? ''));
+    const byOrder = this.named('SUBTITLES', list.length);
+    const named = list.some((t, i) => isForced(t) && byOrder[i] && !byOrder[i].forced) ? [] : byOrder;
     return list.map((t, i) => {
       const x = info(t);
       const lang = named[i]?.language || x.track_lang || x.language || '';
@@ -769,21 +862,18 @@ export class AvplayEngine {
   }
 
   selectText(id: string | null) {
-    const av = api();
+    this.textChosen = this.textTracks().find(t => t.id === id) ?? null;
+    this.textOn = id === null ? null : Number(id.slice(1));
+    this.textPending = id !== null;
     try {
-      if (id === null) {
-        this.textOn = null;
-        av.setSilentSubtitle(true);
-      } else {
-        this.textOn = Number(id.slice(1));
-        av.setSelectTrack('TEXT', this.textOn);
-        av.setSilentSubtitle(false);
-      }
+      // The one before goes at once, also while the new one is on its way.
+      api().setSilentSubtitle(true);
     } catch (e) {
-      console.warn(`[player] avplay subtitle switch failed ${String(e)}`);
+      console.warn(`[player] avplay subtitles off failed ${String(e)}`);
     }
     this.cues.remove(0, Infinity);
     this.cues.setTextVisibility(id !== null);
+    this.applyTracks();
     this.emit('tracks');
   }
 

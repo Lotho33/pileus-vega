@@ -1,4 +1,4 @@
-// La coda dei brani nel lettore (src/audio/queue.ts collegata in
+// La coda dei brani nel lettore (src/audio/playerQueue.ts collegata in
 // PlayerScreen.tsx): il pulsante «Coda» con i brani e quello in corso a fuoco,
 // «Casuale» che mischia i rimanenti, «Ripeti» a fine brano. Un podcast ha un
 // episodio solo: da lui niente coda.

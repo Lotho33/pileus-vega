@@ -1,5 +1,5 @@
-// The podcast home's "Nuove puntate" row: the newest episodes of the shows
-// this profile listened to or saved, newest first.
+// The podcast home's "Nuovi episodi" row (library.ts): the newest episode of
+// each show this profile saved.
 //
 // Every show is asked once, with the first page of its Browse (a podcast's
 // list comes newest first): at most three at a time, and only while the home
@@ -13,8 +13,7 @@ import {mycelium} from '../core/api';
 const TTL_MS = 30 * 60 * 1000;
 /** Browse calls in flight at once. */
 const PARALLEL = 3;
-/** The row's length, and how many shows it takes episodes from. */
-const MAX_ITEMS = 20;
+/** How many shows the row takes episodes from. */
 const MAX_SHOWS = 24;
 
 interface Entry {
@@ -38,8 +37,8 @@ export class PodcastNewStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** The newest episodes of `showIds`, newest first, at most MAX_ITEMS. */
-  async row(pluginId: string, showIds: string[]): Promise<CatalogItem[]> {
+  /** The newest episode of each of `showIds`, in their order; a show that fails is left out. */
+  async latest(pluginId: string, showIds: string[]): Promise<Map<string, CatalogItem>> {
     const shows = [...new Set(showIds.filter(Boolean))].slice(0, MAX_SHOWS);
     let next = 0;
     await Promise.all(
@@ -49,17 +48,14 @@ export class PodcastNewStore {
         }
       }),
     );
-    const out: CatalogItem[] = [];
-    const seen = new Set<string>();
+    const out = new Map<string, CatalogItem>();
     for (const s of shows) {
-      for (const i of this.fresh(pluginId, s) ?? []) {
-        if (!seen.has(i.id) && seen.add(i.id)) {
-          out.push(i);
-        }
+      const newest = [...(this.fresh(pluginId, s) ?? [])].sort((x, y) => episodeWhen(y) - episodeWhen(x))[0];
+      if (newest) {
+        out.set(s, newest);
       }
     }
-    // Stable: two episodes without a date keep the plugin's order.
-    return out.sort((a, b) => episodeWhen(b) - episodeWhen(a)).slice(0, MAX_ITEMS);
+    return out;
   }
 
   private key(pluginId: string, showId: string): string {

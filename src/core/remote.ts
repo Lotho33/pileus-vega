@@ -36,6 +36,10 @@ let generation = 0;
 let pollCtl: AbortController | null = null;
 let afterSeq = 0;
 let player: RemotePlayerControl | null = null;
+// Music goes on behind the other pages; a film on top of it is what the phone
+// drives.
+let background: RemotePlayerControl | null = null;
+const driven = () => player ?? background;
 // Search fields open, newest last: a phone types into the top one (the full
 // search opened over the quick one, not the quick one under it).
 let textSinks: RemoteTextSink[] = [];
@@ -51,7 +55,7 @@ let reportAgain = false;
 
 function state(): Partial<RemotePlayerState> {
   // The search is behind the player while one is open: no typing then.
-  return {...(player?.state() ?? {}), textInput: !!topText() && !player};
+  return {...(driven()?.state() ?? {}), textInput: !!topText() && !player};
 }
 
 function report() {
@@ -193,7 +197,7 @@ export function applyRemoteCommand(c: RemoteCommand) {
     }
     return;
   }
-  player?.handle(c);
+  driven()?.handle(c);
   remoteChanged();
 }
 
@@ -279,12 +283,16 @@ export function setRemoteEnabled(on: boolean) {
   update();
 }
 
-export function attachRemotePlayer(c: RemotePlayerControl) {
-  player = c;
+function tick() {
   if (positionTick) {
     clearInterval(positionTick);
   }
-  positionTick = setInterval(report, POSITION_EVERY_MS);
+  positionTick = driven() ? setInterval(report, POSITION_EVERY_MS) : null;
+}
+
+export function attachRemotePlayer(c: RemotePlayerControl) {
+  player = c;
+  tick();
   remoteChanged();
 }
 
@@ -293,11 +301,16 @@ export function detachRemotePlayer(c: RemotePlayerControl) {
     return;
   }
   player = null;
-  if (positionTick) {
-    clearInterval(positionTick);
-    positionTick = null;
-  }
+  tick();
   remoteChanged();
+}
+
+/** What plays without a page of its own (audio/controller.ts); null: nothing. */
+export function attachRemoteAudio(c: RemotePlayerControl | null) {
+  if (background !== c) {
+    background = c;
+    tick();
+  }
 }
 
 export function attachRemoteText(s: RemoteTextSink) {

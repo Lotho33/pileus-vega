@@ -19,6 +19,7 @@ import {colors, px, scaledStyles} from '../theme';
 import {LandscapeCard, PosterCard} from './Cards';
 import type {HomeLayout} from './layout';
 import type {SeededResults} from '../search/SearchScreen';
+import {audioKindOf} from '../audio/track';
 import {CardModel, CardVariant, catalogCard, searchVariant} from './model';
 import {FadeAway, FadeIn, FocusTint, useFocusScale} from '../components/Motion';
 import {motionOn} from '../core/motion';
@@ -124,7 +125,9 @@ const Preview = memo(function Preview({
   const gap = Math.round(width * (20 / 1920));
   const live = variant === 'landscape';
   const slots = live ? VISIBLE_LIVE : VISIBLE_RESULTS;
-  const ratio = live ? 9 / 16 : 1.5;
+  // Records and podcasts have square covers.
+  const square = !!cards[0] && audioKindOf(cards[0].open.pluginId, cards[0].open.mediaType) !== null;
+  const ratio = live ? 9 / 16 : square ? 1 : 1.5;
   const cardW = Math.round(Math.min((width - pad * 2 - gap * slots) / (slots + PEEK), maxCardH / ratio));
   const cardH = Math.round(cardW * ratio);
   const Card = live ? LandscapeCard : PosterCard;
