@@ -88,9 +88,9 @@ export const InfoPanel = memo(function InfoPanel({
         {info.facts.length ? (
           <View style={styles.facts}>
             {info.facts.map(f => (
-              <Text key={f} style={styles.chip}>
-                {f}
-              </Text>
+              <View key={f} style={styles.chip}>
+                <Text style={styles.chipText}>{f}</Text>
+              </View>
             ))}
           </View>
         ) : null}
@@ -119,14 +119,14 @@ const styles = scaledStyles({
   title: {color: colors.textHigh, fontSize: 40, fontWeight: '800', marginTop: 8, lineHeight: 46},
   facts: {flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18},
   chip: {
-    color: colors.textHigh,
-    fontSize: 22,
+    justifyContent: 'center',
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 10,
     overflow: 'hidden',
     backgroundColor: 'rgba(255,255,255,0.10)',
   },
+  chipText: {color: colors.textHigh, fontSize: 22},
   genres: {color: colors.textMid, fontSize: 22, marginTop: 16},
   plot: {color: 'rgba(242,242,240,0.9)', fontSize: 24, lineHeight: 35, marginTop: 24},
   row: {color: colors.textHigh, fontSize: 22, lineHeight: 30, marginTop: 14},
