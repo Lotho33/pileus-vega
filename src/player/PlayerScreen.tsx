@@ -915,6 +915,19 @@ export function PlayerScreen({
     // season so previous/next and the countdown work too.
     // Not for a downloaded file: the next one would stream from the server.
     if (!request.nav && !request.directUrl) {
+  // A film resumed from Continue Watching: its row only has the stream id, and
+  // plugins that take it for the title's give the other sources back.
+  const loadSources = async (r: PlayRequest) => {
+    if (r.isLive || r.parentId || r.sources.length || isSong(r) || isAudioPlugin(r.pluginId)) {
+      return;
+    }
+    const sources = await mycelium.getStreams(r.pluginId, r.streamId);
+    const now = sources.find(s => s.id === r.streamId);
+    if (now && alive.current) {
+      setReq(cur => (cur.streamId === r.streamId ? {...cur, sources, sourceLabel: cur.sourceLabel || now.label} : cur));
+    }
+  };
+
       navLoading.current = true;
       loadEpisodeNav(request)
         .then(r => {
@@ -933,9 +946,12 @@ export function PlayerScreen({
         .catch(() => {})
         .finally(() => {
           navLoading.current = false;
+                    sources: cur.sources.length ? cur.sources : r.sources,
         });
     }
     return () => {
+          } else if (!r) {
+            return loadSources(request);
       alive.current = false;
       pendingSurfaceStop.current?.();
       pendingSurfaceStop.current = null;

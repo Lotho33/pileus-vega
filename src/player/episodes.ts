@@ -275,8 +275,9 @@ export async function streamIdForNext(pluginId: string, next: EpisodeEntry, labe
 /**
  * The episode list for a request that came without one (a Continue Watching
  * resume): the series' seasons from GetDetails(parent), the season holding the
- * episode, the episode itself. Also recovers the source label (CW only stores
- * the stream id), so the next episode keeps the language.
+ * episode, the episode itself. Also recovers the sources and the label of the
+ * one playing (CW only stores the stream id): the player offers the other
+ * languages, and the next episode keeps this one.
  * null when it can't be placed.
  *
  * The row's season number can be missing (an old row, a plugin whose episode
@@ -285,7 +286,9 @@ export async function streamIdForNext(pluginId: string, next: EpisodeEntry, labe
  * falling back to the first season's list — which would play another episode
  * carrying the same number, or nothing at all.
  */
-export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav; sourceLabel: string} | null> {
+export async function loadEpisodeNav(
+  req: PlayRequest,
+): Promise<{nav: EpisodeNav; sourceLabel: string; sources: StreamSource[]} | null> {
   if (req.isLive || req.nav || !req.parentId || req.episodeNumber <= 0) {
     return null;
   }
@@ -338,10 +341,11 @@ export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav
   }
   const {episodes, index, seasonIndex} = found;
   let sourceLabel = req.sourceLabel;
-  if (!sourceLabel && episodes[index].id !== req.streamId) {
+  let sources = req.sources;
+  if (!sources.length) {
     try {
-      const sources = await mycelium.getStreams(req.pluginId, episodes[index].id);
-      sourceLabel = sources.find(s => s.id === req.streamId)?.label ?? '';
+      sources = await mycelium.getStreams(req.pluginId, episodes[index].id);
+      sourceLabel = sourceLabel || (sources.find(s => s.id === req.streamId)?.label ?? '');
     } catch {
       // Best effort: the next episode then plays its first source.
     }
@@ -355,6 +359,7 @@ export async function loadEpisodeNav(req: PlayRequest): Promise<{nav: EpisodeNav
 
 // ── Skip markers ─────────────────────────────────────────────────────────
 
+    sources,
 export type SkipType = 'op' | 'ed' | 'recap';
 
 export interface SkipInterval {
