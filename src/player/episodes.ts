@@ -18,6 +18,9 @@ export interface EpisodeEntry {
   seasonNumber: number;
   /** "Filler" / "Riassunto" (episodeKindLabel), absent when not known. */
   kind?: string;
+  /** The episode's own, for the player's info panel. */
+  plot?: string;
+  airDate?: string;
   /** Songs: who sings it. */
   artist?: string;
 }
@@ -58,6 +61,8 @@ export function episodesOf(r: BrowseResponse): EpisodeEntry[] {
       episodeNumber: e.episodeNumber,
       seasonNumber: e.seasonNumber,
       kind: episodeKindLabel(e.extra?.filler),
+      plot: e.plot,
+      airDate: e.airDate,
     }));
   }
   return r.items
@@ -354,12 +359,12 @@ export async function loadEpisodeNav(
   return {
     nav: {episodes, index, seasonIds, seasonIndex, seriesPoster},
     sourceLabel,
+    sources,
   };
 }
 
 // ── Skip markers ─────────────────────────────────────────────────────────
 
-    sources,
 export type SkipType = 'op' | 'ed' | 'recap';
 
 export interface SkipInterval {

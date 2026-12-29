@@ -41,6 +41,39 @@ describe('player info panel', () => {
     ]);
   });
 
+  test('an episode: filler, its own plot at once, and what the series adds', () => {
+    const base = playerInfoBase({
+      title: 'Una sosta',
+      showTitle: 'Serie',
+      episodeNumber: 3,
+      kind: 'Filler',
+      plot: 'La trama della serie',
+      episodePlot: "La trama dell'episodio",
+      airDate: '2026-10-09',
+      version: 'Italiano (Doppiato)',
+    });
+    expect(base.kind).toBe('Filler');
+    expect(base.plot).toBe("La trama dell'episodio");
+    const full = mergePlayerInfo(
+      base,
+      DetailsResponse.fromPartial({episode: {airDate: '2026-10-09'}}),
+      DetailsResponse.fromPartial({
+        series: {
+          plot: 'La trama della serie',
+          firstAirDate: '2026-10-02',
+          seasons: [{episodeCount: 12}, {episodeCount: 8}],
+        },
+      }),
+    );
+    expect(full.rows).toEqual([
+      ['In onda', '9 ottobre 2026'],
+      ['Versione', 'Italiano (Doppiato)'],
+      ['La serie', 'La trama della serie'],
+      ['Prima uscita', '2 ottobre 2026'],
+      ['Episodi', '20'],
+    ]);
+  });
+
   test('a live: competition above, teams and channel', () => {
     const full = mergePlayerInfo(
       playerInfoBase({title: 'Inter – Milan', isLive: true}),

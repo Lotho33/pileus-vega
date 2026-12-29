@@ -1767,6 +1767,7 @@ export function PlayerScreen({
 
   function openInfo() {
     const r = reqRef.current;
+    const ep = r.nav?.episodes[r.nav.index];
     const base = playerInfoBase({
       title: r.title,
       showTitle: r.showTitle,
@@ -1778,11 +1779,15 @@ export function PlayerScreen({
       genres: r.genres,
       plot: r.plot,
       isLive: r.isLive,
+      kind: ep?.kind,
+      episodePlot: ep?.plot,
+      airDate: ep?.airDate,
+      version: r.sources.length > 1 ? r.sourceLabel : '',
       numbering: numberingOf(r.pluginId, r.parentId),
     });
     // The episode's own id when the list is known; the stream id otherwise
     // (details of a source id may not exist: the base then stays as is).
-    const itemId = r.nav?.episodes[r.nav.index]?.id ?? r.streamId;
+    const itemId = ep?.id ?? r.streamId;
     setPanel(null);
     setOverlay(false);
     setInfo({base, details: loadPlayerInfo(base, r.pluginId, itemId, r.parentId)});
@@ -2181,13 +2186,13 @@ export function PlayerScreen({
                   elapsed={fmtClock(shownPos)}
                   left={duration > 0 ? `-${fmtClock(duration - shownPos)}` : '--:--'}
                   down={playBtn}
+                  up={promptKey === 'banner' ? bannerBtn : skipBtn}
+                  upKey={promptKey}
                   onPress={togglePlay}
                   onFocusChange={on => {
                     onBar.current = on;
                     if (on) {
                       bumpOverlay();
-                  up={promptKey === 'banner' ? bannerBtn : skipBtn}
-                  upKey={promptKey}
                     } else {
                       // Left halfway through a move: go where it had got to.
                       commitHeld();
@@ -2311,23 +2316,23 @@ export function PlayerScreen({
         {showSkip && skip ? (
           <View style={[styles.promptRow, {bottom: promptBottom}]}>
             <PromptButton
+              onFocusChange={promptFocus}
               ref={skipBtn}
               icon={outroToNext ? 'skipNext' : 'fastForward'}
               label={
                 outroToNext
                   ? 'Prossimo episodio'
-              onFocusChange={promptFocus}
                   : SKIP_LABELS[skip.type] + (skipLeft !== null ? ` (${skipLeft} s)` : '')
               }
               onPress={() => takeSkip(skip)}
             />
             <PromptButton
+              onFocusChange={promptFocus}
               icon="close"
               onPress={() => {
                 autoSkip.current.settle(skip);
                 setSkipLeft(null);
                 setSkipDismissed(skip);
-              onFocusChange={promptFocus}
               }}
             />
           </View>
@@ -2349,6 +2354,7 @@ export function PlayerScreen({
             ) : null}
             <View style={styles.bannerActions}>
               <PromptButton
+                onFocusChange={promptFocus}
                 ref={bannerBtn}
                 icon="skipNext"
                 label="Vai subito"
@@ -2356,10 +2362,10 @@ export function PlayerScreen({
                 onPress={() => {
                   setBannerDismissed(true);
                   goToEpisode(1);
-                onFocusChange={promptFocus}
                 }}
               />
               <PromptButton
+                onFocusChange={promptFocus}
                 icon="close"
                 onPress={() => {
                   setBannerDismissed(true);
@@ -2367,7 +2373,6 @@ export function PlayerScreen({
                     setSkipDismissed(skip);
                   }
                   // «Mai da solo» at the end of the file: nothing else to press.
-                onFocusChange={promptFocus}
                   if (engine.current?.paused) {
                     bumpOverlay();
                   }
@@ -2493,6 +2498,8 @@ function SeekRow({
   elapsed,
   left,
   down,
+  up,
+  upKey,
   onPress,
   onFocusChange,
   children,
@@ -2500,10 +2507,11 @@ function SeekRow({
   progress: number;
   elapsed: string;
   left: string;
-  up,
-  upKey,
   /** Where ↓ goes. */
   down: React.RefObject<View | null>;
+  /** Where ↑ goes while `upKey` says something is there. */
+  up: React.RefObject<View | null>;
+  upKey: string;
   onPress: () => void;
   onFocusChange: (on: boolean) => void;
   /** Marks over the track. */
@@ -2511,10 +2519,9 @@ function SeekRow({
 }) {
   const [focused, setFocused] = useState(false);
   const [below, setBelow] = useState<number | undefined>(undefined);
-  /** Where ↑ goes while `upKey` says something is there. */
-  up: React.RefObject<View | null>;
-  upKey: string;
   useEffect(() => setBelow(findNodeHandle(down.current) ?? undefined), [down]);
+  const [above, setAbove] = useState<number | undefined>(undefined);
+  useEffect(() => setAbove(upKey ? findNodeHandle(up.current) ?? undefined : undefined), [up, upKey]);
   const change = useRef(onFocusChange);
   change.current = onFocusChange;
   // The controls going away take the focus with them, with no onBlur.
@@ -2522,8 +2529,6 @@ function SeekRow({
   const zoom = useFocusScale(focused, 1.6);
   return (
     <TVFocusGuideView trapFocusLeft trapFocusRight>
-  const [above, setAbove] = useState<number | undefined>(undefined);
-  useEffect(() => setAbove(upKey ? findNodeHandle(up.current) ?? undefined : undefined), [up, upKey]);
       <Pressable
         accessibilityLabel="Barra di avanzamento"
         {...({nextFocusDown: below, nextFocusUp: above} as object)}

@@ -5,6 +5,7 @@
 // (loadPlayerInfo / mergePlayerInfo).
 
 import {mycelium} from '../core/api';
+import {episodeKindLabel} from '../core/episodeKind';
 import type {DetailsResponse} from '../gen/media';
 import {isAbsoluteEpisode} from '../home/model';
 import {EpisodeNumbering} from '../gen/media';
@@ -16,6 +17,8 @@ export interface PlayerInfo {
   overline: string;
   /** "S2 · E5", "In diretta", or ''. */
   badge: string;
+  /** "Filler" / "Riassunto", or ''. */
+  kind: string;
   /** Year, runtime, rating, age rating… in display order. */
   facts: string[];
   genres: string[];
@@ -49,6 +52,12 @@ export function playerInfoBase(o: {
   genres?: string[];
   plot?: string;
   isLive?: boolean;
+  kind?: string;
+  /** The episode's own plot, when its list has it. */
+  episodePlot?: string;
+  airDate?: string;
+  /** The version playing ("Italiano (Doppiato)"). */
+  version?: string;
   numbering?: EpisodeNumbering;
 }): PlayerInfo {
   const show = o.showTitle ?? '';
@@ -58,12 +67,12 @@ export function playerInfoBase(o: {
   const badge = o.isLive
     ? 'In diretta'
     : ep > 0
-      ? isAbsoluteEpisode(season, ep, o.numbering)
-        ? `Ep. ${ep}`
-        : season > 0
-          ? `S${season} · E${ep}`
-          : `Episodio ${ep}`
-      : '';
+    ? isAbsoluteEpisode(season, ep, o.numbering)
+      ? `Ep. ${ep}`
+      : season > 0
+      ? `S${season} · E${ep}`
+      : `Episodio ${ep}`
+    : '';
   const facts: string[] = [];
   if ((o.year ?? 0) > 0) {
     facts.push(`${o.year}`);
@@ -74,14 +83,23 @@ export function playerInfoBase(o: {
   if ((o.rating ?? 0) > 0) {
     facts.push(formatRating(o.rating ?? 0));
   }
+  const own = (o.episodePlot ?? '').trim();
+  const rows: [string, string][] = [];
+  if (o.airDate) {
+    rows.push(['In onda', fmtDate(o.airDate)]);
+  }
+  if (o.version && !o.isLive) {
+    rows.push(['Versione', o.version]);
+  }
   return {
     title: o.title || show,
     overline: isEpisode ? show : '',
     badge,
+    kind: o.kind ?? '',
     facts,
     genres: o.genres ?? [],
-    plot: (o.plot ?? '').trim(),
-    rows: [],
+    plot: own || (o.plot ?? '').trim(),
+    rows,
   };
 }
 
@@ -221,15 +239,21 @@ export function mergePlayerInfo(
     }
     if (!plot && s.plot.trim()) {
       plot = s.plot.trim();
+    } else if (s.plot.trim() !== plot) {
+      row('La serie', s.plot);
     }
     row('Ideata da', list(s.creators, 4));
     row('Cast', list(s.cast));
+    row('Prima uscita', fmtDate(s.firstAirDate));
+    const episodes = s.seasons.reduce((n, x) => n + x.episodeCount, 0);
+    row('Episodi', episodes > 0 ? `${episodes}` : '');
     row('Rete', s.network);
     row('Stato', status(s.status));
   }
   const seen = new Set<string>();
   return {
     ...base,
+    kind: base.kind || episodeKindLabel(item?.item?.extra?.filler),
     title,
     overline,
     facts,

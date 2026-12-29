@@ -901,6 +901,8 @@ export function SeriesLayout({
                       episodeNumber: e.episodeNumber,
                       seasonNumber: e.seasonNumber || epSeason?.number || 0,
                       kind: episodeKindLabel(e.extra?.filler),
+                      plot: e.plot,
+                      airDate: e.airDate,
                     })),
                     index: Math.max(0, from.episodes.indexOf(ep)),
                     seasonIds: seasons.map(x => x.directoryId),

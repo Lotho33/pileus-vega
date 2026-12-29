@@ -7,6 +7,7 @@ import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {ScrollView, useWindowDimensions, View} from 'react-native';
 import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FadeIn} from '../components/Motion';
+import {MetaWithKind} from '../components/MetaWithKind';
 import {Text} from '../components/Text';
 import {colors, scaledStyles} from '../theme';
 import type {PlayerInfo} from './playerInfo';
@@ -75,7 +76,7 @@ export const InfoPanel = memo(function InfoPanel({
         scrollEventThrottle={64}
         contentContainerStyle={styles.content}>
         {info.overline ? <Text style={styles.overline}>{info.overline}</Text> : null}
-        {info.badge ? <Text style={styles.badge}>{info.badge}</Text> : null}
+        {info.badge || info.kind ? <MetaWithKind parts={[info.badge]} kind={info.kind} style={styles.badge} /> : null}
         <Text style={styles.title}>{info.title}</Text>
         {info.facts.length ? (
           <View style={styles.facts}>
