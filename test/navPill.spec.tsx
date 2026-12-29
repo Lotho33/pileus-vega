@@ -96,6 +96,7 @@ jest.mock('../src/details/DetailsScreen', () => ({__esModule: true, DetailsScree
 jest.mock('../src/details/LivePopup', () => ({__esModule: true, LivePopup: () => null}));
 jest.mock('../src/details/MediaInfoPopup', () => ({__esModule: true, MediaInfoPopup: () => null}));
 
+import {applyAnimations} from '../src/core/motion';
 import {navKindsIn, pillFit} from '../src/home/navKinds';
 import {HomeScreen} from '../src/screens/HomeScreen';
 
@@ -341,6 +342,65 @@ describe('pillola Video/Musica/Podcast nel menu', () => {
     expect(edges()).toBe('up');
     layout(400);
     expect(edges()).toBe('');
+  });
+
+  it('solo video e podcast: due tipi, → va da uno all’altro', async () => {
+    await start([...video(2), podcast('pod')]);
+    onPill();
+    await key('right');
+    expect(pill().props.accessibilityLabel).toBe('Tipo: Podcast');
+    expect(rows()).toEqual(['POD']);
+    await key('left');
+    expect(rows()).toEqual(['V1', 'V2']);
+  });
+
+  it('l’ultimo plugin di musica tolto a menu aperto: la pillola sparisce, il fuoco va alla lista', async () => {
+    await start([...video(2), music('ytm')]);
+    onPill();
+    await key('right');
+    expect(rows()).toEqual(['YTM']);
+    const asked: string[] = [];
+    const spy = jest.spyOn(require('../src/core/focus'), 'focusSoon').mockImplementation((get: unknown) => {
+      const v = (get as () => {props?: {accessibilityLabel?: string}} | null)();
+      asked.push(v?.props?.accessibilityLabel ?? '');
+      return () => {};
+    });
+    const plugins = {order: ['v1', 'v2', 'ytm'], hiddenPlugins: ['ytm']};
+    mockProfile = {profileId: 'p1', preferencesJson: JSON.stringify({v: 1, plugins})};
+    act(() => r.update(<HomeScreen />));
+    await act(async () => {});
+    spy.mockRestore();
+    expect(pill()).toBeUndefined();
+    expect(rows()).toEqual(['V1', 'V2']);
+    expect(asked).toEqual(['V1']);
+  });
+
+  it('il bianco scorre sul tipo scelto; la lista e i tasti non aspettano', async () => {
+    const {Animated} = require('react-native');
+    const timing = jest.spyOn(Animated, 'timing');
+    const going = () => timing.mock.calls.filter(c => (c[1] as {duration: number}).duration === 180).length;
+    await start([...video(2), music('ytm'), podcast('pod')]);
+    ['Video', 'Musica', 'Podcast'].forEach((word, i) => {
+      const seg = r.root.findAll(
+        n => typeof n.type === 'string' && !!n.props.onLayout && n.findAll(x => x.props.children === word).length > 0,
+      );
+      const last = seg[seg.length - 1];
+      act(() => last.props.onLayout({nativeEvent: {layout: {x: i * 100, width: 100}}}));
+    });
+    onPill();
+    timing.mockClear();
+    await key('right');
+    await key('right');
+    // No time has passed: already on the last kind.
+    expect(rows()).toEqual(['POD']);
+    expect(going()).toBeGreaterThan(0);
+    timing.mockClear();
+    applyAnimations(false);
+    await key('left');
+    applyAnimations(true);
+    expect(rows()).toEqual(['YTM']);
+    expect(going()).toBe(0);
+    timing.mockRestore();
   });
 
   it('un tipo coi plugin tutti nascosti non compare', async () => {

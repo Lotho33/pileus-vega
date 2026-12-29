@@ -26,6 +26,8 @@ export type MotionFeature =
   | 'navSlide'
   /** The side menu's rows: the focus tint fading and the row growing. */
   | 'navItems'
+  /** The menu's pill: the white sliding to the kind chosen, its list coming in. */
+  | 'navKinds'
   /** The settings page fading in and out, and between its pages. */
   | 'settingsFade'
   /** Dialogs and the card menu coming in. */
@@ -54,6 +56,7 @@ const ON: Record<MotionFeature, boolean> = {
   detailsReveal: true,
   navSlide: true,
   navItems: true,
+  navKinds: true,
   settingsFade: true,
   dialogs: true,
   quickSearch: true,

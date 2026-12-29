@@ -2,10 +2,10 @@
 // opened with ← from a row's first card, closed with →/Back or by picking.
 // Focus is trapped inside while it's open: ← at its edge does nothing.
 
-import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
+import React, {forwardRef, memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, findNodeHandle, Pressable, ScrollView, View} from 'react-native';
 import {FOCUS_MS, useFocusScale} from '../components/Motion';
-import {SlideIn} from '../components/SlideIn';
+import {SLIDE, SlideIn} from '../components/SlideIn';
 import {motionOn} from '../core/motion';
 import {Text} from '../components/Text';
 import {TVFocusGuideView} from '@amazon-devices/react-native-kepler';
@@ -19,9 +19,9 @@ import {focusSoon, requestFocus} from '../core/focus';
 import type {PluginInfo} from '../gen/media';
 import {monochromeSvg} from '../core/svgMono';
 import {colors, scaledStyles} from '../theme';
-import {KindPill} from './KindPill';
+import {KIND_MS, KindPill} from './KindPill';
 import type {HomeLayout} from './layout';
-import {NavKind, navKindOf, navKindsIn} from './navKinds';
+import {NAV_KINDS, NavKind, navKindOf, navKindsIn} from './navKinds';
 
 // The last plugin opened of each kind, for this session: where ↓ from the pill
 // lands when the one on screen is of another kind.
@@ -143,7 +143,7 @@ interface NavItemProps {
   preferred: boolean;
   L: HomeLayout;
   onPress: () => void;
-  /** Once it has focus: the list scrolls it into view. */
+  /** Once it has focus (the list scrolls its row into view). */
   onFocusRow?: () => void;
   closing?: boolean;
 }
@@ -156,6 +156,9 @@ interface NavItemProps {
 // In like a drawer; out quicker, so ←/→ back to the row is never waited on.
 export const NAV_IN_MS = 200;
 export const NAV_OUT_MS = 180;
+
+/** How far the list of another kind comes from (1080p pixels). */
+const ENTER_X = 48;
 
 /** The strip at an end of the list that has more past it (1080p pixels). */
 const MORE_H = 52;
@@ -379,6 +382,56 @@ export const PluginNav = memo(function PluginNav({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, entryId, kinds.length > 1]);
+  // Another kind chosen on the pill: its list comes in from that side. The
+  // keys never wait: a new press starts it over with the new list.
+  const enter = useRef(new Animated.Value(1)).current;
+  const [entering, setEntering] = useState({n: 0, from: 0});
+  const onKind = (k: NavKind) => {
+    if (motionOn('navKinds')) {
+      const order = NAV_KINDS.map(x => x.kind);
+      // Before the new rows are drawn, so they never show in place first.
+      enter.setValue(0);
+      setEntering(e => ({n: e.n + 1, from: order.indexOf(k) > order.indexOf(kind) ? 1 : -1}));
+    }
+    setPicked(k);
+  };
+  useEffect(() => {
+    if (!entering.n) {
+      return;
+    }
+    const a = Animated.timing(enter, {toValue: 1, duration: KIND_MS, easing: SLIDE, useNativeDriver: true});
+    a.start();
+    return () => a.stop();
+  }, [entering, enter]);
+  const enterStyle = useMemo(
+    () => ({
+      opacity: enter,
+      transform: [
+        {
+          translateX: enter.interpolate({
+            inputRange: [0, 1],
+            outputRange: [(entering.from * ENTER_X * L.H) / 1080, 0],
+          }),
+        },
+      ],
+    }),
+    [enter, entering.from, L.H],
+  );
+  // A plugin gone with the menu open can take away the pill, or the row, that
+  // had the focus: it goes to the list rather than nowhere.
+  const held = useRef<'pill' | 'row' | null>(null);
+  const ids = rows.map(p => p.pluginId).join();
+  const pill = kinds.length > 1;
+  const was = useRef({ids, pill, kind});
+  useEffect(() => {
+    const before = was.current;
+    was.current = {ids, pill, kind};
+    const lostPill = held.current === 'pill' && before.pill && !pill;
+    const lostRow = held.current === 'row' && before.kind !== kind;
+    if (!inert && (lostPill || lostRow)) {
+      return focusSoon(() => entryRef.current);
+    }
+  }, [ids, pill, kind, inert]);
   const rowList = (
     <ScrollView
       ref={list}
@@ -422,6 +475,7 @@ export const PluginNav = memo(function PluginNav({
           L={L}
           onPress={() => onSelect(plugins.indexOf(p))}
           onFocusRow={() => {
+            held.current = 'row';
             setRow(i);
             showRow(i, true);
           }}
@@ -431,7 +485,9 @@ export const PluginNav = memo(function PluginNav({
   );
   const listArea = (
     <View style={styles.list}>
-      {rowList}
+      <Animated.View collapsable={false} style={[styles.list, enterStyle]}>
+        {rowList}
+      </Animated.View>
       {more.up ? <MoreEdge up u={L.H / 1080} /> : null}
       {more.down ? <MoreEdge u={L.H / 1080} /> : null}
     </View>
@@ -472,10 +528,11 @@ export const PluginNav = memo(function PluginNav({
             L={L}
             inert={inert}
             below={below}
-            onKind={setPicked}
+            onKind={onKind}
             onEnter={() => requestFocus(entryRef.current)}
             onFocusChange={on => {
               pilled.current = pilled.current || on;
+              held.current = on ? 'pill' : null;
               if (onPill) {
                 onPill.current = on;
               }
@@ -505,6 +562,7 @@ export const PluginNav = memo(function PluginNav({
               closing={inert}
               L={L}
               onPress={a.onPress}
+              onFocusRow={() => (held.current = null)}
             />
           ))}
         </View>
