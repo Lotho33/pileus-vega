@@ -83,13 +83,19 @@ jest.mock('../src/player/engine', () => ({
   },
 }));
 
+const mockBack: Array<() => boolean> = [];
 const dims = {width: 1920, height: 1080, scale: 1, fontScale: 1};
 jest.mock('@amazon-devices/react-native-kepler', () => {
   const actual = jest.requireActual('@amazon-devices/react-native-kepler');
   const over: Record<string, unknown> = {
     TVFocusGuideView: (p: object) => require('react').createElement(actual.View, p),
     useTVEventHandler: () => undefined,
-    useKeplerBackHandler: () => ({addEventListener: () => ({remove: () => {}})}),
+    useKeplerBackHandler: () => ({
+      addEventListener: (_: string, f: () => boolean) => {
+        mockBack.push(f);
+        return {remove: () => mockBack.splice(mockBack.indexOf(f), 1)};
+      },
+    }),
     useKeplerAppStateManager: () => ({getComponentInstance: () => null}),
     useWindowDimensions: () => dims,
     Platform: {...actual.Platform, OS: 'web'},
@@ -167,5 +173,31 @@ it('forced subtitles turned on by the player: the menu says they are on', async 
   await flush();
   expect(mockOn).toBe('t4');
   expect(mockControl.state().subtitleId).toBe('t4');
+  act(() => r?.unmount());
+});
+
+it('Back from a page of the menu lands on its row, not on the first one', async () => {
+  let r: TestRenderer.ReactTestRenderer | null = null;
+  act(() => {
+    r = TestRenderer.create(<PlayerScreen request={request} onExit={() => {}} />);
+  });
+  await flush();
+  act(() => engines[engines.length - 1].fire('playing'));
+  act(() => engines[engines.length - 1].fire('tracks'));
+  await flush();
+  const rows = () => r!.root.findAll(n => typeof n.type === 'function' && 'first' in n.props && 'label' in n.props);
+  const row = (label: string) => rows().find(n => n.props.label === label)!;
+  const first = () => rows().find(n => n.props.first)?.props.label;
+  const gear = () =>
+    r!.root.findAll(n => typeof n.type !== 'string' && n.props.icon === 'settings' && n.props.onPress)[0];
+  act(() => gear().props.onPress());
+  expect(first()).toBe('Formato');
+  act(() => row('Sottotitoli').props.onPress());
+  act(() => void mockBack[mockBack.length - 1]());
+  expect(first()).toBe('Sottotitoli');
+  // Opened afresh, the menu starts from the top again.
+  act(() => void mockBack[mockBack.length - 1]());
+  act(() => gear().props.onPress());
+  expect(first()).toBe('Formato');
   act(() => r?.unmount());
 });

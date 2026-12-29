@@ -344,6 +344,8 @@ export function PlayerScreen({
   // Set when «Coda» closes with Indietro: the focus goes back to its button
   // instead of the play/pause the overlay takes.
   const backToQueue = useRef(false);
+  /** The row of «Impostazioni» whose page was left with Back. */
+  const masterRow = useRef<Panel>(null);
   // The «Ripeti» mode, read where the state is not in scope: the engine's
   // 'ended' handler is registered once per start().
   const repeatRef = useRef(repeat);
@@ -1592,6 +1594,7 @@ export function PlayerScreen({
         setPanel(null);
         bumpOverlay();
       } else if (panel && panel !== 'master') {
+        masterRow.current = panel;
         setPanel('master');
       } else if (panel) {
         setPanel(null);
@@ -1866,7 +1869,11 @@ export function PlayerScreen({
     }));
   }
   const selectable = panelItems.filter(i => !i.heading);
-  const firstKey = (selectable.find(i => i.active) ?? selectable[0])?.key;
+  const firstKey = // Back from «Video»: on «Video», as player_settings_panel.dart.
+  (
+    (panel === 'master' ? selectable.find(i => i.key === masterRow.current) : selectable.find(i => i.active)) ??
+    selectable[0]
+  )?.key;
   const box = surfaceBox(viewMode, W, H, videoSize.w, videoSize.h);
   const surfaceStyle = useMemo(
     () => [styles.surface, box],
@@ -2113,7 +2120,14 @@ export function PlayerScreen({
                   />
                 ) : null}
                 <ControlButton icon="info" onPress={openInfo} onFocus={bumpOverlay} />
-                <ControlButton icon="settings" onPress={() => setPanel('master')} onFocus={bumpOverlay} />
+                <ControlButton
+                  icon="settings"
+                  onPress={() => {
+                    masterRow.current = null;
+                    setPanel('master');
+                  }}
+                  onFocus={bumpOverlay}
+                />
               </View>
             </FadeIn>
           </TVFocusGuideView>
