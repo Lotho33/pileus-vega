@@ -263,12 +263,16 @@ export const PluginNav = memo(function PluginNav({
   const inert = closing || covered;
   const open = plugins[selected];
   const kinds = navKindsIn(plugins);
+  // The pill has been used since the menu opened: from then on the open
+  // plugin's row must not ask for the focus, or it takes it back.
+  const pilled = useRef(false);
   const [picked, setPicked] = useState<NavKind>(() => navKindOf(open));
   // Every opening starts from the kind of the plugin on screen.
   const [wasInert, setWasInert] = useState(inert);
   if (wasInert !== inert) {
     setWasInert(inert);
     if (!inert) {
+      pilled.current = false;
       setPicked(navKindOf(open));
     }
   }
@@ -286,7 +290,6 @@ export const PluginNav = memo(function PluginNav({
     }
   }, [open]);
   const entryRef = useRef<View>(null);
-  const pillOn = useRef(false);
   const [below, setBelow] = useState<number | undefined>(undefined);
   // The row with the focus: ↑/↓ leave the list only from its ends (scrolled,
   // the pill and the actions are nearer than the row out of sight).
@@ -369,8 +372,7 @@ export const PluginNav = memo(function PluginNav({
           pluginId={p.pluginId}
           ref={i === entry ? entryRef : undefined}
           selected={p === open}
-          // Not while the pill holds it: a row mounted by ←/→ took it away.
-          preferred={p === open && !toAction && !inert && !pillOn.current}
+          preferred={p === open && !toAction && !inert && !pilled.current}
           closing={inert}
           L={L}
           onPress={() => onSelect(plugins.indexOf(p))}
@@ -421,7 +423,7 @@ export const PluginNav = memo(function PluginNav({
             onKind={setPicked}
             onEnter={() => requestFocus(entryRef.current)}
             onFocusChange={on => {
-              pillOn.current = on;
+              pilled.current = pilled.current || on;
               if (onPill) {
                 onPill.current = on;
               }

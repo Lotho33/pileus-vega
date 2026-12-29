@@ -254,8 +254,13 @@ describe('pillola Video/Musica/Podcast nel menu', () => {
     expect(opened()).toBe('V1');
     // The open plugin's row, mounted again, must not take the focus.
     expect(r.root.findAll(n => n.props.hasTVPreferredFocus === true)).toHaveLength(0);
+    // Nor when ↓ moves on in the list and the rows are drawn again.
+    act(() => {
+      pill().props.onBlur();
+      navRow(r, 'V2').props.onFocus();
+    });
+    expect(r.root.findAll(n => n.props.hasTVPreferredFocus === true)).toHaveLength(0);
     // Off the pill, → closes as ever.
-    act(() => pill().props.onBlur());
     await key('right');
     expect(isOpen()).toBe(false);
   });
