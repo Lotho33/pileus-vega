@@ -186,8 +186,18 @@ const AT_END_SEC = 2;
 /** The skip and countdown buttons (skip_intro_button.dart). */
 const PromptButton = forwardRef<
   View,
-  {icon: IconName; label?: string; primary?: boolean; onPress: () => void; onFocusChange: (on: boolean) => void}
->(function PromptButton({icon, label, primary, onPress, onFocusChange}, ref) {
+  {
+    icon: IconName;
+    label?: string;
+    primary?: boolean;
+    onPress: () => void;
+    onFocusChange: (on: boolean) => void;
+    /** Where ↓ goes while it's on screen (the seek bar): the nearest view below is a button past it. */
+    down?: React.RefObject<View | null>;
+  }
+>(function PromptButton({icon, label, primary, onPress, onFocusChange, down}, ref) {
+  const [below, setBelow] = useState<number | undefined>(undefined);
+  useEffect(() => setBelow(down ? findNodeHandle(down.current) ?? undefined : undefined), [down]);
   const [focused, setFocused] = useState(false);
   const zoom = useFocusScale(focused, 1.05);
   return (
@@ -195,6 +205,7 @@ const PromptButton = forwardRef<
       <Pressable
         ref={ref}
         accessibilityLabel={label ?? 'Chiudi'}
+        {...({nextFocusDown: below} as object)}
         onFocus={() => {
           setFocused(true);
           onFocusChange(true);
@@ -1466,6 +1477,8 @@ export function PlayerScreen({
 
   /** The seek bar has the focus: ←/→ move along it, with the controls up. */
   const onBar = useRef(false);
+  /** The seek bar: ↓ from the prompts goes back to it. */
+  const barRef = useRef<View>(null);
   /** One of the prompts' buttons has the focus. */
   const onPrompt = useRef(false);
   const promptFocus = (on: boolean) => {
@@ -2185,6 +2198,7 @@ export function PlayerScreen({
                   progress={progress}
                   elapsed={fmtClock(shownPos)}
                   left={duration > 0 ? `-${fmtClock(duration - shownPos)}` : '--:--'}
+                  self={barRef}
                   down={playBtn}
                   up={promptKey === 'banner' ? bannerBtn : skipBtn}
                   upKey={promptKey}
@@ -2317,6 +2331,7 @@ export function PlayerScreen({
           <View style={[styles.promptRow, {bottom: promptBottom}]}>
             <PromptButton
               onFocusChange={promptFocus}
+              down={overlay ? barRef : undefined}
               ref={skipBtn}
               icon={outroToNext ? 'skipNext' : 'fastForward'}
               label={
@@ -2328,6 +2343,7 @@ export function PlayerScreen({
             />
             <PromptButton
               onFocusChange={promptFocus}
+              down={overlay ? barRef : undefined}
               icon="close"
               onPress={() => {
                 autoSkip.current.settle(skip);
@@ -2355,6 +2371,7 @@ export function PlayerScreen({
             <View style={styles.bannerActions}>
               <PromptButton
                 onFocusChange={promptFocus}
+                down={overlay ? barRef : undefined}
                 ref={bannerBtn}
                 icon="skipNext"
                 label="Vai subito"
@@ -2366,6 +2383,7 @@ export function PlayerScreen({
               />
               <PromptButton
                 onFocusChange={promptFocus}
+                down={overlay ? barRef : undefined}
                 icon="close"
                 onPress={() => {
                   setBannerDismissed(true);
@@ -2497,6 +2515,7 @@ function SeekRow({
   progress,
   elapsed,
   left,
+  self,
   down,
   up,
   upKey,
@@ -2507,6 +2526,7 @@ function SeekRow({
   progress: number;
   elapsed: string;
   left: string;
+  self: React.RefObject<View | null>;
   /** Where ↓ goes. */
   down: React.RefObject<View | null>;
   /** Where ↑ goes while `upKey` says something is there. */
@@ -2530,6 +2550,7 @@ function SeekRow({
   return (
     <TVFocusGuideView trapFocusLeft trapFocusRight>
       <Pressable
+        ref={self}
         accessibilityLabel="Barra di avanzamento"
         {...({nextFocusDown: below, nextFocusUp: above} as object)}
         onFocus={() => {
