@@ -162,9 +162,7 @@ export function EpisodePopup({
                 {vote > 0 ? (
                   <Rating value={vote} fs={16 * s} textStyle={styles.vote} style={{marginRight: 12 * s}} />
                 ) : null}
-                <Text style={[styles.meta, {fontSize: 18 * s}]}>
-                  <MetaWithKind parts={meta} kind={kind} at={meta.length} />
-                </Text>
+                <MetaWithKind parts={meta} kind={kind} at={meta.length} style={[styles.meta, {fontSize: 18 * s}]} />
               </View>
             ) : null}
             {plot ? (

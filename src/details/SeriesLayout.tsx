@@ -201,13 +201,12 @@ const EpisodeRow = memo(
                 (episode_tile_row.dart): the row is wide and was empty past
                 the title. */}
             {ep.duration > 0 || ep.plot || kind ? (
-              <Text style={[styles.epDur, {fontSize: Math.min(17 * s, avail * 0.32)}]} numberOfLines={1}>
-                <MetaWithKind
-                  parts={[ep.duration > 0 ? `${ep.duration} min` : '', ep.plot.replace(/\n/g, ' ').trim()]}
-                  kind={kind}
-                  at={ep.duration > 0 ? 1 : 0}
-                />
-              </Text>
+              <MetaWithKind
+                parts={[ep.duration > 0 ? `${ep.duration} min` : '', ep.plot.replace(/\n/g, ' ').trim()]}
+                kind={kind}
+                at={ep.duration > 0 ? 1 : 0}
+                style={[styles.epDur, {fontSize: Math.min(17 * s, avail * 0.32)}]}
+              />
             ) : null}
           </View>
           {badges.map((badge, i) => (

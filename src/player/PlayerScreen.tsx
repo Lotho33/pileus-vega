@@ -2341,9 +2341,11 @@ export function PlayerScreen({
               {bannerSecs !== null ? `Prossimo episodio in ${bannerSecs}s` : 'Prossimo episodio'}
             </Text>
             {nextEp ? (
-              <Text style={styles.bannerTitle} numberOfLines={1}>
-                <MetaWithKind parts={[episodeTitle(nextEp, req.showTitle)]} kind={nextEp.kind} sep=" · " />
-              </Text>
+              <MetaWithKind
+                parts={[episodeTitle(nextEp, req.showTitle)]}
+                kind={nextEp.kind}
+                style={styles.bannerTitle}
+              />
             ) : null}
             <View style={styles.bannerActions}>
               <PromptButton
