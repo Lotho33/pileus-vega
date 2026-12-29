@@ -76,7 +76,14 @@ export const InfoPanel = memo(function InfoPanel({
         scrollEventThrottle={64}
         contentContainerStyle={styles.content}>
         {info.overline ? <Text style={styles.overline}>{info.overline}</Text> : null}
-        {info.badge || info.kind ? <MetaWithKind parts={[info.badge]} kind={info.kind} style={styles.badge} /> : null}
+        {info.badge || info.kind ? (
+          // A box of its own: the line gives way (flexShrink) to what is beside
+          // it, and straight in this column it gave way in height instead,
+          // leaving the title drawn over it.
+          <View style={styles.badgeBox}>
+            <MetaWithKind parts={[info.badge]} kind={info.kind} style={styles.badge} />
+          </View>
+        ) : null}
         <Text style={styles.title}>{info.title}</Text>
         {info.facts.length ? (
           <View style={styles.facts}>
@@ -107,7 +114,8 @@ const styles = scaledStyles({
   panel: {position: 'absolute', top: 0, right: 0, bottom: 0, backgroundColor: 'rgba(13,13,26,0.92)'},
   content: {padding: 48, paddingBottom: 72},
   overline: {color: colors.textMid, fontSize: 24, fontWeight: '600'},
-  badge: {color: colors.primary, fontSize: 24, fontWeight: '700', marginTop: 8},
+  badgeBox: {flexShrink: 0, minHeight: 32, marginTop: 8},
+  badge: {color: colors.primary, fontSize: 24, lineHeight: 32, fontWeight: '700'},
   title: {color: colors.textHigh, fontSize: 40, fontWeight: '800', marginTop: 8, lineHeight: 46},
   facts: {flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18},
   chip: {
