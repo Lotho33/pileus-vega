@@ -6,13 +6,16 @@
 // first to the last.
 
 import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
-import {Animated, Pressable, View, findNodeHandle} from 'react-native';
+import {Animated, Platform, Pressable, View, findNodeHandle} from 'react-native';
+import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {FocusTint, useFocusScale} from './Motion';
 import {Icon} from './Icon';
 import {Text} from './Text';
-import {focusSoon} from '../core/focus';
+import {focusSoon, requestFocus} from '../core/focus';
 import {useLowPower} from '../core/lowPower';
 import {colors, px, scaledStyles} from '../theme';
+
+const ENTRY_KEY_MS = 150;
 
 export type KeyboardLayout =
   /** Letters with shift + a 123 symbols layer, for free text. */
@@ -101,7 +104,8 @@ export function keyboardRows(
 
 interface KeyApi {
   setRef: (row: number, col: number, v: View | null) => void;
-  focus: (row: number) => void;
+  focus: (row: number, col: number) => void;
+  blur: (row: number, col: number) => void;
   press: (label: string) => void;
 }
 
@@ -161,9 +165,12 @@ const Key = memo(function Key({
         accessibilityLabel={label}
         onFocus={() => {
           setFocused(true);
-          api.focus(row);
+          api.focus(row, col);
         }}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          setFocused(false);
+          api.blur(row, col);
+        }}
         onPress={() => api.press(label)}
         onLayout={
           light
@@ -290,6 +297,8 @@ export function OnScreenKeyboard({
   // typed letter redraws the text field, not the 40 keys.
   const live = useRef({press, onKeyFocus});
   live.current = {press, onKeyFocus};
+  /** The key with the focus. */
+  const on = useRef<{r: number; c: number; since: number} | null>(null);
   const [api] = useState<KeyApi>(() => ({
     setRef: (r, c, v) => {
       if (v) {
@@ -298,9 +307,31 @@ export function OnScreenKeyboard({
         refs.current.delete(`${r}:${c}`);
       }
     },
-    focus: r => live.current.onKeyFocus?.(r),
+    focus: (r, c) => {
+      on.current = {r, c, since: Date.now()};
+      live.current.onKeyFocus?.(r);
+    },
+    blur: (r, c) => {
+      if (on.current?.r === r && on.current.c === c) {
+        on.current = null;
+      }
+    },
     press: label => live.current.press(label),
   }));
+
+  // Vega honours nextFocusRight at the end of a row, but not nextFocusLeft at
+  // its start: ← stayed on the first key. `since`: the ← that brought the focus
+  // here can be heard after it, and is not another one.
+  useTVEventHandler((evt: {eventType: string; eventKeyAction?: number}) => {
+    const key = on.current;
+    if (Platform.OS === 'web' || evt.eventType !== 'left' || evt.eventKeyAction === 1 || !key) {
+      return;
+    }
+    const last = rows[key.r]?.length - 1;
+    if (key.c === 0 && last > 0 && Date.now() - key.since > ENTRY_KEY_MS) {
+      requestFocus(refs.current.get(`${key.r}:${last}`));
+    }
+  });
 
   // Flutter pads each key 6 left/right and each row 3 above/below (on a 46
   // key): 12 between keys, 6 between rows.
