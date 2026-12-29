@@ -16,8 +16,8 @@ import {
   saveDevicePrefs,
   VOD_BUFFER,
 } from '../core/devicePrefs';
-import {mycelium} from '../core/api';
 import {autoLowPower, LowPowerSetting} from '../core/lowPower';
+import {adoptProfileBlob, writeProfileBlob} from '../core/profileBlob';
 import {INSET_OPTIONS, InsetSetting, insetLabel, saveScreenInset, screenInsetSetting} from '../core/screenInset';
 import {
   argbToCss,
@@ -62,24 +62,14 @@ export function PreferencesPage() {
   /** The last style chosen, saved or not. */
   const latest = useRef(sub);
   const [subNote, setSubNote] = useState('');
-  // SetProfilePreferences replaces the whole blob, and this page has two
-  // writers on it (the debounced steppers and the language row): each one
-  // builds its payload on the blob the server last returned, one write at a
-  // time. Building on the blob of the render where the row was pressed instead
-  // makes the second write erase the first, with no error shown.
-  const blob = useRef(profile?.preferencesJson ?? '');
-  const writes = useRef<Promise<void>>(Promise.resolve());
-
-  const saveBlob = (apply: (json: string) => string) => {
-    const profileId = profile?.profileId ?? '';
-    const send = writes.current.then(async () => {
-      const r = await mycelium.setProfilePreferences(profileId, apply(blob.current));
-      blob.current = r.preferencesJson;
-      updateProfile(r);
-    });
-    writes.current = send.catch(() => {});
-    return send;
-  };
+  const saveBlob = (apply: (json: string) => string) =>
+    // SetProfilePreferences replaces the whole blob, and three writers are on
+    // it (the debounced steppers, the language row, the plugin page): blob and
+    // queue are shared in core/profileBlob, so each payload is built on the
+    // blob the server last returned, one write at a time. Building on the blob
+    // of the render where the row was pressed instead makes a write erase
+    // another one, with no error shown.
+    writeProfileBlob(profile?.profileId ?? '', apply).then(r => updateProfile(r));
 
   // Steppers fire on every ←/→: save once the value settles.
   const updateSub = (next: SubtitleStyle) => {
@@ -152,7 +142,10 @@ export function PreferencesPage() {
   };
 
   useEffect(() => {
+    // On opening only: our own writes go through core/profileBlob from now on.
+    adoptProfileBlob(profile?.preferencesJson ?? '');
     loadDevicePrefs().then(setPrefs);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const [inset, setInset] = useState<InsetSetting>(screenInsetSetting);

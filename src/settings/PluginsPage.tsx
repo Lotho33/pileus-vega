@@ -7,6 +7,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {View} from 'react-native';
 import {mycelium} from '../core/api';
 import {parsePluginPrefs, PluginPrefs, writePluginPrefs} from '../core/prefs';
+import {adoptProfileBlob, writeProfileBlob} from '../core/profileBlob';
 import type {PluginInfo, PluginSettingField} from '../gen/media';
 import {errorText, useAuth} from '../state/auth';
 import {px} from '../theme';
@@ -19,12 +20,18 @@ import {Spinner} from '../components/Spinner';
 /** Saves `next` into the active profile's blob, keeping its other blocks. */
 function usePluginPrefs() {
   const {profile, updateProfile} = useAuth();
-  // SetProfilePreferences writes the whole blob: a second toggle pressed
-  // before the first RPC answered would build its blob from the same render
-  // snapshot and undo the first one. Keep the value we just set, and send the
-  // writes one after the other.
+  // SetProfilePreferences writes the whole blob and the settings page writes it
+  // too: blob and queue are shared in core/profileBlob, so this payload is
+  // built on the blob the server last returned and the writes go one after the
+  // other. Building on the snapshot of this render would undo a write of the
+  // other page still in flight, with no error shown.
+  useEffect(() => {
+    // On opening only: our own writes go through core/profileBlob from now on.
+    adoptProfileBlob(profile?.preferencesJson ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Keep the value we just set, until the server's answer confirms it.
   const [own, setOwn] = useState<PluginPrefs | null>(null);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const prefs = own ?? parsePluginPrefs(profile?.preferencesJson ?? '');
   const save = useCallback(
     (next: PluginPrefs) => {
@@ -32,23 +39,13 @@ function usePluginPrefs() {
         return Promise.resolve();
       }
       setOwn(next);
-      const sent = queue.current
-        .catch(() => {})
-        .then(async () => {
-          try {
-            const r = await mycelium.setProfilePreferences(
-              profile.profileId,
-              writePluginPrefs(profile.preferencesJson, next),
-            );
-            updateProfile(r);
-          } catch (e) {
-            // A write that never landed must not stay on screen as saved.
-            setOwn(null);
-            throw e;
-          }
+      return writeProfileBlob(profile.profileId, json => writePluginPrefs(json, next))
+        .then(r => updateProfile(r))
+        .catch(e => {
+          // A write that never landed must not stay on screen as saved.
+          setOwn(null);
+          throw e;
         });
-      queue.current = sent;
-      return sent;
     },
     [profile, updateProfile],
   );
