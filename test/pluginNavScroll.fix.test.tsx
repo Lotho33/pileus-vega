@@ -136,8 +136,8 @@ describe('PluginNav list', () => {
         />,
       );
     });
-    // Row 9's bottom is the last thing the viewport has to reach.
-    expect(scrollTo).toHaveBeenLastCalledWith({y: 10 * ROW_H - VIEW_H, animated: false});
+    // Row 9's bottom, clear of the 52 px strip that says the list goes on.
+    expect(scrollTo).toHaveBeenLastCalledWith({y: 10 * ROW_H - VIEW_H + 52, animated: false});
   });
 
   it('leaves the list where it is when every row fits', () => {
