@@ -164,19 +164,29 @@ function FilterBody({
       const maxYear = new Date().getFullYear();
       const cur = value ? parseInt(value, 10) : NaN;
       const has = Number.isFinite(cur);
-      return (
-        <Stepper
-          slots={slots}
-          row={row}
-          col={0}
-          value={has ? String(cur) : `es. ${maxYear}`}
-          onStep={d => onApply(String(Math.min(maxYear, Math.max(1900, (has ? cur : maxYear) + d))))}
-        />
-      );
+      // A step clamped at the ceiling or the floor lands on the value already
+      // on screen: reporting it as a change would fire a whole search per
+      // repeat of a held D-pad key (the search screen searches every filter
+      // change at 0 ms), for a value that never moved.
+      const step = (d: -1 | 1) => {
+        const next = String(Math.min(maxYear, Math.max(1900, (has ? cur : maxYear) + d)));
+        if (next !== (value ?? '')) {
+          onApply(next);
+        }
+      };
+      return <Stepper slots={slots} row={row} col={0} value={has ? String(cur) : `es. ${maxYear}`} onStep={step} />;
     }
     case 'range': {
       const r = rangeState(f, value);
       const show = (v: number) => (Number.isInteger(v) ? v.toFixed(0) : String(v));
+      // Same as the number stepper, on both sides: a step at the edge of the
+      // span recomputes the value already there (the full span is "", and no
+      // key at all is the same as ""), so it must not be reported as a change.
+      const apply = (v: string) => {
+        if (v !== (value ?? '')) {
+          onApply(v);
+        }
+      };
       return (
         <View style={styles.rangeCol}>
           <Stepper
@@ -185,7 +195,7 @@ function FilterBody({
             col={0}
             label="Da"
             value={show(r.lo)}
-            onStep={d => onApply(rangeValue(r, Math.min(r.hi, r.lo + d * r.step), r.hi))}
+            onStep={d => apply(rangeValue(r, Math.min(r.hi, r.lo + d * r.step), r.hi))}
           />
           <Stepper
             slots={slots}
@@ -193,7 +203,7 @@ function FilterBody({
             col={2}
             label="A"
             value={show(r.hi)}
-            onStep={d => onApply(rangeValue(r, r.lo, Math.max(r.lo, r.hi + d * r.step)))}
+            onStep={d => apply(rangeValue(r, r.lo, Math.max(r.lo, r.hi + d * r.step)))}
           />
         </View>
       );

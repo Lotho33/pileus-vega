@@ -366,7 +366,10 @@ export function SearchScreen({
   const seededQuery = useRef(initialResults ? initialQuery.trim() : null);
   useEffect(() => {
     const q = query.trim();
-    const filtersChanged = lastFilters.current !== active;
+    // By value, not by identity: setFilter always builds a new object, so a
+    // press that leaves the values where they were would still read as a
+    // change and search at 0 ms — one RPC per repeat of a held D-pad key.
+    const filtersChanged = JSON.stringify(lastFilters.current) !== JSON.stringify(active);
     lastFilters.current = active;
     if (q.length < MIN_QUERY && !Object.keys(active).length) {
       seq.current++;
