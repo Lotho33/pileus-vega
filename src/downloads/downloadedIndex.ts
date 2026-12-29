@@ -5,6 +5,7 @@
 
 import {useEffect, useState} from 'react';
 import {mycelium} from '../core/api';
+import type {DownloadInfo} from '../gen/media';
 
 const TTL_MS = 20000;
 // Statuses that mean "you have it, or it is coming".
@@ -16,6 +17,8 @@ let ids = new Set<string>();
 let profile: string | null = null;
 let at = 0;
 let loading: Promise<void> | null = null;
+/** Bumped by every list taken in. */
+let version = 0;
 const listeners = new Set<() => void>();
 
 const notify = () => listeners.forEach(l => l());
@@ -32,13 +35,15 @@ export const downloadedIndex = {
       return Promise.resolve();
     }
     if (!loading) {
+      const asked = version;
       loading = mycelium
         .listDownloads()
         .then(r => {
-          ids = new Set(r.downloads.filter(d => ACTIVE.has(d.status)).map(d => key(d.pluginId, d.mediaId)));
-          profile = pid;
-          at = Date.now();
-          notify();
+          // Asked before a newer list was handed over (a download deleted
+          // meanwhile): its answer would bring the deleted one back.
+          if (asked === version) {
+            downloadedIndex.apply(r.downloads, pid);
+          }
         })
         .catch(() => {})
         .finally(() => {
@@ -48,12 +53,24 @@ export const downloadedIndex = {
     return loading;
   },
 
+  /** A list just read, by this index or by the downloads page: every details
+   * page open under the settings follows at once, not at its next poll. */
+  apply(downloads: DownloadInfo[], pid: string | null = mycelium.creds?.profileId ?? null) {
+    ids = new Set(downloads.filter(d => ACTIVE.has(d.status)).map(d => key(d.pluginId, d.mediaId)));
+    profile = pid;
+    at = Date.now();
+    version++;
+    notify();
+  },
+
   /** A download was just requested: mark it at once, the next list confirms. */
   markRequested(pluginId: string, mediaIds: string[]) {
     if (profile !== mycelium.creds.profileId) {
       ids = new Set();
       profile = mycelium.creds.profileId;
     }
+    // A list asked for before this doesn't know about it yet.
+    version++;
     ids = new Set([...ids, ...mediaIds.map(m => key(pluginId, m))]);
     notify();
   },

@@ -36,4 +36,24 @@ describe('already downloaded', () => {
     downloadedIndex.markRequested('p', ['new']);
     expect(downloadedIndex.has('p', 'new')).toBe(true);
   });
+
+  test('a list asked for before a delete does not bring the download back', async () => {
+    let answer!: (v: never) => void;
+    jest.spyOn(mycelium, 'listDownloads').mockReturnValue(new Promise(r => (answer = r)) as never);
+    const old = downloadedIndex.refresh(true);
+    downloadedIndex.apply([]);
+    answer({downloads: [{pluginId: 'p', mediaId: 'done', status: 'completed'}]} as never);
+    await old;
+    expect(downloadedIndex.has('p', 'done')).toBe(false);
+  });
+
+  test('nor does it lose one requested meanwhile', async () => {
+    let answer!: (v: never) => void;
+    jest.spyOn(mycelium, 'listDownloads').mockReturnValue(new Promise(r => (answer = r)) as never);
+    const old = downloadedIndex.refresh(true);
+    downloadedIndex.markRequested('p', ['new']);
+    answer({downloads: []} as never);
+    await old;
+    expect(downloadedIndex.has('p', 'new')).toBe(true);
+  });
 });

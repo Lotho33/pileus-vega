@@ -13,6 +13,7 @@ import {IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {focusSoon} from '../core/focus';
 import {downloadSubtitle, formatBytes, isCancellable} from '../downloads/format';
+import {downloadedIndex} from '../downloads/downloadedIndex';
 import {episodeRowLabel, groupDownloads, groupInProgress, groupTotalBytes} from '../downloads/groups';
 import type {DownloadInfo, ListDownloadsResponse} from '../gen/media';
 import {emptyRequest, PlayRequest} from '../player/session';
@@ -143,11 +144,21 @@ export function DownloadsPage({
   // A read still in flight: on a server slower than REFRESH_MS every tick
   // would add another request behind the previous one.
   const flight = useRef(false);
+  const reads = useRef(0);
+  const shown = useRef(0);
 
   const load = useCallback(async () => {
     flight.current = true;
     try {
-      setData(await mycelium.listDownloads());
+      const mine = ++reads.current;
+      const list = await mycelium.listDownloads();
+      // A read from before a delete, answered after the one that followed it.
+      if (mine < shown.current) {
+        return;
+      }
+      shown.current = mine;
+      setData(list);
+      downloadedIndex.apply(list.downloads);
       setError('');
     } catch (e) {
       setError(errorText(e));
