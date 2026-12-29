@@ -51,8 +51,12 @@ export function heroImageUrls(item: HeroItem, full: HomeLayout): string[] {
  * which Image can't decode). A logo that would vanish on the dark hero gets
  * the halo its logo_meta asks for (smart_logo.dart): tinted copies shifted
  * by 1–2 units under it, never a blur.
+ *
+ * `titled`: this title was already up as text when its logo became known (the
+ * first card, whose logo comes with its details). The text stays until the
+ * logo is ready, or the title went blank in between.
  */
-function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
+function HeroLogo({item, L, titled}: {item: HeroItem; L: HomeLayout; titled: boolean}) {
   const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading');
   const t0 = useRef(Date.now());
   // Hardware modesto: no copies (four more pictures) — on the web build a
@@ -66,7 +70,7 @@ function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
   const halo = logoHaloFor(item.logo, item.logoMeta);
   const tint = halo.kind === 'light' ? colors.textHigh : '#000';
   const css = Platform.OS === 'web' ? haloCssFilter(halo) : undefined;
-  return (
+  const logo = (
     <View style={[{width: size.w, height: size.h}, state !== 'ok' && styles.hidden]}>
       {state === 'ok' && !light && !css
         ? haloOffsets(halo).map(o => (
@@ -93,6 +97,20 @@ function HeroLogo({item, L}: {item: HeroItem; L: HomeLayout}) {
         }}
         onError={() => setState('failed')}
       />
+    </View>
+  );
+  if (!titled) {
+    return logo;
+  }
+  // Same tree before and after: the picture never remounts.
+  return (
+    <View style={styles.titled}>
+      {logo}
+      {state === 'loading' ? (
+        <View style={styles.titleOver}>
+          <HeroTitle item={item} L={L} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -392,6 +410,11 @@ export const Hero = memo(function Hero({item, L: full}: {item: HeroItem | null; 
   const metaIn = useMetaIn(item?.key ?? '', !!item?.metaFade);
   const cover = heroCoverBox(full);
   const wide = item?.square ? '' : item?.background ?? '';
+  // The last title drawn as text, for want of a logo.
+  const asText = useRef('');
+  if (item && !item.logo) {
+    asText.current = item.key;
+  }
   return (
     <View style={[StyleSheet.absoluteFill, box && styles.lightBg]} pointerEvents="none">
       {box ? (
@@ -420,7 +443,11 @@ export const Hero = memo(function Hero({item, L: full}: {item: HeroItem | null; 
             metaIn,
           ]}>
           <View style={[styles.abs, {left, top: L.metaTop, width: L.metaW, height: L.zTitleH}]}>
-            {item.logo ? <HeroLogo key={item.logo} item={item} L={L} /> : <HeroTitle item={item} L={L} />}
+            {item.logo ? (
+              <HeroLogo key={item.logo} item={item} L={L} titled={asText.current === item.key} />
+            ) : (
+              <HeroTitle item={item} L={L} />
+            )}
           </View>
           <View style={[styles.abs, {left, top: L.tMeta, width: L.metaW, height: L.zMetaH}]}>
             <MetaChips item={item} L={L} />
@@ -464,6 +491,8 @@ const styles = scaledStyles({
   lightBg: {backgroundColor: '#181528'},
   box: {position: 'absolute', borderRadius: 16, overflow: 'hidden'},
   hidden: {opacity: 0},
+  titled: {flex: 1, justifyContent: 'center'},
+  titleOver: {position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, justifyContent: 'center'},
   haloStrong: {opacity: 0.9},
   haloSoft: {opacity: 0.6},
   // shell.dart: w900, height 1.10, letterSpacing -0.5 on the 540-unit TV
