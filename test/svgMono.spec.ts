@@ -32,4 +32,16 @@ describe('padSvg', () => {
     expect(padSvg('<svg><path/></svg>', 0.1)).toBe('<svg><path/></svg>');
     expect(padSvg('', 0.1)).toBe('');
   });
+
+  // Vega cut a masked logo at its outline, half a line short on every side.
+  it('opens the masks to the whole drawing, not one with its own area', () => {
+    const out = padSvg(
+      '<svg viewBox="0 0 50 50"><mask id="a" stroke-width="2"></mask><mask id="b" width="9"></mask></svg>',
+      0.1,
+    );
+    expect(out).toContain(
+      '<mask id="a" stroke-width="2" maskUnits="userSpaceOnUse" x="-5" y="-5" width="60" height="60">',
+    );
+    expect(out).toContain('<mask id="b" width="9">');
+  });
 });

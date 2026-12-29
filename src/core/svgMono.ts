@@ -33,7 +33,20 @@ export function padSvg(xml: string, pad: number): string {
   const d = Math.max(box[2], box[3]) * pad;
   const wider = `viewBox="${box[0] - d} ${box[1] - d} ${box[2] + 2 * d} ${box[3] + 2 * d}"`;
   const out = given ? tag.replace(/viewBox\s*=\s*["'][^"']*["']/i, wider) : tag.replace(/<svg\b/i, `<svg ${wider}`);
-  return xml.replace(tag, out);
+  const [x, y, bw, bh] = [box[0] - d, box[1] - d, box[2] + 2 * d, box[3] + 2 * d];
+  return wideMasks(xml.replace(tag, out), x, y, bw, bh);
+}
+
+/**
+ * Masks that reach the whole drawing. Vega cuts what is masked at the outline
+ * of its shapes, without the thickness of their lines: a logo drawn with
+ * strokes under a mask lost half a line on every side.
+ */
+function wideMasks(xml: string, x: number, y: number, w: number, h: number): string {
+  const area = `x="${x}" y="${y}" width="${w}" height="${h}"`;
+  return xml.replace(/<mask\b([^>]*)>/gi, (m, attrs: string) =>
+    /\s(?:x|y|width|height|maskUnits)\s*=/i.test(attrs) ? m : `<mask${attrs} maskUnits="userSpaceOnUse" ${area}>`,
+  );
 }
 
 export function monochromeSvg(xml: string): string {
