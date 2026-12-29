@@ -23,7 +23,17 @@
 // position).
 
 import React, {forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Image, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
+import {
+  Animated,
+  findNodeHandle,
+  Image,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import {Text} from '../components/Text';
 import {MetaWithKind} from '../components/MetaWithKind';
 import {
@@ -1445,6 +1455,8 @@ export function PlayerScreen({
   // HDMI-CEC): a stale target left behind made the next press start from it,
   // already at the long step — "Salta sigla" then landed far past the
   // opening.
+  /** The seek bar has the focus: ←/→ move along it, with the controls up. */
+  const onBar = useRef(false);
   const held = useRef({dir: 0, count: 0, target: 0, at: 0});
   const heldCommit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearHeld = () => {
@@ -1528,13 +1540,16 @@ export function PlayerScreen({
       }
       return;
     }
+    const barSeek = overlay && onBar.current && isSeek;
     if (overlay && !seekKey) {
       bumpOverlay();
-      return;
+      if (!barSeek) {
+        return;
+      }
     }
     // A skip button or the countdown has focus: ←/→ move between its
     // buttons, the other keys still bring up the overlay below.
-    if (isSeek && !seekKey && promptKey) {
+    if (isSeek && !seekKey && promptKey && !barSeek) {
       return;
     }
     if (isSeek && !req.isLive) {
@@ -1870,10 +1885,10 @@ export function PlayerScreen({
   }
   const selectable = panelItems.filter(i => !i.heading);
   const firstKey = // Back from «Video»: on «Video», as player_settings_panel.dart.
-  (
-    (panel === 'master' ? selectable.find(i => i.key === masterRow.current) : selectable.find(i => i.active)) ??
-    selectable[0]
-  )?.key;
+    (
+      (panel === 'master' ? selectable.find(i => i.key === masterRow.current) : selectable.find(i => i.active)) ??
+      selectable[0]
+    )?.key;
   const box = surfaceBox(viewMode, W, H, videoSize.w, videoSize.h);
   const surfaceStyle = useMemo(
     () => [styles.surface, box],
@@ -2021,30 +2036,38 @@ export function PlayerScreen({
                   </View>
                 </View>
               ) : (
-                <View style={styles.barRow}>
-                  <Text style={styles.time}>{fmtClock(shownPos)}</Text>
-                  <View style={styles.track}>
-                    <View style={[styles.fill, {width: `${progress * 100}%`}]} />
-                    {/* Skip intervals over the fill, coloured by type (player_seek_bar.dart). */}
-                    {duration > 0
-                      ? skips.map(k => (
-                          <View
-                            key={`${k.type}${k.start}`}
-                            style={[
-                              styles.skipMark,
-                              {backgroundColor: SKIP_COLORS[k.type]},
-                              {
-                                left: `${(k.start / duration) * 100}%`,
-                                width: `${((Math.min(k.end, duration) - k.start) / duration) * 100}%`,
-                              },
-                            ]}
-                          />
-                        ))
-                      : null}
-                    <View style={[styles.knob, {left: `${progress * 100}%`}]} />
-                  </View>
-                  <Text style={styles.time}>{duration > 0 ? `-${fmtClock(duration - shownPos)}` : '--:--'}</Text>
-                </View>
+                <SeekRow
+                  progress={progress}
+                  elapsed={fmtClock(shownPos)}
+                  left={duration > 0 ? `-${fmtClock(duration - shownPos)}` : '--:--'}
+                  down={playBtn}
+                  onPress={togglePlay}
+                  onFocusChange={on => {
+                    onBar.current = on;
+                    if (on) {
+                      bumpOverlay();
+                    } else {
+                      // Left halfway through a move: go where it had got to.
+                      commitHeld();
+                    }
+                  }}>
+                  {/* Skip intervals over the fill, coloured by type (player_seek_bar.dart). */}
+                  {duration > 0
+                    ? skips.map(k => (
+                        <View
+                          key={`${k.type}${k.start}`}
+                          style={[
+                            styles.skipMark,
+                            {backgroundColor: SKIP_COLORS[k.type]},
+                            {
+                              left: `${(k.start / duration) * 100}%`,
+                              width: `${((Math.min(k.end, duration) - k.start) / duration) * 100}%`,
+                            },
+                          ]}
+                        />
+                      ))
+                    : null}
+                </SeekRow>
               )}
               <View style={styles.controls}>
                 {hasPrev ? (
@@ -2303,6 +2326,68 @@ export function PlayerScreen({
   );
 }
 
+/**
+ * The seek bar with its times: ↑ from the buttons gets here, ←/→ then move
+ * along it (the screen's key handler) and ↓ goes back to play/pause. As wide as
+ * the row, times included, so nothing lies beside it for ←/→ to reach.
+ */
+function SeekRow({
+  progress,
+  elapsed,
+  left,
+  down,
+  onPress,
+  onFocusChange,
+  children,
+}: {
+  progress: number;
+  elapsed: string;
+  left: string;
+  /** Where ↓ goes. */
+  down: React.RefObject<View | null>;
+  onPress: () => void;
+  onFocusChange: (on: boolean) => void;
+  /** Marks over the track. */
+  children?: React.ReactNode;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [below, setBelow] = useState<number | undefined>(undefined);
+  useEffect(() => setBelow(findNodeHandle(down.current) ?? undefined), [down]);
+  const change = useRef(onFocusChange);
+  change.current = onFocusChange;
+  // The controls going away take the focus with them, with no onBlur.
+  useEffect(() => () => change.current(false), []);
+  const zoom = useFocusScale(focused, 1.6);
+  return (
+    <TVFocusGuideView trapFocusLeft trapFocusRight>
+      <Pressable
+        accessibilityLabel="Barra di avanzamento"
+        {...({nextFocusDown: below} as object)}
+        onFocus={() => {
+          setFocused(true);
+          change.current(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          change.current(false);
+        }}
+        onPress={onPress}
+        style={styles.barRow}>
+        <Text style={styles.time}>{elapsed}</Text>
+        <View style={[styles.track, focused && styles.trackFocused]}>
+          <View style={[styles.fill, {width: `${progress * 100}%`}]} />
+          {children}
+          <Animated.View
+            collapsable={false}
+            style={[styles.knob, {left: `${progress * 100}%`, transform: [{scale: zoom}]}]}
+          />
+        </View>
+        <Text style={styles.time}>{left}</Text>
+      </Pressable>
+    </TVFocusGuideView>
+  );
+}
+
 /** Invisible full-screen target holding focus while no control is shown. */
 function FocusCatcher({onPress}: {onPress: () => void}) {
   const ref = useRef<View>(null);
@@ -2437,6 +2522,7 @@ const styles = scaledStyles({
     backgroundColor: 'rgba(242,242,240,0.25)',
     justifyContent: 'center',
   },
+  trackFocused: {backgroundColor: 'rgba(242,242,240,0.5)'},
   fill: {height: 6, borderRadius: 3, backgroundColor: colors.primary},
   skipMark: {position: 'absolute', top: 0, height: 6, borderRadius: 3},
   knob: {
