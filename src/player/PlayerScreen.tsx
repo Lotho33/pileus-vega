@@ -184,47 +184,50 @@ const RESUME_SLACK_SEC = 10;
 const AT_END_SEC = 2;
 
 /** The skip and countdown buttons (skip_intro_button.dart). */
-const PromptButton = forwardRef<View, {icon: IconName; label?: string; primary?: boolean; onPress: () => void}>(
-  function PromptButton({icon, label, primary, onPress}, ref) {
-    const [focused, setFocused] = useState(false);
-    const zoom = useFocusScale(focused, 1.05);
-    return (
-      <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
-        <Pressable
-          ref={ref}
-          accessibilityLabel={label ?? 'Chiudi'}
-          onFocus={() => {
-            setFocused(true);
-          }}
-          onBlur={() => {
-            setFocused(false);
-          }}
-          onPress={onPress}
-          style={[
-            label ? styles.prompt : styles.promptClose,
-            primary && styles.promptPrimary,
-            focused && styles.promptFocused,
-          ]}>
-          <Icon
-            name={icon}
-            size={px(label ? (primary ? 36 : 44) : 32)}
-            color={primary && !focused ? colors.bg : label || focused ? colors.textHigh : colors.textMid}
-          />
-          {label ? (
-            <Text
-              style={[
-                styles.promptText,
-                primary && styles.promptTextPrimary,
-                primary && !focused && styles.promptTextDark,
-              ]}>
-              {label}
-            </Text>
-          ) : null}
-        </Pressable>
-      </Animated.View>
-    );
-  },
-);
+const PromptButton = forwardRef<
+  View,
+  {icon: IconName; label?: string; primary?: boolean; onPress: () => void; onFocusChange: (on: boolean) => void}
+>(function PromptButton({icon, label, primary, onPress, onFocusChange}, ref) {
+  const [focused, setFocused] = useState(false);
+  const zoom = useFocusScale(focused, 1.05);
+  return (
+    <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
+      <Pressable
+        ref={ref}
+        accessibilityLabel={label ?? 'Chiudi'}
+        onFocus={() => {
+          setFocused(true);
+          onFocusChange(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onFocusChange(false);
+        }}
+        onPress={onPress}
+        style={[
+          label ? styles.prompt : styles.promptClose,
+          primary && styles.promptPrimary,
+          focused && styles.promptFocused,
+        ]}>
+        <Icon
+          name={icon}
+          size={px(label ? (primary ? 36 : 44) : 32)}
+          color={primary && !focused ? colors.bg : label || focused ? colors.textHigh : colors.textMid}
+        />
+        {label ? (
+          <Text
+            style={[
+              styles.promptText,
+              primary && styles.promptTextPrimary,
+              primary && !focused && styles.promptTextDark,
+            ]}>
+            {label}
+          </Text>
+        ) : null}
+      </Pressable>
+    </Animated.View>
+  );
+});
 
 /** Two track lists that show the same thing (the engine rebuilds them). */
 function sameTracks(a: Track[], b: Track[]): boolean {
@@ -468,14 +471,14 @@ export function PlayerScreen({
       firstFrame.current = perf.start('play first frame');
       setPhase({kind: 'resolving', message: ''});
       setPanel(null);
-      audioPref.reset();
-      subsAuto.current = {heard: '', user: false};
-      if (r.isLive) {
       if (engineStream.current && engineStream.current !== r.streamId) {
         // Another language or source: the old one must not go on sounding
         // under the loading screen.
         engine.current?.pause();
       }
+      audioPref.reset();
+      subsAuto.current = {heard: '', user: false};
+      if (r.isLive) {
         const ids = r.sources.map(x => x.id);
         if (!failover.current || failover.current.sources.join('\n') !== ids.join('\n')) {
           failover.current = new LiveFailover(ids, r.streamId);
@@ -912,14 +915,6 @@ export function PlayerScreen({
     }
   }, [phase.kind]);
 
-  useEffect(() => {
-    alive.current = true;
-    // A phone's "Guarda su TV" takes the profile's playback straight away.
-    start(request, !!request.takeOver);
-    // A Continue Watching resume carries no episode list: place it in its
-    // season so previous/next and the countdown work too.
-    // Not for a downloaded file: the next one would stream from the server.
-    if (!request.nav && !request.directUrl) {
   // A film resumed from Continue Watching: its row only has the stream id, and
   // plugins that take it for the title's give the other sources back.
   const loadSources = async (r: PlayRequest) => {
@@ -933,6 +928,14 @@ export function PlayerScreen({
     }
   };
 
+  useEffect(() => {
+    alive.current = true;
+    // A phone's "Guarda su TV" takes the profile's playback straight away.
+    start(request, !!request.takeOver);
+    // A Continue Watching resume carries no episode list: place it in its
+    // season so previous/next and the countdown work too.
+    // Not for a downloaded file: the next one would stream from the server.
+    if (!request.nav && !request.directUrl) {
       navLoading.current = true;
       loadEpisodeNav(request)
         .then(r => {
@@ -943,20 +946,20 @@ export function PlayerScreen({
                     ...cur,
                     nav: r.nav,
                     sourceLabel: cur.sourceLabel || r.sourceLabel,
+                    sources: cur.sources.length ? cur.sources : r.sources,
                   }
                 : cur,
             );
+          } else if (!r) {
+            return loadSources(request);
           }
         })
         .catch(() => {})
         .finally(() => {
           navLoading.current = false;
-                    sources: cur.sources.length ? cur.sources : r.sources,
         });
     }
     return () => {
-          } else if (!r) {
-            return loadSources(request);
       alive.current = false;
       pendingSurfaceStop.current?.();
       pendingSurfaceStop.current = null;
@@ -1463,6 +1466,14 @@ export function PlayerScreen({
 
   /** The seek bar has the focus: ←/→ move along it, with the controls up. */
   const onBar = useRef(false);
+  /** One of the prompts' buttons has the focus. */
+  const onPrompt = useRef(false);
+  const promptFocus = (on: boolean) => {
+    onPrompt.current = on;
+    if (on && overlay) {
+      bumpOverlay();
+    }
+  };
   // The prompt holding focus while the overlay is hidden.
   const promptKey = showBanner ? 'banner' : showSkip ? `skip:${skip.type}:${skip.start}` : '';
 
@@ -1471,6 +1482,13 @@ export function PlayerScreen({
     // to the button. It gets the focus when the controls go away.
     if (promptKey && !panel && !(overlay && onBar.current)) {
       return focusSoon(() => (promptKey === 'banner' ? bannerBtn.current : skipBtn.current));
+    }
+    if (!promptKey && onPrompt.current) {
+      onPrompt.current = false;
+      if (overlay && !panel) {
+        // It went with the focus on it, the controls still up.
+        return focusSoon(() => playBtn.current);
+      }
     }
     // Only a new prompt (or the overlay going away) moves focus here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2129,7 +2147,13 @@ export function PlayerScreen({
 
       <Presence feature="player">
         {phase.kind === 'playing' && overlay && !info ? (
-          <TVFocusGuideView style={StyleSheet.absoluteFill} trapFocusUp trapFocusDown trapFocusLeft trapFocusRight>
+          // ↑ leaves it only for «Salta sigla» / «Prossimo episodio», above the bar.
+          <TVFocusGuideView
+            style={StyleSheet.absoluteFill}
+            trapFocusUp={!promptKey}
+            trapFocusDown
+            trapFocusLeft
+            trapFocusRight>
             <FadeIn dy={-px(28)} duration={260} feature="player" style={styles.top}>
               <Gradient name="playerTop" direction="toBottom" />
               <Text style={styles.title} numberOfLines={1}>
@@ -2162,6 +2186,8 @@ export function PlayerScreen({
                     onBar.current = on;
                     if (on) {
                       bumpOverlay();
+                  up={promptKey === 'banner' ? bannerBtn : skipBtn}
+                  upKey={promptKey}
                     } else {
                       // Left halfway through a move: go where it had got to.
                       commitHeld();
@@ -2290,6 +2316,7 @@ export function PlayerScreen({
               label={
                 outroToNext
                   ? 'Prossimo episodio'
+              onFocusChange={promptFocus}
                   : SKIP_LABELS[skip.type] + (skipLeft !== null ? ` (${skipLeft} s)` : '')
               }
               onPress={() => takeSkip(skip)}
@@ -2300,6 +2327,7 @@ export function PlayerScreen({
                 autoSkip.current.settle(skip);
                 setSkipLeft(null);
                 setSkipDismissed(skip);
+              onFocusChange={promptFocus}
               }}
             />
           </View>
@@ -2326,6 +2354,7 @@ export function PlayerScreen({
                 onPress={() => {
                   setBannerDismissed(true);
                   goToEpisode(1);
+                onFocusChange={promptFocus}
                 }}
               />
               <PromptButton
@@ -2336,6 +2365,7 @@ export function PlayerScreen({
                     setSkipDismissed(skip);
                   }
                   // «Mai da solo» at the end of the file: nothing else to press.
+                onFocusChange={promptFocus}
                   if (engine.current?.paused) {
                     bumpOverlay();
                   }
@@ -2468,6 +2498,8 @@ function SeekRow({
   progress: number;
   elapsed: string;
   left: string;
+  up,
+  upKey,
   /** Where ↓ goes. */
   down: React.RefObject<View | null>;
   onPress: () => void;
@@ -2477,6 +2509,9 @@ function SeekRow({
 }) {
   const [focused, setFocused] = useState(false);
   const [below, setBelow] = useState<number | undefined>(undefined);
+  /** Where ↑ goes while `upKey` says something is there. */
+  up: React.RefObject<View | null>;
+  upKey: string;
   useEffect(() => setBelow(findNodeHandle(down.current) ?? undefined), [down]);
   const change = useRef(onFocusChange);
   change.current = onFocusChange;
@@ -2485,9 +2520,11 @@ function SeekRow({
   const zoom = useFocusScale(focused, 1.6);
   return (
     <TVFocusGuideView trapFocusLeft trapFocusRight>
+  const [above, setAbove] = useState<number | undefined>(undefined);
+  useEffect(() => setAbove(upKey ? findNodeHandle(up.current) ?? undefined : undefined), [up, upKey]);
       <Pressable
         accessibilityLabel="Barra di avanzamento"
-        {...({nextFocusDown: below} as object)}
+        {...({nextFocusDown: below, nextFocusUp: above} as object)}
         onFocus={() => {
           setFocused(true);
           change.current(true);
