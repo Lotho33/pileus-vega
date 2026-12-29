@@ -471,6 +471,11 @@ export function PlayerScreen({
       audioPref.reset();
       subsAuto.current = {heard: '', user: false};
       if (r.isLive) {
+      if (engineStream.current && engineStream.current !== r.streamId) {
+        // Another language or source: the old one must not go on sounding
+        // under the loading screen.
+        engine.current?.pause();
+      }
         const ids = r.sources.map(x => x.id);
         if (!failover.current || failover.current.sources.join('\n') !== ids.join('\n')) {
           failover.current = new LiveFailover(ids, r.streamId);
