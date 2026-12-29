@@ -61,6 +61,8 @@ export async function fetchCwHero(i: ContinueWatchingItem, base: HeroItem): Prom
       ...base,
       logo: d.logoUrl || r.item?.logoUrl || '',
       logoMeta: d.logoUrl ? d.logoMeta : r.item?.logoMeta,
+      // Measured on the picture of the same record: not on the card's still.
+      logoPicture: (d.logoUrl ? d.fanartUrl : !d.fanartUrl && fanart) ? 'own' : 'other',
       year: d.year || base.year,
       rating: r.item?.rating || base.rating,
       genres: d.genres.length ? d.genres.slice(0, 4) : base.genres,

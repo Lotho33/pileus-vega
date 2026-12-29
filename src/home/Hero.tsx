@@ -9,7 +9,8 @@ import {Icon} from '../components/Icon';
 import {Gradient} from '../components/Gradient';
 import {lowPowerUi, useLowPower} from '../core/lowPower';
 import {backdropSrc, posterSrc} from '../core/images';
-import {haloCssFilter, haloOffsets, logoDisplaySize, logoHaloFor, logoUrlOnly} from '../core/logo';
+import {haloCssFilter, haloOffsets, logoDisplaySize, LogoHalo, logoHaloFor, logoUrlOnly} from '../core/logo';
+import {behindLogo, Halo, haloFor, haloOpacity, hasEdges, META_SCRIM_W} from '../core/logoHalo';
 import * as perf from '../core/perf';
 import {colors, scaledStyles} from '../theme';
 import type {HomeLayout} from './layout';
@@ -45,12 +46,33 @@ export function heroImageUrls(item: HeroItem, full: HomeLayout): string[] {
   return out;
 }
 
+const NO_HALO: LogoHalo = {kind: 'none', strong: false};
+const PLATES = {
+  light: require('../gradients/png/logoPlate-light.png'),
+  dark: require('../gradients/png/logoPlate-dark.png'),
+};
+
+/** The plate reaches a third of the logo's height past it, within the side margin. */
+function plateBox(logo: {w: number; h: number}, hPad: number) {
+  const pad = Math.min(logo.h * 0.35, hPad * 0.9);
+  return {left: -pad, top: -pad, width: logo.w + pad * 2, height: logo.h + pad * 2};
+}
+
+/** The contract's drawing: the logo's shape blurred by 1.7% of its width. */
+function softCssFilter(h: Halo, w: number): string {
+  const c = h.kind === 'light' ? '242,242,240' : '0,0,0';
+  return `drop-shadow(0 0 ${(w * 0.017).toFixed(1)}px rgba(${c},${haloOpacity(h).toFixed(2)}))`;
+}
+
 /**
  * The title logo: invisible until decoded, then shown at once (no fade, as
  * meta_zone.dart's _LogoWidget); the title text if it fails (e.g. an SVG,
- * which Image can't decode). A logo that would vanish on the dark hero gets
- * the halo its logo_meta asks for (smart_logo.dart): tinted copies shifted
- * by 1–2 units under it, never a blur.
+ * which Image can't decode). A logo that would vanish over what is behind it
+ * (core/logoHalo.ts) gets one soft plate under it, never a blur nor copies;
+ * the web build, unless in hardware modesto, a CSS shadow in its shape. With
+ * a server that doesn't measure the contour, the halo of before: tinted
+ * copies shifted by 1–2 units. Either is settled when the logo shows and
+ * stays: measurements that come later wait for the next time.
  *
  * `titled`: this title was already up as text when its logo became known (the
  * first card, whose logo comes with its details). The text stays until the
@@ -62,16 +84,36 @@ function HeroLogo({item, L, titled}: {item: HeroItem; L: HomeLayout; titled: boo
   // Hardware modesto: no copies (four more pictures) — on the web build a
   // CSS drop shadow instead, cheap even there.
   const light = useLowPower();
+  // Decided while the logo loads, then left alone. `ruled`: by the contour.
+  const ruled = useRef<{halo: Halo | null} | null>(null);
+  const seen = useRef(item.logoMeta);
   if (state === 'failed') {
     return <HeroTitle item={item} L={L} />;
   }
   const size = logoDisplaySize(item.logo, item.logoMeta, L.metaW * 0.65, L.zTitleH);
   const uri = logoSrc(item.logo, L);
-  const halo = logoHaloFor(item.logo, item.logoMeta);
+  if (state !== 'ok') {
+    const m = item.logoMeta;
+    seen.current = m;
+    ruled.current =
+      item.logoPicture && hasEdges(m) ? {halo: haloFor(m, behindLogo(m, size.w / L.W, item.logoPicture, light))} : null;
+  }
+  const soft = ruled.current?.halo;
+  const shaped = Platform.OS === 'web' && !light;
+  const halo = ruled.current ? NO_HALO : logoHaloFor(item.logo, seen.current);
   const tint = halo.kind === 'light' ? colors.textHigh : '#000';
-  const css = Platform.OS === 'web' ? haloCssFilter(halo) : undefined;
+  const css =
+    Platform.OS !== 'web' ? undefined : soft ? (shaped ? softCssFilter(soft, size.w) : undefined) : haloCssFilter(halo);
   const logo = (
     <View style={[{width: size.w, height: size.h}, state !== 'ok' && styles.hidden]}>
+      {soft && !shaped ? (
+        <Image
+          source={PLATES[soft.kind]}
+          resizeMode="stretch"
+          fadeDuration={0}
+          style={[styles.abs, plateBox(size, L.hPad), {opacity: haloOpacity(soft)}]}
+        />
+      ) : null}
       {state === 'ok' && !light && !css
         ? haloOffsets(halo).map(o => (
             <Image
@@ -324,7 +366,7 @@ const HeroScrims = memo(function HeroScrims({W}: {W: number}) {
       <Gradient name="heroFade" direction="toBottom" />
       {/* Hardware modesto: one full-screen layer less to composite. */}
       {useLowPower() ? null : <Gradient name="heroVignette" direction="toRight" />}
-      <Gradient name="heroMeta" direction="toRight" style={{width: W * 0.55}} />
+      <Gradient name="heroMeta" direction="toRight" style={{width: W * META_SCRIM_W}} />
     </>
   );
 });
@@ -444,7 +486,7 @@ export const Hero = memo(function Hero({item, L: full}: {item: HeroItem | null; 
           ]}>
           <View style={[styles.abs, {left, top: L.metaTop, width: L.metaW, height: L.zTitleH}]}>
             {item.logo ? (
-              <HeroLogo key={item.logo} item={item} L={L} titled={asText.current === item.key} />
+              <HeroLogo key={`${item.key} ${item.logo}`} item={item} L={L} titled={asText.current === item.key} />
             ) : (
               <HeroTitle item={item} L={L} />
             )}

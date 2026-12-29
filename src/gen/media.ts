@@ -169,8 +169,43 @@ export interface LogoMeta {
   /**
    * halo suggested for a dark background: "" (none) or "light". A client
    * drawing on a light background decides from the values above instead.
+   * It looks at the whole logo and at no picture: clients that know the fields
+   * below decide from those instead (pileus-contract.md, "Logo readability").
    */
   halo: string;
+  /**
+   * The logo's outer contour, by thirds: left, middle, right. Empty = measured
+   * before this field existed; it comes with a later response.
+   */
+  edges: LogoEdge[];
+  /**
+   * The title's background picture (fanart) where a TV home draws the logo over
+   * it, in 3 columns x 2 rows, row by row from the top left: WCAG luminance,
+   * average and 90th percentile, of the picture alone (no client gradient).
+   * Empty = no picture, not measured yet, or a logo that reads on any.
+   */
+  backdropMean: number[];
+  backdropHigh: number[];
+}
+
+/**
+ * LogoEdge describes a stretch of a logo's outer contour: the visible pixels
+ * touching the transparency around it. The luminances are those of its bare
+ * part, without the share in outline.
+ */
+export interface LogoEdge {
+  /** 10th percentile */
+  lumLow: number;
+  lumMid: number;
+  /** 90th percentile */
+  lumHigh: number;
+  /** of the whole contour */
+  share: number;
+  /**
+   * Share of this stretch with a clearly different colour just inside it (an
+   * outline, a plate): it reads whatever is behind.
+   */
+  outline: number;
 }
 
 /** EpisodeInfo is the rich episode object returned when browsing a season. */
@@ -1864,6 +1899,9 @@ function createBaseLogoMeta(): LogoMeta {
     coverage: 0,
     color: 0,
     halo: "",
+    edges: [],
+    backdropMean: [],
+    backdropHigh: [],
   };
 }
 
@@ -1898,6 +1936,23 @@ export const LogoMeta: MessageFns<LogoMeta> = {
     }
     if (message.halo !== "") {
       writer.uint32(82).string(message.halo);
+    }
+    for (const v of message.edges) {
+      LogoEdge.encode(v!, writer.uint32(90).fork()).join();
+    }
+    if (message.backdropMean.length !== 0) {
+      writer.uint32(98).fork();
+      for (const v of message.backdropMean) {
+        writer.float(v);
+      }
+      writer.join();
+    }
+    if (message.backdropHigh.length !== 0) {
+      writer.uint32(106).fork();
+      for (const v of message.backdropHigh) {
+        writer.float(v);
+      }
+      writer.join();
     }
     return writer;
   },
@@ -1995,6 +2050,50 @@ export const LogoMeta: MessageFns<LogoMeta> = {
             message.halo = reader.string();
             continue;
           }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.edges.push(LogoEdge.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 12: {
+            if (tag === 101) {
+              message.backdropMean.push(reader.float());
+
+              continue;
+            }
+
+            if (tag === 98) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.backdropMean.push(reader.float());
+              }
+
+              continue;
+            }
+
+            break;
+          }
+          case 13: {
+            if (tag === 109) {
+              message.backdropHigh.push(reader.float());
+
+              continue;
+            }
+
+            if (tag === 106) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.backdropHigh.push(reader.float());
+              }
+
+              continue;
+            }
+
+            break;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2022,6 +2121,112 @@ export const LogoMeta: MessageFns<LogoMeta> = {
     message.coverage = object.coverage ?? 0;
     message.color = object.color ?? 0;
     message.halo = object.halo ?? "";
+    message.edges = object.edges?.map((e) => LogoEdge.fromPartial(e)) || [];
+    message.backdropMean = object.backdropMean?.map((e) => e) || [];
+    message.backdropHigh = object.backdropHigh?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseLogoEdge(): LogoEdge {
+  return { lumLow: 0, lumMid: 0, lumHigh: 0, share: 0, outline: 0 };
+}
+
+export const LogoEdge: MessageFns<LogoEdge> = {
+  encode(message: LogoEdge, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.lumLow !== 0) {
+      writer.uint32(13).float(message.lumLow);
+    }
+    if (message.lumMid !== 0) {
+      writer.uint32(21).float(message.lumMid);
+    }
+    if (message.lumHigh !== 0) {
+      writer.uint32(29).float(message.lumHigh);
+    }
+    if (message.share !== 0) {
+      writer.uint32(37).float(message.share);
+    }
+    if (message.outline !== 0) {
+      writer.uint32(45).float(message.outline);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LogoEdge {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseLogoEdge();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 13) {
+              break;
+            }
+
+            message.lumLow = reader.float();
+            continue;
+          }
+          case 2: {
+            if (tag !== 21) {
+              break;
+            }
+
+            message.lumMid = reader.float();
+            continue;
+          }
+          case 3: {
+            if (tag !== 29) {
+              break;
+            }
+
+            message.lumHigh = reader.float();
+            continue;
+          }
+          case 4: {
+            if (tag !== 37) {
+              break;
+            }
+
+            message.share = reader.float();
+            continue;
+          }
+          case 5: {
+            if (tag !== 45) {
+              break;
+            }
+
+            message.outline = reader.float();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<LogoEdge>, I>>(base?: I): LogoEdge {
+    return LogoEdge.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LogoEdge>, I>>(object: I): LogoEdge {
+    const message = createBaseLogoEdge();
+    message.lumLow = object.lumLow ?? 0;
+    message.lumMid = object.lumMid ?? 0;
+    message.lumHigh = object.lumHigh ?? 0;
+    message.share = object.share ?? 0;
+    message.outline = object.outline ?? 0;
     return message;
   },
 };

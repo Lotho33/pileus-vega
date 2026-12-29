@@ -9,6 +9,7 @@ import {cardBadgeLabel, catalogItemBadge} from '../core/ranking';
 import {isLiveNow, liveStartAt, liveWhenShort} from '../details/live';
 import type {CatalogDef, CatalogItem, ContinueWatchingItem, LogoMeta} from '../gen/media';
 import {EpisodeNumbering} from '../gen/media';
+import type {LogoPicture} from '../core/logoHalo';
 import type {EpisodeNav} from '../player/episodes';
 
 export interface HeroItem {
@@ -20,6 +21,8 @@ export interface HeroItem {
   logo: string;
   /** The logo's measurements (halo, proportions); absent until measured. */
   logoMeta?: LogoMeta;
+  /** What `background` is to `logoMeta` (core/logoHalo.ts); absent on live cards: the older halo. */
+  logoPicture?: LogoPicture;
   year: number;
   rating: number;
   genres: string[];
@@ -168,6 +171,7 @@ export function catalogCard(
   const liveNow = isLiveNow(e);
   const wide = variant !== 'poster';
   const audio = isAudioType(i.mediaType);
+  const background = noHeroBackground ? '' : heroBackground(i);
   return {
     key: `${pluginId}:${i.id}`,
     open: {pluginId, mediaId: i.id, mediaType: i.mediaType, isDir: i.isDir, title: i.title, item: i},
@@ -189,11 +193,12 @@ export function catalogCard(
       title: i.title,
       logo: i.logoUrl,
       logoMeta: i.logoMeta,
+      logoPicture: variant === 'live' || i.mediaType === 'live' ? undefined : background ? 'own' : 'none',
       year: i.year,
       rating: i.rating,
       genres: splitGenres(e.genres),
       plot: e.plot ?? '',
-      background: noHeroBackground ? '' : heroBackground(i),
+      background,
       square: audio && !e.fanart_url && !e.catalog_bg_url,
     },
   };
