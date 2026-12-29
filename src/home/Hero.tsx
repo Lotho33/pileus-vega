@@ -47,33 +47,50 @@ export function heroImageUrls(item: HeroItem, full: HomeLayout): string[] {
 }
 
 const NO_HALO: LogoHalo = {kind: 'none', strong: false};
-const PLATES = {
-  light: require('../gradients/png/logoPlate-light.png'),
-  dark: require('../gradients/png/logoPlate-dark.png'),
-};
 
-/** The plate reaches past the logo, as its rim is all fade: within the side margin. */
-function plateBox(logo: {w: number; h: number}, hPad: number) {
-  const x = Math.min(logo.w * 0.18, hPad * 0.95);
-  const y = Math.min(logo.h * 0.6, hPad * 0.95);
-  return {left: -x, top: -y, width: logo.w + x * 2, height: logo.h + y * 2};
+/** How far the contract blurs the halo: a sigma of 1.7% of the logo's width. */
+const haloSigma = (w: number) => w * 0.017;
+
+/**
+ * Where no blur is to be had: copies of the logo in the halo's colour, each so
+ * faint that the rim fades where fewer of them overlap. Four close and four
+ * a little further out; hardware modesto only four. A pixel or two apart: at
+ * the blur's own distances they read as the letters drawn twice.
+ */
+function haloCopies(h: Halo, w: number, light: boolean) {
+  const s = haloSigma(w);
+  const diagonal = (r: number) => [-1, 1].flatMap(x => [-1, 1].map(y => ({x: x * r * s, y: y * r * s})));
+  const straight = (r: number) =>
+    [-1, 1].flatMap(d => [
+      {x: d * r * s, y: 0},
+      {x: 0, y: d * r * s},
+    ]);
+  // Along an edge, how many of them reach past it.
+  const edge = light ? 2 : 3;
+  const opacity = 1 - Math.pow(1 - haloOpacity(h) * EDGE, 1 / edge);
+  return (light ? diagonal(0.25) : [...diagonal(0.42), ...straight(0.25)]).map(o => ({...o, opacity}));
 }
+/** What is left of the halo's opacity at the logo's edge. */
+const EDGE = 0.7;
 
-/** The contract's drawing: the logo's shape blurred by 1.7% of its width. */
-function softCssFilter(h: Halo, w: number): string {
+/** The web build's: the logo's shape, blurred; barely on the slow TVs, as their older halo. */
+function softCssFilter(h: Halo, w: number, light: boolean): string {
   const c = h.kind === 'light' ? '242,242,240' : '0,0,0';
-  return `drop-shadow(0 0 ${(w * 0.017).toFixed(1)}px rgba(${c},${haloOpacity(h).toFixed(2)}))`;
+  return `drop-shadow(0 0 ${light ? 3 : haloSigma(w).toFixed(1)}px rgba(${c},${haloOpacity(h).toFixed(2)}))`;
 }
+
+/** The logo waits this long at most for the copies behind it. */
+const COPIES_MS = 150;
 
 /**
  * The title logo: invisible until decoded, then shown at once (no fade, as
  * meta_zone.dart's _LogoWidget); the title text if it fails (e.g. an SVG,
  * which Image can't decode). A logo that would vanish over what is behind it
- * (core/logoHalo.ts) gets one soft plate under it, never a blur nor copies;
- * the web build, unless in hardware modesto, a CSS shadow in its shape. With
- * a server that doesn't measure the contour, the halo of before: tinted
- * copies shifted by 1–2 units. Either is settled when the logo shows and
- * stays: measurements that come later wait for the next time.
+ * (core/logoHalo.ts) gets a halo in its own shape: faint copies, a CSS
+ * shadow on the web build. With a server that doesn't measure the contour,
+ * the halo of before: tinted copies shifted by 1–2 units. Either is settled
+ * when the logo shows and stays: measurements that come later wait for the
+ * next time.
  *
  * `titled`: this title was already up as text when its logo became known (the
  * first card, whose logo comes with its details). The text stays until the
@@ -82,12 +99,16 @@ function softCssFilter(h: Halo, w: number): string {
 function HeroLogo({item, L, titled}: {item: HeroItem; L: HomeLayout; titled: boolean}) {
   const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading');
   const t0 = useRef(Date.now());
-  // Hardware modesto: no copies (four more pictures) — on the web build a
-  // CSS drop shadow instead, cheap even there.
+  // Hardware modesto, older halo: no copies (four more pictures) — on the web
+  // build a CSS drop shadow instead, cheap even there.
   const light = useLowPower();
   // Decided while the logo loads, then left alone. `ruled`: by the contour.
   const ruled = useRef<{halo: Halo | null} | null>(null);
   const seen = useRef(item.logoMeta);
+  // The logo shows together with the copies behind it, not before them.
+  const loaded = useRef(new Set<number>());
+  const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (wait.current && clearTimeout(wait.current)), []);
   if (state === 'failed') {
     return <HeroTitle item={item} L={L} />;
   }
@@ -100,21 +121,46 @@ function HeroLogo({item, L, titled}: {item: HeroItem; L: HomeLayout; titled: boo
       item.logoPicture && hasEdges(m) ? {halo: haloFor(m, behindLogo(m, size.w / L.W, item.logoPicture, light))} : null;
   }
   const soft = ruled.current?.halo;
-  const shaped = Platform.OS === 'web' && !light;
+  const copies = soft && Platform.OS !== 'web' ? haloCopies(soft, size.w, light) : [];
   const halo = ruled.current ? NO_HALO : logoHaloFor(item.logo, seen.current);
   const tint = halo.kind === 'light' ? colors.textHigh : '#000';
-  const css =
-    Platform.OS !== 'web' ? undefined : soft ? (shaped ? softCssFilter(soft, size.w) : undefined) : haloCssFilter(halo);
+  const css = Platform.OS !== 'web' ? undefined : soft ? softCssFilter(soft, size.w, light) : haloCssFilter(halo);
+  const show = () => {
+    if (state === 'loading') {
+      perf.sample('hero logo', Date.now() - t0.current);
+      setState('ok');
+    }
+  };
+  // The logo is number -1, the copies count from 0.
+  const arrived = (n: number) => {
+    loaded.current.add(n);
+    if (loaded.current.has(-1)) {
+      if (copies.every((_, i) => loaded.current.has(i))) {
+        show();
+      } else {
+        wait.current = wait.current ?? setTimeout(() => setState('ok'), COPIES_MS);
+      }
+    }
+  };
   const logo = (
     <View style={[{width: size.w, height: size.h}, state !== 'ok' && styles.hidden]}>
-      {soft && !shaped ? (
+      {copies.map((o, i) => (
         <Image
-          source={PLATES[soft.kind]}
-          resizeMode="stretch"
-          fadeDuration={0}
-          style={[styles.abs, plateBox(size, L.hPad), {opacity: haloOpacity(soft)}]}
+          key={i}
+          source={{uri}}
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              opacity: o.opacity,
+              tintColor: soft?.kind === 'light' ? colors.textHigh : '#000',
+              transform: [{translateX: o.x}, {translateY: o.y}],
+            },
+          ]}
+          resizeMode="contain"
+          onLoad={() => arrived(i)}
+          onError={() => arrived(i)}
         />
-      ) : null}
+      ))}
       {state === 'ok' && !light && !css
         ? haloOffsets(halo).map(o => (
             <Image
@@ -134,10 +180,7 @@ function HeroLogo({item, L, titled}: {item: HeroItem; L: HomeLayout; titled: boo
         // react-native-web passes `filter` to CSS; not a React Native style.
         style={css ? [StyleSheet.absoluteFill, {filter: css} as object] : StyleSheet.absoluteFill}
         resizeMode="contain"
-        onLoad={() => {
-          perf.sample('hero logo', Date.now() - t0.current);
-          setState('ok');
-        }}
+        onLoad={() => arrived(-1)}
         onError={() => setState('failed')}
       />
     </View>

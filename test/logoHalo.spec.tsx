@@ -78,10 +78,13 @@ const item = (over: Partial<HeroItem>): HeroItem => ({
 const L = computeLayout(1920, 1080);
 const logos = (r: TestRenderer.ReactTestRenderer) =>
   r.root.findAllByType(Image).filter(i => /logo\.png/.test(i.props.source?.uri ?? ''));
-const plates = (r: TestRenderer.ReactTestRenderer) =>
-  r.root
-    .findAllByType(Image)
-    .filter(i => i.props.resizeMode === 'stretch' && i.props.fadeDuration === 0 && i.props.style?.[2]?.opacity);
+/** The copies of the new rule: faint, and there before the logo shows. */
+const copies = (r: TestRenderer.ReactTestRenderer) =>
+  logos(r).filter(i => i.props.style?.[1]?.opacity && i.props.onLoad);
+const main = (r: TestRenderer.ReactTestRenderer) => logos(r).slice(-1)[0];
+const hidden = (r: TestRenderer.ReactTestRenderer) =>
+  r.root.findAll(n => Array.isArray(n.props.style) && n.props.style[0]?.width && n.props.style[1]?.opacity === 0)
+    .length > 0;
 
 describe.each([
   ['normale', 'off'],
@@ -99,22 +102,38 @@ describe.each([
     return r;
   };
 
-  test('una sola sfumatura, pronta prima del logo; misure tardive non la toccano', () => {
+  const n = low === 'on' ? 4 : 8;
+
+  test('il logo appare insieme alle sue copie; misure tardive non le toccano', () => {
     const r = mount(item({logoMeta: black}));
-    expect(plates(r)).toHaveLength(1);
-    act(() => logos(r)[0].props.onLoad());
-    expect(logos(r)).toHaveLength(1);
-    const opacity = plates(r)[0].props.style[2].opacity;
-    expect(opacity).toBeCloseTo(low === 'on' ? 0.9 : opacity, 5);
+    expect(copies(r)).toHaveLength(n);
+    act(() => main(r).props.onLoad());
+    expect(hidden(r)).toBe(true);
+    act(() => copies(r).forEach(c => c.props.onLoad()));
+    expect(hidden(r)).toBe(false);
+    const styles = () => copies(r).map(c => c.props.style[1]);
+    const before = styles();
+    expect(before.every(s => s.opacity > 0.1 && s.opacity < 0.45)).toBe(true);
     act(() => r.update(<Hero item={item({logoMeta: white})} L={L} />));
-    expect(plates(r)[0].props.style[2].opacity).toBe(opacity);
+    expect(styles()).toEqual(before);
     act(() => r.unmount());
   });
 
-  test('un logo che si legge non ha niente dietro', () => {
+  test('copie che non arrivano: il logo non le aspetta oltre', () => {
+    jest.useFakeTimers();
+    const r = mount(item({logoMeta: black}));
+    act(() => main(r).props.onLoad());
+    expect(hidden(r)).toBe(true);
+    act(() => jest.advanceTimersByTime(200));
+    expect(hidden(r)).toBe(false);
+    act(() => r.unmount());
+    jest.useRealTimers();
+  });
+
+  test('un logo che si legge è solo', () => {
     const r = mount(item({logoMeta: white}));
-    act(() => logos(r)[0].props.onLoad());
-    expect(plates(r)).toHaveLength(0);
+    act(() => main(r).props.onLoad());
+    expect(hidden(r)).toBe(false);
     expect(logos(r)).toHaveLength(1);
     act(() => r.unmount());
   });
@@ -125,8 +144,8 @@ describe.each([
       item({logoMeta: black, logoPicture: undefined}),
     ]) {
       const r = mount(i);
-      act(() => logos(r)[0].props.onLoad());
-      expect(plates(r)).toHaveLength(0);
+      act(() => main(r).props.onLoad());
+      expect(copies(r)).toHaveLength(0);
       expect(logos(r)).toHaveLength(low === 'on' ? 1 : 5);
       act(() => r.unmount());
     }
