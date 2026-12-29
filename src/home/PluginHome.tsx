@@ -76,6 +76,21 @@ const HERO_NOW = true;
 // enough that a single press shows its picture almost at once (150 read as
 // the backdrop lagging behind the focus).
 const BG_SETTLE_MS = 90;
+// Continua a guardare: how long the backdrop waits for the title's own before
+// making do with the card's still.
+const CW_STILL_MS = 700;
+
+/**
+ * A Continue Watching card whose backdrop isn't known yet. Its own picture is a
+ * still, often with the title written in: blown up to the whole screen, it was
+ * swapped for the real backdrop a moment later — two full-screen pictures
+ * fetched and decoded for one.
+ */
+const awaitsBackdrop = (card: CardModel): boolean => !!card.open.cw && !card.hero.square && !cachedCwHero(card.open.cw);
+
+/** What to download ahead for the hero of `card`. */
+const heroDownloads = (card: CardModel, L: HomeLayout): string[] =>
+  awaitsBackdrop(card) ? [] : heroImageUrls((card.open.cw && cachedCwHero(card.open.cw)) || card.hero, L);
 // After a held ←/→ the backdrop swaps this far into the row's brake, not at
 // its very end (it read as waiting too long): by then the row is slow and
 // a decode costs it little.
@@ -478,6 +493,7 @@ export function PluginHome({
   // cards, and a full-screen prefetch plus an RPC for each of them cost more
   // frames than the decode they were meant to spare.
   const dlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stillTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dlCard = useRef('');
   const dlPending = useRef<Array<() => void>>([]);
   useEffect(
@@ -487,6 +503,9 @@ export function PluginHome({
       }
       if (dlTimer.current) {
         clearTimeout(dlTimer.current);
+      }
+      if (stillTimer.current) {
+        clearTimeout(stillTimer.current);
       }
     },
     [],
@@ -515,6 +534,10 @@ export function PluginHome({
         clearTimeout(bgTimer.current);
         bgTimer.current = null;
       }
+      if (stillTimer.current) {
+        clearTimeout(stillTimer.current);
+        stillTimer.current = null;
+      }
       heroCard.current = card.key;
       const entry = card.open.cw;
       // The details page this card opens, fetched while it has focus.
@@ -523,9 +546,11 @@ export function PluginHome({
         settleDl(card, () => mycelium.prefetchDetails(o.pluginId, o.mediaId));
       }
       const cached = entry && cachedCwHero(entry);
-      const next = cached || card.hero;
       const shown = heroStore.get();
       const shownBg = shown?.background;
+      const waiting = awaitsBackdrop(card);
+      // The backdrop already up stays until this title's own is known.
+      const next = cached || (waiting ? {...card.hero, background: (!shown?.square && shownBg) || ''} : card.hero);
       if (shown?.key === next.key) {
         // Already showing it (focus arriving on the card ↑/↓ just put in the
         // hero): re-rendering the hero for nothing cost ~50 ms a row.
@@ -550,9 +575,22 @@ export function PluginHome({
       }
       if (entry && (!cached || logoPending(cached.logo, cached.logoMeta))) {
         settleDl(card, () => {
+          const still = () => {
+            if (waiting && heroCard.current === card.key && awaitsBackdrop(card)) {
+              const now = heroStore.get();
+              if (now?.key === card.hero.key && now.background !== card.hero.background) {
+                setHero(card.hero);
+              }
+            }
+          };
+          if (waiting) {
+            stillTimer.current = setTimeout(still, CW_STILL_MS);
+          }
           fetchCwHero(entry, card.hero).then(h => {
             if (h && heroCard.current === card.key) {
               setHero(h);
+            } else {
+              still();
             }
           });
         });
@@ -619,7 +657,7 @@ export function PluginHome({
       }
       // Start the downloads now, so they're under way by the time the hero
       // swaps.
-      heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false));
+      heroDownloads(card, L).forEach(u => Image.prefetch(u).catch(() => false));
       heroTimer.current = setTimeout(() => commitHero(card), delay);
     },
     [commitHero, L],
@@ -652,7 +690,7 @@ export function PluginHome({
         if (heroTimer.current) {
           clearTimeout(heroTimer.current);
         }
-        settleDl(card, () => heroImageUrls(card.hero, L).forEach(u => Image.prefetch(u).catch(() => false)));
+        settleDl(card, () => heroDownloads(card, L).forEach(u => Image.prefetch(u).catch(() => false)));
         commitHero(card, true);
         return;
       }
