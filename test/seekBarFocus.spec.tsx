@@ -16,13 +16,21 @@ jest.mock('../src/core/api', () => {
       resolvedUrl: 'https://example.test/v.m3u8',
       httpHeaders: {},
       isLive: false,
-      extra: {},
+      extra: {skip_times: '[{"skipType":"op","interval":{"startTime":500,"endTime":590}}]'},
     }),
   };
   return {mycelium: new Proxy(stub, {get: (t, k) => (typeof k === 'string' && k in t ? t[k] : async () => ({}))})};
 });
 
-const engines: Array<{fire(type: string): void}> = [];
+const mockFocused: string[] = [];
+jest.mock('../src/core/focus', () => ({
+  ...jest.requireActual('../src/core/focus'),
+  focusSoon: (get: () => {props?: {accessibilityLabel?: string}} | null) => {
+    const t = setTimeout(() => mockFocused.push(get()?.props?.accessibilityLabel ?? '?'), 0);
+    return () => clearTimeout(t);
+  },
+}));
+const engines: Array<{position: number; fire(type: string): void}> = [];
 jest.mock('../src/player/engine', () => ({
   PlayerEngine: class {
     private handlers = new Map<string, Array<(arg?: unknown) => void>>();
@@ -188,5 +196,35 @@ test('←/→ sulla barra saltano, sui pulsanti no; uscirne conclude il salto', 
   key('left');
   key('left', 1);
   expect(mockSeeks).toHaveLength(2);
+  act(() => r.unmount());
+});
+
+test('entrando nella sigla dalla barra il fuoco resta lì; dai pulsanti va al prompt', async () => {
+  engines.length = 0;
+  let r!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    r = TestRenderer.create(<PlayerScreen request={request} onExit={() => {}} />);
+  });
+  await flush();
+  act(() => engines[0].fire('playing'));
+  const settle = () => act(() => new Promise<void>(ok => setTimeout(ok, 20)));
+  const at = async (pos: number) => {
+    engines[0].position = pos;
+    act(() => engines[0].fire('timeupdate'));
+    await settle();
+  };
+  await settle();
+  const bar = () =>
+    r.root.findAll(n => n.props.accessibilityLabel === 'Barra di avanzamento' && n.props.onFocus)[0].props;
+  act(() => bar().onFocus());
+  mockFocused.length = 0;
+  await at(550);
+  expect(r.root.findAll(n => n.props.accessibilityLabel === 'Salta sigla').length).toBeGreaterThan(0);
+  expect(mockFocused).toEqual([]);
+
+  await at(600);
+  act(() => bar().onBlur());
+  await at(550);
+  expect(mockFocused).toHaveLength(1);
   act(() => r.unmount());
 });

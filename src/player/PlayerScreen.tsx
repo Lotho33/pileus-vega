@@ -692,6 +692,8 @@ export function PlayerScreen({
                 e.pause();
                 setPaused(true);
                 setBannerDismissed(false);
+                // Also from the bar: paused, the controls stay up.
+                focusSoon(() => bannerBtn.current);
                 return;
               }
               if (!autoAdvanced.current) {
@@ -1438,11 +1440,15 @@ export function PlayerScreen({
   }, [showSkip]);
   const nextEp = req.nav && hasNext ? req.nav.episodes[req.nav.index + 1] : undefined;
 
+  /** The seek bar has the focus: ←/→ move along it, with the controls up. */
+  const onBar = useRef(false);
   // The prompt holding focus while the overlay is hidden.
   const promptKey = showBanner ? 'banner' : showSkip ? `skip:${skip.type}:${skip.start}` : '';
 
   useEffect(() => {
-    if (promptKey && !panel) {
+    // Not from the bar: ←/→ moving into the opening would lose the next presses
+    // to the button. It gets the focus when the controls go away.
+    if (promptKey && !panel && !(overlay && onBar.current)) {
       return focusSoon(() => (promptKey === 'banner' ? bannerBtn.current : skipBtn.current));
     }
     // Only a new prompt (or the overlay going away) moves focus here.
@@ -1490,8 +1496,6 @@ export function PlayerScreen({
   // HDMI-CEC): a stale target left behind made the next press start from it,
   // already at the long step — "Salta sigla" then landed far past the
   // opening.
-  /** The seek bar has the focus: ←/→ move along it, with the controls up. */
-  const onBar = useRef(false);
   const held = useRef({dir: 0, count: 0, target: 0, at: 0});
   const heldCommit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearHeld = () => {
