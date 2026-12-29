@@ -17,6 +17,14 @@ import {
   VOD_BUFFER,
 } from '../core/devicePrefs';
 import {autoLowPower, LowPowerSetting} from '../core/lowPower';
+import {
+  NEXT_EPISODE_OPTIONS,
+  nextEpisodeLabel,
+  parseAutoplay,
+  SKIP_INTRO_OPTIONS,
+  skipIntroLabel,
+  writeAutoplay,
+} from '../core/autoplay';
 import {adoptProfileBlob, writeProfileBlob} from '../core/profileBlob';
 import {INSET_OPTIONS, InsetSetting, insetLabel, saveScreenInset, screenInsetSetting} from '../core/screenInset';
 import {
@@ -25,7 +33,6 @@ import {
   SUBTITLE_COLORS,
   SUBTITLE_PADDING,
   SUBTITLE_SIZE,
-  SubtitleStyle,
   writeSubtitleStyle,
 } from '../core/prefs';
 import {parsePreferredLanguage, PreferredLanguage, writePreferredLanguage} from '../core/language';
@@ -45,76 +52,100 @@ function step(v: number, r: {min: number; max: number; step: number}, dir: -1 | 
   return Math.min(r.max, Math.max(r.min, v + dir * r.step));
 }
 
+const around = <T,>(options: T[], v: T, dir: -1 | 1): T =>
+  options[(options.indexOf(v) + dir + options.length) % options.length];
+
+/**
+ * A profile setting moved with ←/→: shown at once, saved once it settles.
+ * A write that never landed must not stay on screen as the choice: it goes
+ * back to what the server holds, and `failed` says so.
+ */
+function useSteppedSetting<T>(
+  read: () => T,
+  write: (json: string, v: T) => string,
+  save: ((apply: (json: string) => string) => Promise<unknown>) | null,
+): [T, (v: T) => void, boolean] {
+  const [value, setValue] = useState<T>(read);
+  const [failed, setFailed] = useState(false);
+  const saved = useRef(value);
+  /** Counts the choices: a newer one is what the screen shows. */
+  const choice = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<(() => void) | null>(null);
+
+  const update = (next: T) => {
+    setValue(next);
+    const mine = ++choice.current;
+    if (timer.current) {
+      clearTimeout(timer.current);
+    }
+    pending.current = () => {
+      timer.current = null;
+      save?.(json => write(json, next))
+        .then(() => {
+          setFailed(false);
+          saved.current = next;
+        })
+        .catch(() => {
+          // A newer choice is waiting or on its way: its own save tells how
+          // it went.
+          if (choice.current !== mine) {
+            return;
+          }
+          setValue(saved.current);
+          setFailed(true);
+        });
+    };
+    timer.current = setTimeout(pending.current, SAVE_AFTER_MS);
+  };
+
+  // No timer outlives the page, and a value stepped just before leaving is
+  // still saved — dropping it would lose the choice the same way.
+  useEffect(
+    () => () => {
+      if (!timer.current) {
+        return;
+      }
+      clearTimeout(timer.current);
+      const run = pending.current;
+      pending.current = null;
+      run?.();
+    },
+    [],
+  );
+  return [value, update, failed];
+}
+
 export function PreferencesPage() {
   const first = useRef<View>(null);
   // Already loaded at start-up: the whole page at once, not its device
   // rows a moment after the rest.
   const [prefs, setPrefs] = useState<DevicePrefs | null>(loadedDevicePrefs);
   const {profile, updateProfile, session} = useAuth();
-  const [sub, setSub] = useState<SubtitleStyle>(() =>
-    parseSubtitleStyle(profile?.preferencesJson ?? '', session.deviceId),
-  );
-  // The style the server holds, like the language row below: a write that
-  // never landed must not stay on screen as the choice.
-  const savedSub = useRef(sub);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pending = useRef<(() => void) | null>(null);
-  /** The last style chosen, saved or not. */
-  const latest = useRef(sub);
-  const [subNote, setSubNote] = useState('');
   const saveBlob = (apply: (json: string) => string) =>
-    // SetProfilePreferences replaces the whole blob, and three writers are on
+    // SetProfilePreferences replaces the whole blob, and more writers are on
     // it (the debounced steppers, the language row, the plugin page): blob and
     // queue are shared in core/profileBlob, so each payload is built on the
     // blob the server last returned, one write at a time. Building on the blob
     // of the render where the row was pressed instead makes a write erase
     // another one, with no error shown.
     writeProfileBlob(profile?.profileId ?? '', apply).then(r => updateProfile(r));
-
-  // Steppers fire on every ←/→: save once the value settles.
-  const updateSub = (next: SubtitleStyle) => {
-    setSub(next);
-    latest.current = next;
-    if (saveTimer.current) {
-      clearTimeout(saveTimer.current);
-    }
-    pending.current = () => {
-      saveTimer.current = null;
-      if (!profile) {
-        return;
-      }
-      saveBlob(json => writeSubtitleStyle(json, next, session.deviceId))
-        .then(() => {
-          setSubNote('');
-          savedSub.current = next;
-        })
-        .catch(() => {
-          // A newer choice is waiting or on its way: it is what the screen
-          // shows, and its own save tells how it went.
-          if (latest.current !== next) {
-            return;
-          }
-          latest.current = savedSub.current;
-          setSub(savedSub.current);
-          setSubNote('Impossibile salvare lo stile dei sottotitoli.');
-        });
-    };
-    saveTimer.current = setTimeout(pending.current, SAVE_AFTER_MS);
-  };
-
-  // No timer outlives the page, and a style stepped just before leaving is
-  // still saved — dropping it would lose the choice the same way.
-  useEffect(
-    () => () => {
-      if (!saveTimer.current) {
-        return;
-      }
-      clearTimeout(saveTimer.current);
-      const run = pending.current;
-      pending.current = null;
-      run?.();
-    },
-    [],
+  const save = profile ? saveBlob : null;
+  const blobNow = profile?.preferencesJson ?? '';
+  const [sub, updateSub, subFailed] = useSteppedSetting(
+    () => parseSubtitleStyle(blobNow, session.deviceId),
+    (json, v) => writeSubtitleStyle(json, v, session.deviceId),
+    save,
+  );
+  const [skipIntro, updateSkipIntro, skipFailed] = useSteppedSetting(
+    () => parseAutoplay(blobNow).skipIntroSec,
+    (json, v) => writeAutoplay(json, {skipIntroSec: v}),
+    save,
+  );
+  const [nextEpisode, updateNextEpisode, nextFailed] = useSteppedSetting(
+    () => parseAutoplay(blobNow).nextEpisodeSec,
+    (json, v) => writeAutoplay(json, {nextEpisodeSec: v}),
+    save,
   );
   const stepNum = (v: number, r: {min: number; max: number; step: number}, dir: -1 | 1) =>
     Math.min(r.max, Math.max(r.min, v + dir * r.step));
@@ -176,6 +207,26 @@ export function PreferencesPage() {
           "Spenta: italiano. Al Play parte questa versione quando c'è; si può sempre scegliere l'altra dalla scheda del titolo."
         }
       />
+      <SectionHeader title="Riproduzione" />
+      <StepperRow
+        label="Salta la sigla da solo"
+        subtitle="Sigla iniziale e riassunto, quando se ne conoscono i tempi"
+        value={skipIntroLabel(skipIntro)}
+        onStep={dir => updateSkipIntro(around(SKIP_INTRO_OPTIONS, skipIntro, dir))}
+      />
+      <StepperRow
+        label="Prossimo episodio"
+        subtitle="Quando parte da solo, dalla sigla finale o alla fine"
+        value={nextEpisodeLabel(nextEpisode)}
+        onStep={dir => updateNextEpisode(around(NEXT_EPISODE_OPTIONS, nextEpisode, dir))}
+      />
+      <Note
+        text={
+          skipFailed || nextFailed
+            ? 'Impossibile salvare le scelte di riproduzione.'
+            : 'Valgono per questo profilo, su tutti i dispositivi. Durante il conto, Indietro lo ferma.'
+        }
+      />
       <SectionHeader title="Sottotitoli" />
       <View style={styles.preview}>
         <Text
@@ -211,7 +262,11 @@ export function PreferencesPage() {
         value={`${sub.bottomPadding}px`}
         onStep={dir => updateSub({...sub, bottomPadding: stepNum(sub.bottomPadding, SUBTITLE_PADDING, dir)})}
       />
-      {subNote ? <Note text={subNote} /> : <Note text="Valgono per questo profilo su questo dispositivo." />}
+      {subFailed ? (
+        <Note text="Impossibile salvare lo stile dei sottotitoli." />
+      ) : (
+        <Note text="Valgono per questo profilo su questo dispositivo." />
+      )}
       <SectionHeader title="Player" />
       {prefs ? (
         <>

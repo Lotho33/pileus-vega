@@ -5,6 +5,7 @@
 import {mycelium} from '../core/api';
 import {browseAll} from '../core/browseAll';
 import type {BrowseResponse, ResolveResponse, StreamSource} from '../gen/media';
+import {NEXT_NEVER, NextEpisodeSec} from '../core/autoplay';
 import {episodeKindLabel} from '../core/episodeKind';
 import {MAX_SEASON_WALK, matchEpisode} from './cwAdvance';
 import {emptyRequest, PlayRequest} from './session';
@@ -36,6 +37,8 @@ export interface EpisodeNav {
 export const NEXT_BANNER_WINDOW_SEC = 30;
 /** Seconds of the ending (an `ed` marker) played before moving on. */
 export const OUTRO_COUNTDOWN_SEC = 20;
+/** How close to the end the file counts as finished. */
+const FILE_END_SEC = 0.5;
 export const MIN_DURATION_FOR_END_LOGIC_SEC = 60;
 export const CW_ROLL_FORWARD = 0.9;
 export const CW_DROP = 0.95;
@@ -415,6 +418,9 @@ export function activeSkip(intervals: SkipInterval[], pos: number): SkipInterval
  * than that just plays on), and the last NEXT_BANNER_WINDOW_SEC of the file.
  * The shorter one is shown. `dismissed` (banner closed): hidden, and the
  * ending no longer advances — the end of the file still does.
+ * `nextSec` is the profile's choice (core/autoplay.ts): its seconds replace
+ * both times; NEXT_NEVER offers the episode (`manual`) where the countdown
+ * would be, and never advances, not even at the end of the file.
  * The caller checks there is a next episode and the duration is long enough.
  */
 export function nextEpisodeTick(
@@ -422,13 +428,19 @@ export function nextEpisodeTick(
   duration: number,
   skips: SkipInterval[],
   dismissed = false,
-): {bannerSecs: number | null; advance: boolean} {
+  nextSec: NextEpisodeSec = null,
+): {bannerSecs: number | null; advance: boolean; manual?: boolean} {
   const remaining = duration - pos;
-  if (remaining <= 0.5) {
+  const ed = activeSkip(skips, pos);
+  if (nextSec === NEXT_NEVER) {
+    const offered = !dismissed && (ed?.type === 'ed' || remaining <= NEXT_BANNER_WINDOW_SEC);
+    return {bannerSecs: null, advance: false, manual: offered};
+  }
+  if (remaining <= FILE_END_SEC) {
     return {bannerSecs: null, advance: true};
   }
-  const ed = activeSkip(skips, pos);
-  const outroLeft = ed?.type === 'ed' ? Math.max(0, Math.ceil(OUTRO_COUNTDOWN_SEC - (pos - ed.start))) : null;
+  const outroSec = nextSec ?? OUTRO_COUNTDOWN_SEC;
+  const outroLeft = ed?.type === 'ed' ? Math.max(0, Math.ceil(outroSec - (pos - ed.start))) : null;
   if (outroLeft === 0 && !dismissed) {
     return {bannerSecs: null, advance: true};
   }
@@ -436,7 +448,7 @@ export function nextEpisodeTick(
     return {bannerSecs: null, advance: false};
   }
   const candidates = [
-    ...(remaining <= NEXT_BANNER_WINDOW_SEC ? [Math.ceil(remaining)] : []),
+    ...(remaining <= (nextSec ?? NEXT_BANNER_WINDOW_SEC) ? [Math.ceil(remaining)] : []),
     ...(outroLeft !== null ? [outroLeft] : []),
   ];
   return {

@@ -22,7 +22,7 @@
 // Back: closes the panel, then hides the overlay, then leaves (saving the
 // position).
 
-import React, {forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   Animated,
   findNodeHandle,
@@ -65,6 +65,7 @@ import {nextRepeat, queueOrder, queueStep, REPEAT_LABELS, RepeatMode} from '../a
 import {recentSongs} from '../audio/recentSongs';
 import {backdropSrc} from '../core/images';
 import {FadeIn, FocusTint, PopIn, Presence, useFocusScale} from '../components/Motion';
+import {NEXT_NEVER, parseAutoplay} from '../core/autoplay';
 import {argbToCss, parseSubtitleStyle} from '../core/prefs';
 import {useAuth} from '../state/auth';
 import {colors, px, scaledStyles} from '../theme';
@@ -107,6 +108,7 @@ import {PLAYBACK_SPEEDS, playbackSpeedLabel} from './speed';
 import {getViewMode, setViewMode, surfaceBox, ViewMode, VIEW_MODES} from './viewMode';
 import {LiveFailover} from './liveFailover';
 import {advanceContinueWatching, isEpisodeOfSeries} from './cwAdvance';
+import {AutoSkip} from './autoSkip';
 import {StillWatchingGuard, stillWatchingMessage} from './stillWatching';
 import {InfoPanel} from './InfoPanel';
 import {loadPlayerInfo, PlayerInfo, playerInfoBase} from './playerInfo';
@@ -175,6 +177,11 @@ const ControlButton = forwardRef<View, {icon?: IconName; label?: string; onPress
     );
   },
 );
+
+/** How far from the resume point the first positions may land (keyframes). */
+const RESUME_SLACK_SEC = 10;
+/** Still at the end of a finished file: not moved back by ←. */
+const AT_END_SEC = 2;
 
 /** The skip and countdown buttons (skip_intro_button.dart). */
 const PromptButton = forwardRef<View, {icon: IconName; label?: string; primary?: boolean; onPress: () => void}>(
@@ -329,6 +336,11 @@ export function PlayerScreen({
   const coverSize = Math.round(H * 0.5);
   const {profile, session} = useAuth();
   const prefsJson = profile?.preferencesJson ?? '';
+  const autoplay = useMemo(() => parseAutoplay(prefsJson), [prefsJson]);
+  // Something to listen to moves on as it always did.
+  const nextSec = listen ? null : autoplay.nextEpisodeSec;
+  const nextSecRef = useRef(nextSec);
+  nextSecRef.current = nextSec;
   // Memoised: this render runs on every timeupdate (~4 a second) and both
   // parses would run JSON.parse on the profile's blob each time.
   const subStyle = useMemo(() => parseSubtitleStyle(prefsJson, session.deviceId), [prefsJson, session.deviceId]);
@@ -338,6 +350,14 @@ export function PlayerScreen({
   const [skips, setSkips] = useState<SkipInterval[]>([]);
   const [skipDismissed, setSkipDismissed] = useState<SkipInterval | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  // "Salta la sigla da solo": the seconds left, shown on the skip button.
+  const autoSkip = useRef(new AutoSkip());
+  const [skipLeft, setSkipLeft] = useState<number | null>(null);
+  /** Where this stream resumes, until the position gets there: before that it
+   * still reads 0, i.e. inside an opening that is already past. */
+  const resumeAt = useRef(0);
+  /** «Mai da solo»: the file played to its end and waits there. */
+  const atEnd = useRef(false);
   const [switching, setSwitching] = useState(false);
   // La coda dei brani (audio/playerQueue.ts): «Casuale» e «Ripeti». Solo musica —
   // un podcast ha un episodio solo e non ha coda.
@@ -466,6 +486,8 @@ export function PlayerScreen({
         setSpeed(1);
         engine.current?.setRate(1);
       }
+      resumeAt.current = r.isLive ? 0 : r.startAt;
+      atEnd.current = false;
       lastProgressAt.current = Date.now();
       stallStrikes.current = 0;
       if (errorGrace.current) {
@@ -661,6 +683,17 @@ export function PlayerScreen({
               return;
             }
             if (hasNextEpisode(reqRef.current.nav)) {
+              if (nextSecRef.current === NEXT_NEVER) {
+                // «Mai da solo»: the last picture stays, with the button to go
+                // on, back if it had been closed. Paused, or the watchdog
+                // would take the still picture for a stall and restart it.
+                flushProgress();
+                atEnd.current = true;
+                e.pause();
+                setPaused(true);
+                setBannerDismissed(false);
+                return;
+              }
               if (!autoAdvanced.current) {
                 autoAdvanced.current = true;
                 goToEpisodeRef.current(1);
@@ -788,6 +821,7 @@ export function PlayerScreen({
         setDuration(0);
         setBannerDismissed(false);
         setSkips([]);
+        autoSkip.current.reset();
         setReq(next);
         start(next, false, pre && pre.streamId === next.streamId ? pre.resolved : undefined);
       } catch (err) {
@@ -1182,6 +1216,11 @@ export function PlayerScreen({
     if (!e) {
       return;
     }
+    if (e.paused && atEnd.current && e.duration - e.position <= AT_END_SEC) {
+      // Play on a finished file would start it over: the user wants to go on.
+      goToEpisode(1);
+      return;
+    }
     if (e.paused) {
       e.play();
     } else if (!reqRef.current.isLive) {
@@ -1190,7 +1229,7 @@ export function PlayerScreen({
       e.pause();
     }
     bumpOverlay();
-  }, [bumpOverlay]);
+  }, [bumpOverlay, goToEpisode]);
 
   const seekBy = useCallback(
     (delta: number) => {
@@ -1334,13 +1373,7 @@ export function PlayerScreen({
             return onExit();
           case RemoteAction.REMOTE_SKIP:
             if (showSkip && skip) {
-              clearHeld();
-              setSkipDismissed(skip);
-              if (outroToNext) {
-                goToEpisode(1);
-              } else {
-                engine.current?.seek(skip.end);
-              }
+              takeSkip(skip);
             }
             return;
         }
@@ -1392,11 +1425,13 @@ export function PlayerScreen({
   const outroToNext = showSkipButton && skip.type === 'ed' && hasNext;
   const endLogic =
     phase.kind === 'playing' && !req.isLive && hasNext && !switching && duration > MIN_DURATION_FOR_END_LOGIC_SEC;
-  const tick = endLogic ? nextEpisodeTick(position, duration, skips, bannerDismissed || song) : null;
+  const tick = endLogic ? nextEpisodeTick(position, duration, skips, bannerDismissed || song, nextSec) : null;
   const bannerSecs = tick?.bannerSecs ?? null;
-  const showBanner = bannerSecs !== null && !asking;
+  const showBanner = (bannerSecs !== null || !!tick?.manual) && !asking;
   // The countdown already offers "Vai subito": no second button on the ending.
-  const showSkip = showSkipButton && !asking && !(outroToNext && showBanner);
+  const skippingNow =
+    showSkipButton && !listen && !paused && !buffering && autoSkip.current.skipsAtOnce(skip, autoplay.skipIntroSec);
+  const showSkip = showSkipButton && !asking && !(outroToNext && showBanner) && !skippingNow;
   // The phone's "Salta sigla" follows the prompt on screen.
   useEffect(() => {
     remoteChanged();
@@ -1475,6 +1510,60 @@ export function PlayerScreen({
     },
     [],
   );
+  /** The skip button's OK, here or on the phone. */
+  const takeSkip = (s: SkipInterval) => {
+    clearHeld();
+    autoSkip.current.settle(s);
+    setSkipLeft(null);
+    setSkipDismissed(s);
+    if (outroToNext) {
+      goToEpisode(1);
+    } else {
+      engine.current?.seek(s.end);
+    }
+  };
+  // The count towards the automatic skip, a step per position while the video
+  // plays. Before paint: «Subito» must not show the button for a moment.
+  useLayoutEffect(() => {
+    if (resumeAt.current > 0 && position >= resumeAt.current - RESUME_SLACK_SEC) {
+      resumeAt.current = 0;
+    }
+    if (phase.kind !== 'playing' || req.isLive || listen || switching) {
+      setSkipLeft(null);
+      return;
+    }
+    // Paused, loading, or a held ←/→ still choosing where to go: the count waits.
+    if (paused || buffering || asking || transitioning.current || resumeAt.current > 0 || held.current.dir) {
+      return;
+    }
+    const t = autoSkip.current.tick(position, showSkipButton ? skip : null, autoplay.skipIntroSec);
+    setSkipLeft(t.left);
+    if (t.seekTo !== undefined) {
+      engine.current?.seek(t.seekTo);
+      setPosition(t.seekTo);
+    }
+  }, [
+    position,
+    phase.kind,
+    paused,
+    buffering,
+    asking,
+    switching,
+    skip,
+    showSkipButton,
+    autoplay.skipIntroSec,
+    req.isLive,
+    listen,
+  ]);
+  const cancelSkipRef = useRef<() => boolean>(() => false);
+  cancelSkipRef.current = () => {
+    if (skipLeft === null || !showSkip || !skip) {
+      return false;
+    }
+    autoSkip.current.settle(skip);
+    setSkipLeft(null);
+    return true;
+  };
   const commitHeld = () => {
     const h = held.current;
     if (h.dir) {
@@ -1614,6 +1703,8 @@ export function PlayerScreen({
       } else if (panel) {
         setPanel(null);
         bumpOverlay();
+      } else if (cancelSkipRef.current()) {
+        // Indietro ferma il conto della sigla: il pulsante resta.
       } else if (overlay && phase.kind === 'playing' && !paused) {
         setOverlay(false);
       } else {
@@ -2171,18 +2262,21 @@ export function PlayerScreen({
             <PromptButton
               ref={skipBtn}
               icon={outroToNext ? 'skipNext' : 'fastForward'}
-              label={outroToNext ? 'Prossimo episodio' : SKIP_LABELS[skip.type]}
+              label={
+                outroToNext
+                  ? 'Prossimo episodio'
+                  : SKIP_LABELS[skip.type] + (skipLeft !== null ? ` (${skipLeft} s)` : '')
+              }
+              onPress={() => takeSkip(skip)}
+            />
+            <PromptButton
+              icon="close"
               onPress={() => {
-                clearHeld();
+                autoSkip.current.settle(skip);
+                setSkipLeft(null);
                 setSkipDismissed(skip);
-                if (outroToNext) {
-                  goToEpisode(1);
-                } else {
-                  engine.current?.seek(skip.end);
-                }
               }}
             />
-            <PromptButton icon="close" onPress={() => setSkipDismissed(skip)} />
           </View>
         ) : null}
       </Presence>
@@ -2190,7 +2284,9 @@ export function PlayerScreen({
       <Presence feature="player">
         {showBanner ? (
           <View style={[styles.banner, {bottom: promptBottom + px(showSkip ? 110 : 0)}]}>
-            <Text style={styles.bannerLabel}>Prossimo episodio in {bannerSecs}s</Text>
+            <Text style={styles.bannerLabel}>
+              {bannerSecs !== null ? `Prossimo episodio in ${bannerSecs}s` : 'Prossimo episodio'}
+            </Text>
             {nextEp ? (
               <Text style={styles.bannerTitle} numberOfLines={1}>
                 <MetaWithKind parts={[episodeTitle(nextEp, req.showTitle)]} kind={nextEp.kind} sep=" · " />
@@ -2213,6 +2309,10 @@ export function PlayerScreen({
                   setBannerDismissed(true);
                   if (skip?.type === 'ed') {
                     setSkipDismissed(skip);
+                  }
+                  // «Mai da solo» at the end of the file: nothing else to press.
+                  if (engine.current?.paused) {
+                    bumpOverlay();
                   }
                 }}
               />

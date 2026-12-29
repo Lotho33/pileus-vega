@@ -103,6 +103,30 @@ describe('preferences: the debounced and the immediate blob write', () => {
   });
   afterEach(() => jest.useRealTimers());
 
+  it('salva la sigla e il prossimo episodio, ognuno senza toccare il resto', async () => {
+    let r!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      r = TestRenderer.create(<PreferencesPage />);
+    });
+    expect(rowText(r, 'Salta la sigla da solo')).toContain('No');
+    expect(rowText(r, 'Prossimo episodio')).toContain('Automatico');
+    press(r, 'Salta la sigla da solo');
+    press(r, 'Salta la sigla da solo');
+    press(r, 'Prossimo episodio');
+    expect(rowText(r, 'Salta la sigla da solo')).toContain('Dopo 3 secondi');
+    act(() => {
+      jest.advanceTimersByTime(700);
+    });
+    await flush();
+    expect(JSON.parse(mockStored)).toEqual({
+      ...JSON.parse(INITIAL_BLOB),
+      autoplay: {skipIntroSec: 3, nextEpisodeSec: 5},
+    });
+    act(() => {
+      r.unmount();
+    });
+  });
+
   it('keeps the language choice when the debounced subtitle write lands', async () => {
     let r!: TestRenderer.ReactTestRenderer;
     act(() => {

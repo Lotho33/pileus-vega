@@ -1,8 +1,8 @@
 // Regression (audit: "re-render completo di PlayerScreen ad ogni timeupdate"):
 // the player's root state moves on every timeupdate (~4/s), so whatever the
 // render body does per tick is done ~4 times a second even with nothing on
-// screen. Two of those things are pure waste: parseSubtitleStyle() and
-// parsePreferredLanguage() re-JSON.parse the profile's preferences on every
+// screen. Two of those things are pure waste: parseSubtitleStyle(),
+// parsePreferredLanguage() and parseAutoplay() re-JSON.parse the profile's preferences on every
 // render, and the hardware TV handler is an inline arrow, which Kepler
 // re-registers on every render (useTVEventHandler's effect deps are [cb]).
 // Measured here over 40 ticks (10 s of playback): the profile is parsed once
@@ -219,7 +219,7 @@ describe('the player under a 4 Hz timeupdate', () => {
   it('parses the profile preferences once, not on every tick', async () => {
     await playing();
     await ticks(40);
-    expect(prefsParses()).toBeLessThanOrEqual(2);
+    expect(prefsParses()).toBeLessThanOrEqual(3);
   });
 
   it('never re-registers the hardware TV listener while playing', async () => {
