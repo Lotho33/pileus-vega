@@ -157,6 +157,22 @@ interface NavItemProps {
 export const NAV_IN_MS = 200;
 export const NAV_OUT_MS = 180;
 
+/** The strip at an end of the list that has more past it (1080p pixels). */
+const MORE_H = 52;
+
+/** "It goes on": the edge row fading out under a small arrow. Nothing to focus. */
+function MoreEdge({up = false, u}: {up?: boolean; u: number}) {
+  return (
+    <View
+      pointerEvents="none"
+      testID={up ? 'nav-more-up' : 'nav-more-down'}
+      style={[styles.more, up ? styles.moreUp : styles.moreDown, {height: MORE_H * u}]}>
+      <Gradient name={up ? 'navMoreUp' : 'navMoreDown'} direction="toBottom" />
+      <Icon name={up ? 'chevronUp' : 'chevronDown'} size={34 * u} color={colors.textMid} />
+    </View>
+  );
+}
+
 const NavItem = forwardRef<View, NavItemProps>(function NavItem(
   {label, pluginId, icon, selected, preferred, L, onPress, onFocusRow, closing},
   ref,
@@ -304,20 +320,34 @@ export const PluginNav = memo(function PluginNav({
   const box = useRef({view: 0, stride: 0});
   const reveal = useRef(false);
   const offset = useRef(0);
+  // Where an animated scroll is going: until it gets there the edges are the
+  // target's, or they would flash on the way.
+  const target = useRef<number | null>(null);
+  const [more, setMore] = useState({up: false, down: false});
+  const showEdges = (y: number) => {
+    const {view, stride} = box.current;
+    const up = view > 0 && y > 1;
+    const down = view > 0 && rows.length * stride - view - y > 1;
+    setMore(m => (m.up === up && m.down === down ? m : {up, down}));
+  };
   const showRow = (index: number, animated: boolean) => {
     const {view, stride} = box.current;
-    const max = Math.max(0, rows.length * stride - view);
-    if (!max) {
-      return;
-    }
-    // The least scroll that leaves the whole row inside the viewport.
+    const max = view > 0 ? Math.max(0, rows.length * stride - view) : 0;
+    // The least scroll that leaves the whole row inside the viewport, clear
+    // of the strips at its ends (at the first and last row there is none).
+    const edge = Math.max(0, Math.min((MORE_H * L.H) / 1080, (view - stride) / 2));
     let y = offset.current;
-    if (index * stride < y) {
-      y = index * stride;
-    } else if ((index + 1) * stride > y + view) {
-      y = (index + 1) * stride - view;
+    if (index * stride - edge < y) {
+      y = index * stride - edge;
+    } else if ((index + 1) * stride + edge > y + view) {
+      y = (index + 1) * stride + edge - view;
     }
     y = Math.min(Math.max(y, 0), max);
+    showEdges(y);
+    if (Math.abs(y - offset.current) < 0.5) {
+      return;
+    }
+    target.current = animated ? y : null;
     offset.current = y;
     list.current?.scrollTo({y, animated});
   };
@@ -339,6 +369,7 @@ export const PluginNav = memo(function PluginNav({
   const entryId = rows[entry]?.pluginId;
   useEffect(() => {
     offset.current = 0;
+    target.current = null;
     list.current?.scrollTo({y: 0, animated: false});
     showRow(entry, false);
     reveal.current = true;
@@ -355,16 +386,30 @@ export const PluginNav = memo(function PluginNav({
       focusable={false}
       showsVerticalScrollIndicator={false}
       scrollEventThrottle={64}
-      onLayout={e => (box.current.view = e.nativeEvent.layout.height)}
+      onLayout={e => {
+        box.current.view = e.nativeEvent.layout.height;
+        // «In riproduzione» came or went under it: the same row stays in view.
+        showRow(row, false);
+      }}
       onContentSizeChange={(_, h) => {
         box.current.stride = rows.length ? h / rows.length : 0;
         // The rows of the kind just chosen are only now laid out.
         if (reveal.current) {
           reveal.current = false;
           showRow(entry, false);
+        } else {
+          showRow(row, false);
         }
       }}
-      onScroll={e => (offset.current = e.nativeEvent.contentOffset.y)}>
+      onScroll={e => {
+        const y = e.nativeEvent.contentOffset.y;
+        if (target.current !== null && Math.abs(target.current - y) > 1) {
+          return;
+        }
+        target.current = null;
+        offset.current = y;
+        showEdges(y);
+      }}>
       {rows.map((p, i) => (
         <NavItem
           key={p.pluginId}
@@ -383,6 +428,13 @@ export const PluginNav = memo(function PluginNav({
         />
       ))}
     </ScrollView>
+  );
+  const listArea = (
+    <View style={styles.list}>
+      {rowList}
+      {more.up ? <MoreEdge up u={L.H / 1080} /> : null}
+      {more.down ? <MoreEdge u={L.H / 1080} /> : null}
+    </View>
   );
   // Slides in from the left edge (plugin_nav.dart's AnimatedSlide) and
   // back out when closing.
@@ -435,10 +487,10 @@ export const PluginNav = memo(function PluginNav({
             style={styles.list}
             trapFocusUp={!inert && row > 0}
             trapFocusDown={!inert && row < rows.length - 1}>
-            {rowList}
+            {listArea}
           </TVFocusGuideView>
         ) : (
-          rowList
+          listArea
         )}
         <View style={styles.divider} />
         <View style={{paddingBottom: L.H * (24 / 1080)}}>
@@ -482,5 +534,8 @@ const styles = scaledStyles({
     borderColor: 'rgba(124,106,247,0.4)',
   },
   itemText: {flexShrink: 1},
+  more: {position: 'absolute', left: 0, right: 0, alignItems: 'center'},
+  moreUp: {top: 0, justifyContent: 'flex-start'},
+  moreDown: {bottom: 0, justifyContent: 'flex-end'},
   divider: {height: 1, backgroundColor: colors.border},
 });

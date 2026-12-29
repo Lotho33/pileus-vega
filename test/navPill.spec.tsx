@@ -304,6 +304,45 @@ describe('pillola Video/Musica/Podcast nel menu', () => {
     expect(asked).toEqual(['V3']);
   });
 
+  /** The list as the TV lays it out: its height, and rows of 100. */
+  const layout = (view: number) => {
+    const {ScrollView} = require('react-native');
+    const sv = () => r.root.findAll(n => n.type === ScrollView && !!n.props.onContentSizeChange)[0];
+    act(() => sv().props.onLayout({nativeEvent: {layout: {height: view}}}));
+    act(() => sv().props.onContentSizeChange(300, rows().length * 100));
+    return sv;
+  };
+  const edges = () =>
+    ['up', 'down'].filter(e => r.root.findAll(n => n.props.testID === `nav-more-${e}`).length > 0).join('+');
+  const go = (label: string) => act(() => navRow(r, label).props.onFocus());
+
+  it('le frecce dicono da che parte continua la lista', async () => {
+    await start(video(8));
+    const sv = layout(400);
+    expect(edges()).toBe('down');
+    go('V5');
+    expect(edges()).toBe('up+down');
+    // On the way there the scroll events change nothing.
+    act(() => sv().props.onScroll({nativeEvent: {contentOffset: {y: 0}}}));
+    expect(edges()).toBe('up+down');
+    go('V8');
+    expect(edges()).toBe('up');
+    go('V1');
+    expect(edges()).toBe('down');
+  });
+
+  it('compaiono e spariscono da sole quando cambia lo spazio', async () => {
+    await start(video(4));
+    layout(400);
+    expect(edges()).toBe('');
+    layout(300);
+    expect(edges()).toBe('down');
+    go('V4');
+    expect(edges()).toBe('up');
+    layout(400);
+    expect(edges()).toBe('');
+  });
+
   it('un tipo coi plugin tutti nascosti non compare', async () => {
     await start([...video(2), music('ytm'), podcast('pod')], ['pod']);
     onPill();

@@ -5,6 +5,8 @@ export const GRADIENT_ASSETS = {
   heroVignette: {v: require('./png/heroVignette-v.png'), h: require('./png/heroVignette-h.png')},
   heroMeta: {v: require('./png/heroMeta-v.png'), h: require('./png/heroMeta-h.png')},
   navPanel: {v: require('./png/navPanel-v.png'), h: require('./png/navPanel-h.png')},
+  navMoreDown: {v: require('./png/navMoreDown-v.png'), h: require('./png/navMoreDown-h.png')},
+  navMoreUp: {v: require('./png/navMoreUp-v.png'), h: require('./png/navMoreUp-h.png')},
   movieShade: {v: require('./png/movieShade-v.png'), h: require('./png/movieShade-h.png')},
   movieLeft: {v: require('./png/movieLeft-v.png'), h: require('./png/movieLeft-h.png')},
   seriesShade: {v: require('./png/seriesShade-v.png'), h: require('./png/seriesShade-h.png')},
