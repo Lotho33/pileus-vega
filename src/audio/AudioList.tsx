@@ -248,6 +248,11 @@ export function AudioList({
         setButton(button + 1);
       } else if (dir === 'left' && button > 0) {
         setButton(button - 1);
+      } else if (!asRows && buttons.length > 2 && dir === 'down') {
+        // Beside the songs the third button wraps under the first two.
+        setButton(buttons.length - 1);
+      } else if (!asRows && buttons.length > 2 && dir === 'up') {
+        setButton(b => (b === buttons.length - 1 ? 0 : b));
       } else if (dir === (asRows ? 'down' : 'right')) {
         setZone('content');
       }

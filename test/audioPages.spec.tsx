@@ -209,6 +209,35 @@ test('player: buttons, the bar above them, the queue beside', async () => {
   expect(audio.track?.id).toBe('Tre');
 });
 
+test('album: «Salva», wrapped under the other buttons, is one ↓ away', async () => {
+  await mount(
+    <AudioList
+      pluginId="yt"
+      item={album}
+      covered={false}
+      onBack={() => {}}
+      onOpen={() => {}}
+      onPlay={() => {}}
+      onToast={() => {}}
+    />,
+  );
+  expect(label()).toBe('Riproduci');
+  press('up');
+  expect(label()).toBe('Riproduci');
+  press('down');
+  expect(label()).toBe('Salva');
+  press('down');
+  expect(label()).toBe('Salva');
+  press('up');
+  expect(label()).toBe('Riproduci');
+  press('right');
+  press('up');
+  expect(label()).toBe('Casuale');
+  press('down');
+  press('right');
+  expect(label()).toBe('Uno');
+});
+
 test('album: → on a song opens its menu; ← goes back to it', async () => {
   const onToast = jest.fn();
   audio.play([trackOf('yt', mockSongs[0])]);
