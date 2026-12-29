@@ -3,7 +3,7 @@
 // Focus is trapped inside while it's open: ← at its edge does nothing.
 
 import React, {forwardRef, memo, useEffect, useRef, useState} from 'react';
-import {Animated, Pressable, ScrollView, View} from 'react-native';
+import {Animated, findNodeHandle, Pressable, ScrollView, View} from 'react-native';
 import {FOCUS_MS, useFocusScale} from '../components/Motion';
 import {SlideIn} from '../components/SlideIn';
 import {motionOn} from '../core/motion';
@@ -15,11 +15,17 @@ import {ICON_ASPECT, ICON_SVG, WORDMARK_ASPECT, WORDMARK_SVG} from '../assets/br
 import {Gradient} from '../components/Gradient';
 import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
-import {focusSoon} from '../core/focus';
+import {focusSoon, requestFocus} from '../core/focus';
 import type {PluginInfo} from '../gen/media';
 import {monochromeSvg} from '../core/svgMono';
 import {colors, scaledStyles} from '../theme';
+import {KindPill} from './KindPill';
 import type {HomeLayout} from './layout';
+import {NavKind, navKindOf, navKindsIn} from './navKinds';
+
+// The last plugin opened of each kind, for this session: where ↓ from the pill
+// lands when the one on screen is of another kind.
+const lastOfKind = new Map<NavKind, string>();
 
 // /plugin-icon/{id} bodies, already monochrome; '' = server has none. Kept
 // on disk too: fetched on every launch, the icons popped in a moment after
@@ -233,7 +239,10 @@ export const PluginNav = memo(function PluginNav({
   closing = false,
   covered = false,
   instant = false,
+  onPill,
 }: {
+  /** The Video/Musica/Podcast pill has the focus: ←/→ are its own. */
+  onPill?: React.MutableRefObject<boolean>;
   /** Under the settings page: drawn (so it's there as the page fades
    * away) but not focusable, and it doesn't take the focus. */
   covered?: boolean;
@@ -250,8 +259,38 @@ export const PluginNav = memo(function PluginNav({
   actions: {label: string; icon: IconName; onPress: () => void}[];
 }) {
   const logoH = L.H * 0.075;
-  const pluginRef = useRef<View>(null);
   const actionRef = useRef<View>(null);
+  const inert = closing || covered;
+  const open = plugins[selected];
+  const kinds = navKindsIn(plugins);
+  const [picked, setPicked] = useState<NavKind>(() => navKindOf(open));
+  // Every opening starts from the kind of the plugin on screen.
+  const [wasInert, setWasInert] = useState(inert);
+  if (wasInert !== inert) {
+    setWasInert(inert);
+    if (!inert) {
+      setPicked(navKindOf(open));
+    }
+  }
+  const kind = kinds.includes(picked) ? picked : navKindOf(open);
+  const rows = kinds.length > 1 ? plugins.filter(p => navKindOf(p) === kind) : plugins;
+  // Where the list is entered from the pill: the open plugin, the last one
+  // used of this kind, the first.
+  const entry = Math.max(
+    0,
+    rows.includes(open) ? rows.indexOf(open) : rows.findIndex(p => p.pluginId === lastOfKind.get(kind)),
+  );
+  useEffect(() => {
+    if (open) {
+      lastOfKind.set(navKindOf(open), open.pluginId);
+    }
+  }, [open]);
+  const entryRef = useRef<View>(null);
+  const pillOn = useRef(false);
+  const [below, setBelow] = useState<number | undefined>(undefined);
+  // The row with the focus: ↑/↓ leave the list only from its ends (scrolled,
+  // the pill and the actions are nearer than the row out of sight).
+  const [row, setRow] = useState(0);
   // The panel is as tall as the screen and the rows keep their own height, so
   // with more plugins than fit the last ones drew past its bottom edge —
   // focusable, invisible, and nothing to bring them back. The list scrolls
@@ -259,15 +298,15 @@ export const PluginNav = memo(function PluginNav({
   // content over the count is the stride (MediaInfoPopup measures its box
   // the same way).
   const list = useRef<ScrollView>(null);
-  const box = useRef({view: 0, content: 0});
+  const box = useRef({view: 0, stride: 0});
+  const reveal = useRef(false);
   const offset = useRef(0);
   const showRow = (index: number, animated: boolean) => {
-    const {view, content} = box.current;
-    const max = Math.max(0, content - view);
-    if (!max || !plugins.length) {
+    const {view, stride} = box.current;
+    const max = Math.max(0, rows.length * stride - view);
+    if (!max) {
       return;
     }
-    const stride = content / plugins.length;
     // The least scroll that leaves the whole row inside the viewport.
     let y = offset.current;
     if (index * stride < y) {
@@ -283,17 +322,66 @@ export const PluginNav = memo(function PluginNav({
   // is then only a slide. Built at the moment of opening — the logo SVGs,
   // the plugin icons — the panel dropped frames all through its slide.
   const toAction = !!focusAction && actions.some(a => a.label === focusAction);
-  const inert = closing || covered;
   // On mount, and again when the settings page on top goes away (the
   // panel stays mounted under it, so it's simply there when it slides off).
   useEffect(() => {
     if (!inert) {
-      showRow(selected, false);
-      return focusSoon(() => (toAction ? actionRef.current : pluginRef.current));
+      showRow(entry, false);
+      return focusSoon(() => (toAction ? actionRef.current : entryRef.current));
     }
     // On opening (and uncovering) only, not when the target changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inert]);
+  // Another kind: its list from the row the pill leads to.
+  const entryId = rows[entry]?.pluginId;
+  useEffect(() => {
+    offset.current = 0;
+    list.current?.scrollTo({y: 0, animated: false});
+    showRow(entry, false);
+    reveal.current = true;
+    setRow(entry);
+    if (kinds.length > 1) {
+      setBelow(findNodeHandle(entryRef.current) ?? undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, entryId, kinds.length > 1]);
+  const rowList = (
+    <ScrollView
+      ref={list}
+      style={styles.list}
+      focusable={false}
+      showsVerticalScrollIndicator={false}
+      scrollEventThrottle={64}
+      onLayout={e => (box.current.view = e.nativeEvent.layout.height)}
+      onContentSizeChange={(_, h) => {
+        box.current.stride = rows.length ? h / rows.length : 0;
+        // The rows of the kind just chosen are only now laid out.
+        if (reveal.current) {
+          reveal.current = false;
+          showRow(entry, false);
+        }
+      }}
+      onScroll={e => (offset.current = e.nativeEvent.contentOffset.y)}>
+      {rows.map((p, i) => (
+        <NavItem
+          key={p.pluginId}
+          label={p.name || p.pluginId}
+          pluginId={p.pluginId}
+          ref={i === entry ? entryRef : undefined}
+          selected={p === open}
+          // Not while the pill holds it: a row mounted by ←/→ took it away.
+          preferred={p === open && !toAction && !inert && !pillOn.current}
+          closing={inert}
+          L={L}
+          onPress={() => onSelect(plugins.indexOf(p))}
+          onFocusRow={() => {
+            setRow(i);
+            showRow(i, true);
+          }}
+        />
+      ))}
+    </ScrollView>
+  );
   // Slides in from the left edge (plugin_nav.dart's AnimatedSlide) and
   // back out when closing.
   // Translate only, from fully off-screen: no opacity (a faded panel is
@@ -323,30 +411,33 @@ export const PluginNav = memo(function PluginNav({
             style={{marginLeft: L.H * (10 / 1080)}}
           />
         </View>
-        <ScrollView
-          ref={list}
-          style={styles.list}
-          focusable={false}
-          showsVerticalScrollIndicator={false}
-          scrollEventThrottle={64}
-          onLayout={e => (box.current.view = e.nativeEvent.layout.height)}
-          onContentSizeChange={(_, h) => (box.current.content = h)}
-          onScroll={e => (offset.current = e.nativeEvent.contentOffset.y)}>
-          {plugins.map((p, i) => (
-            <NavItem
-              key={p.pluginId}
-              label={p.name || p.pluginId}
-              pluginId={p.pluginId}
-              ref={i === selected ? pluginRef : undefined}
-              selected={i === selected}
-              preferred={i === selected && !toAction && !inert}
-              closing={inert}
-              L={L}
-              onPress={() => onSelect(i)}
-              onFocusRow={() => showRow(i, true)}
-            />
-          ))}
-        </ScrollView>
+        {kinds.length > 1 ? (
+          <KindPill
+            kinds={kinds}
+            kind={kind}
+            L={L}
+            inert={inert}
+            below={below}
+            onKind={setPicked}
+            onEnter={() => requestFocus(entryRef.current)}
+            onFocusChange={on => {
+              pillOn.current = on;
+              if (onPill) {
+                onPill.current = on;
+              }
+            }}
+          />
+        ) : null}
+        {kinds.length > 1 ? (
+          <TVFocusGuideView
+            style={styles.list}
+            trapFocusUp={!inert && row > 0}
+            trapFocusDown={!inert && row < rows.length - 1}>
+            {rowList}
+          </TVFocusGuideView>
+        ) : (
+          rowList
+        )}
         <View style={styles.divider} />
         <View style={{paddingBottom: L.H * (24 / 1080)}}>
           {actions.map(a => (

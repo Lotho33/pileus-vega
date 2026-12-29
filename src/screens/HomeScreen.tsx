@@ -679,6 +679,7 @@ export function HomeScreen() {
   // An open nav is closable whatever is behind it: the plugin on screen may be
   // one in error or to configure, and → / Back still have to put it away.
   const canCloseNav = navOpen;
+  const onPill = useRef(false);
 
   // The server may still be syncing the plugin on screen and finish seconds
   // after the list was read: re-read it while that plugin is syncing, or
@@ -787,7 +788,7 @@ export function HomeScreen() {
     ) {
       return;
     }
-    if (evt.eventType === 'right') {
+    if (evt.eventType === 'right' && !onPill.current) {
       closeNav();
     }
   };
@@ -904,6 +905,7 @@ export function HomeScreen() {
       {!pageOpen ? (
         <PluginNav
           covered={settingsOpen}
+          onPill={onPill}
           instant={!!backTo || settingsOpen}
           closing={!navOpen}
           plugins={plugins}
