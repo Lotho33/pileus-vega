@@ -81,10 +81,11 @@ for (const [name, {color, stops}] of Object.entries(defs)) {
   lines.push(`  ${name}: {v: require('./png/${name}-v.png'), h: require('./png/${name}-h.png')},`);
 }
 // The soft plate behind a title logo that would not read (core/logoHalo.ts):
-// flat in the middle, fading out over the margin Hero gives it.
-const PLATE = {w: 128, h: 48, fadeX: 0.12, fadeY: 0.32};
+// a glow with no edge to see, full in the middle and gone well before the
+// margin Hero gives it. Longer than high, as logos are.
+const PLATE = {w: 128, h: 64, core: 0.3};
 const ease = v => v * v * (3 - 2 * v);
-const edge = (i, n, fade) => ease(Math.min(1, Math.min(i + 0.5, n - i - 0.5) / n / fade));
+const off = (i, n) => Math.abs((2 * (i + 0.5)) / n - 1);
 for (const [name, level] of [
   ['light', [242, 242, 240]],
   ['dark', [0, 0, 0]],
@@ -92,7 +93,8 @@ for (const [name, level] of [
   const rgba = Buffer.alloc(PLATE.w * PLATE.h * 4);
   for (let y = 0; y < PLATE.h; y++) {
     for (let x = 0; x < PLATE.w; x++) {
-      const a = edge(x, PLATE.w, PLATE.fadeX) * edge(y, PLATE.h, PLATE.fadeY);
+      const d = Math.pow(Math.pow(off(x, PLATE.w), 3.5) + Math.pow(off(y, PLATE.h), 2.4), 1 / 2.4);
+      const a = ease(Math.min(1, Math.max(0, (1 - d) / (1 - PLATE.core))));
       rgba.set([...level, Math.round(a * 255)], (y * PLATE.w + x) * 4);
     }
   }

@@ -52,10 +52,11 @@ const PLATES = {
   dark: require('../gradients/png/logoPlate-dark.png'),
 };
 
-/** The plate reaches a third of the logo's height past it, within the side margin. */
+/** The plate reaches past the logo, as its rim is all fade: within the side margin. */
 function plateBox(logo: {w: number; h: number}, hPad: number) {
-  const pad = Math.min(logo.h * 0.35, hPad * 0.9);
-  return {left: -pad, top: -pad, width: logo.w + pad * 2, height: logo.h + pad * 2};
+  const x = Math.min(logo.w * 0.18, hPad * 0.95);
+  const y = Math.min(logo.h * 0.6, hPad * 0.95);
+  return {left: -x, top: -y, width: logo.w + x * 2, height: logo.h + y * 2};
 }
 
 /** The contract's drawing: the logo's shape blurred by 1.7% of its width. */
