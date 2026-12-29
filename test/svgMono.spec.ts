@@ -1,4 +1,4 @@
-import {monochromeSvg} from '../src/core/svgMono';
+import {monochromeSvg, padSvg} from '../src/core/svgMono';
 
 describe('monochromeSvg', () => {
   it('paints every color with currentColor, keeps none', () => {
@@ -15,5 +15,21 @@ describe('monochromeSvg', () => {
 
   it('leaves an explicit root fill alone', () => {
     expect(monochromeSvg('<svg fill="none"><path/></svg>')).toBe('<svg fill="none"><path/></svg>');
+  });
+});
+
+describe('padSvg', () => {
+  it('leaves air on every side, whatever the origin of the drawing', () => {
+    expect(padSvg('<svg viewBox="10 11 50 50" fill="none"><path/></svg>', 0.1)).toBe(
+      '<svg viewBox="5 6 60 60" fill="none"><path/></svg>',
+    );
+    // Not square: the same air all round.
+    expect(padSvg("<svg viewBox='0,0,100,50'/>", 0.1)).toBe('<svg viewBox="-10 -10 120 70"/>');
+  });
+
+  it('goes by width and height without a viewBox, and leaves alone what it cannot read', () => {
+    expect(padSvg('<svg width="20" height="20"/>', 0.1)).toContain('viewBox="-2 -2 24 24"');
+    expect(padSvg('<svg><path/></svg>', 0.1)).toBe('<svg><path/></svg>');
+    expect(padSvg('', 0.1)).toBe('');
   });
 });

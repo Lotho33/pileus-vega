@@ -17,7 +17,7 @@ import {Icon, IconName} from '../components/Icon';
 import {mycelium} from '../core/api';
 import {focusSoon, requestFocus} from '../core/focus';
 import type {PluginInfo} from '../gen/media';
-import {monochromeSvg} from '../core/svgMono';
+import {monochromeSvg, padSvg} from '../core/svgMono';
 import {colors, scaledStyles} from '../theme';
 import {KIND_MS, KindPill} from './KindPill';
 import type {HomeLayout} from './layout';
@@ -106,6 +106,9 @@ export function prefetchPluginIcons(pluginIds: string[]) {
   diskReady.then(() => pluginIds.forEach(id => revalidate(id)));
 }
 
+/** The air around a logo, as a share of its side. */
+const ICON_PAD = 0.08;
+
 const PluginIcon = memo(function PluginIcon({pluginId, size, color}: {pluginId: string; size: number; color: string}) {
   const [xml, setXml] = useState(iconCache.get(pluginId));
   useEffect(() => {
@@ -127,8 +130,16 @@ const PluginIcon = memo(function PluginIcon({pluginId, size, color}: {pluginId: 
     };
   }, [pluginId]);
 
-  if (xml) {
-    return <SvgXml xml={xml} width={size} height={size} color={color} />;
+  // Drawn as big as `size`, in a box larger by the air around it and of whole
+  // pixels; the box takes no more room in the row than the drawing.
+  const box = Math.ceil(size * (1 + 2 * ICON_PAD));
+  const padded = useMemo(() => (xml ? padSvg(xml, ICON_PAD) : ''), [xml]);
+  if (padded) {
+    return (
+      <View style={{margin: (size - box) / 2}}>
+        <SvgXml xml={padded} width={box} height={box} color={color} />
+      </View>
+    );
   }
   // While loading, or when the plugin ships none: a generic glyph, as
   // plugin_nav.dart's Icons.extension_rounded.
