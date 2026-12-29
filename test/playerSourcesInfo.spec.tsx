@@ -247,6 +247,14 @@ describe('PlayerScreen: lingue, informazioni e pulsanti sopra la barra', () => {
     expect(e().position).toBe(700);
   });
 
+  // The row of an old client can hold an id its plugin only extends
+  // ("…::ita" → "…::ita::ita"): offered and saved, it never plays again.
+  it('versioni che non contengono quella in corso non si offrono', async () => {
+    await playing({...cw(), parentId: '', seasonNumber: 0, episodeNumber: 0});
+    await press(p => p.icon === 'settings');
+    expect(r.root.findAll(n => n.props.label === 'Audio' && !!n.props.onPress)).toHaveLength(0);
+  });
+
   it('↑ dalla barra porta a «Salta sigla» solo quando c’è', async () => {
     await playing(cw());
     const free = () =>
