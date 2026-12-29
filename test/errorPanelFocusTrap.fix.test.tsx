@@ -49,8 +49,10 @@ function trappingAncestorOf(instance: ReactTestInstance): ReactTestInstance | nu
   return null;
 }
 
-test('il pannello d\'errore tiene il focus dentro: una guide con le quattro trap contiene il pulsante', () => {
+test("il pannello d'errore tiene il focus dentro: una guide con le quattro trap contiene il pulsante", () => {
   const r = mount();
   const button = r.root.findByType(FocusButton);
   expect(trappingAncestorOf(button)).not.toBeNull();
+  // Its animations would go on after the end of the test, and bring jest down.
+  act(() => r.unmount());
 });
