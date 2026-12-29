@@ -2,7 +2,7 @@
 // shared/widgets/settings: SettingsNavRow, SettingsToggleRow, the ‹ value ›
 // stepper rows of preferences_screen.dart).
 
-import React, {forwardRef, useCallback, useEffect, useRef, useState} from 'react';
+import React, {createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {Animated, Dimensions, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {FadeIn, FocusTint, PAGE_IN_MS, useFocusScale} from '../components/Motion';
 import {Text} from '../components/Text';
@@ -10,6 +10,18 @@ import {useTVEventHandler} from '@amazon-devices/react-native-kepler';
 import {Icon, IconName} from '../components/Icon';
 import {focusSoon} from '../core/focus';
 import {colors, px, scaledStyles} from '../theme';
+
+/**
+ * The row last pressed on a page: where the focus goes back to when what it
+ * opened (a page, a dialog) closes. Kept by whoever outlives the page.
+ */
+export interface PageMemory {
+  row?: string;
+}
+export const PageMemoryContext = createContext<PageMemory | null>(null);
+
+/** The rows of the page around, by label. */
+const RowsContext = createContext<{rows: Map<string, View>; memory: PageMemory} | null>(null);
 
 // SettingsSectionHeader: a small violet tick before the caption.
 export function SectionHeader({title}: {title: string}) {
@@ -42,10 +54,32 @@ export const Row = forwardRef<View, RowProps>(function Row(
   const [focused, setFocused] = useState(false);
   const fg = focused ? '#fff' : danger ? colors.error : colors.textMid;
   const zoom = useFocusScale(focused, 1.02);
+  const page = useContext(RowsContext);
+  const setRef = useCallback(
+    (v: View | null) => {
+      if (v) {
+        page?.rows.set(label, v);
+      } else {
+        page?.rows.delete(label);
+      }
+      if (typeof ref === 'function') {
+        ref(v);
+      } else if (ref) {
+        ref.current = v;
+      }
+    },
+    [page, label, ref],
+  );
+  const press = () => {
+    if (page) {
+      page.memory.row = label;
+    }
+    onPress?.();
+  };
   return (
     <Animated.View collapsable={false} style={{transform: [{scale: zoom}]}}>
       <Pressable
-        ref={ref}
+        ref={setRef}
         accessibilityLabel={label}
         onFocus={() => {
           setFocused(true);
@@ -55,7 +89,7 @@ export const Row = forwardRef<View, RowProps>(function Row(
           setFocused(false);
           onFocusChange?.(false);
         }}
-        onPress={disabled ? undefined : onPress}
+        onPress={disabled || !onPress ? undefined : press}
         style={[styles.row, disabled && styles.disabled]}>
         <FocusTint on={focused} inset={px(4)} style={styles.rowFocused} />
         {icon ? (
@@ -114,8 +148,9 @@ export const StepperRow = forwardRef<
 });
 
 /**
- * Title + scrolling list. `first` is focused when the page mounts (and
- * again whenever `focusToken` changes, e.g. after a dialog closes).
+ * Title + scrolling list. `first` is focused when the page mounts; coming
+ * back to it, and whenever `focusToken` changes (a dialog closed), the row
+ * last pressed, if it is still there.
  */
 export function Page({
   title,
@@ -128,13 +163,17 @@ export function Page({
   focusToken?: number;
   children: React.ReactNode;
 }) {
-  useEffect(() => focusSoon(() => first.current), [first, focusToken]);
+  const kept = useContext(PageMemoryContext);
+  const [page] = useState(() => ({rows: new Map<string, View>(), memory: kept ?? {}}));
+  useEffect(() => focusSoon(() => page.rows.get(page.memory.row ?? '') ?? first.current), [first, focusToken, page]);
   return (
     <View style={styles.page}>
       <View style={styles.header}>
         <Text style={styles.title}>{title}</Text>
       </View>
-      <ScrollView contentContainerStyle={styles.list}>{children}</ScrollView>
+      <ScrollView contentContainerStyle={styles.list}>
+        <RowsContext.Provider value={page}>{children}</RowsContext.Provider>
+      </ScrollView>
     </View>
   );
 }

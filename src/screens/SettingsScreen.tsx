@@ -15,7 +15,7 @@ import {ServerPage} from '../settings/ServerPage';
 import {PluginPage, PluginsPage} from '../settings/PluginsPage';
 import {PreferencesPage} from '../settings/PreferencesPage';
 import {ProfilePage} from '../settings/ProfilePage';
-import {Page, PageSlot, Row, SectionHeader, SettingsGlow} from '../settings/ui';
+import {Page, PageMemory, PageMemoryContext, PageSlot, Row, SectionHeader, SettingsGlow} from '../settings/ui';
 import {useAuth} from '../state/auth';
 import {colors, scaledStyles} from '../theme';
 
@@ -112,10 +112,15 @@ export function SettingsScreen({
   const keplerBack = useKeplerBackHandler();
   const [stack, setStack] = useState<SettingsPage[]>([{kind: 'main'}]);
   const [dialog, setDialog] = useState<Dialog>(null);
-  // Bumped when a page comes back to the top: it refocuses its first row.
+  // Bumped when a page comes back to the top: it refocuses the row it was left from.
   const [focusToken, setFocusToken] = useState(0);
 
   const top = stack[stack.length - 1];
+  // Per entry of the stack: a page opened anew starts from its first row.
+  const [memories] = useState(() => new WeakMap<SettingsPage, PageMemory>());
+  if (!memories.has(top)) {
+    memories.set(top, {});
+  }
   // Between its own pages: a slide (settings/ui PageSlot). A dip through the
   // curtain read as the page opening twice.
   const dir = useRef<-1 | 0 | 1>(0);
@@ -149,21 +154,23 @@ export function SettingsScreen({
       <SettingsGlow />
       <TVFocusGuideView style={styles.fill} trapFocusLeft trapFocusRight trapFocusUp trapFocusDown>
         <PageSlot id={`${stack.length}:${top.kind}`} dir={dir.current}>
-          {top.kind === 'main' ? (
-            <MainPage focusToken={focusToken} open={push} onDialog={setDialog} />
-          ) : top.kind === 'profile' ? (
-            <ProfilePage />
-          ) : top.kind === 'prefs' ? (
-            <PreferencesPage />
-          ) : top.kind === 'server' ? (
-            <ServerPage />
-          ) : top.kind === 'downloads' ? (
-            <DownloadsPage onPlay={onPlay} focusToken={refocus} covered={covered} />
-          ) : top.kind === 'plugins' ? (
-            <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
-          ) : (
-            <PluginPage plugin={top.plugin} />
-          )}
+          <PageMemoryContext.Provider key={`${stack.length}:${top.kind}`} value={memories.get(top)!}>
+            {top.kind === 'main' ? (
+              <MainPage focusToken={focusToken} open={push} onDialog={setDialog} />
+            ) : top.kind === 'profile' ? (
+              <ProfilePage />
+            ) : top.kind === 'prefs' ? (
+              <PreferencesPage />
+            ) : top.kind === 'server' ? (
+              <ServerPage />
+            ) : top.kind === 'downloads' ? (
+              <DownloadsPage onPlay={onPlay} focusToken={refocus} covered={covered} />
+            ) : top.kind === 'plugins' ? (
+              <PluginsPage key={focusToken} onOpen={p => push({kind: 'plugin', plugin: p})} />
+            ) : (
+              <PluginPage plugin={top.plugin} />
+            )}
+          </PageMemoryContext.Provider>
         </PageSlot>
         <Presence>
           {dialog === 'server' ? (
