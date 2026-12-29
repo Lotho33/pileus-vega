@@ -49,6 +49,8 @@ interface Results {
   variant: CardVariant;
   /** The query these cards came from: the next page belongs to this one. */
   query: string;
+  /** And the filters: a page of another result set must not join them. */
+  filters: ActiveFilters;
   page: number;
   hasMore: boolean;
   loadingMore: boolean;
@@ -227,6 +229,7 @@ export function SearchScreen({
           cards: initialResults.cards,
           variant: initialResults.variant,
           query: initialQuery.trim(),
+          filters: {},
           page: 1,
           hasMore: initialResults.hasMore,
           loadingMore: false,
@@ -287,9 +290,10 @@ export function SearchScreen({
           return;
         }
         setResults(prev => {
-          // The query moved on while this page was on the wire: appending it
-          // to the cards on screen would mix the two terms.
-          if (page > 1 && prev && prev.query !== q) {
+          // The query or the filters moved on while this page was on the
+          // wire: appending it to the cards on screen would mix two result
+          // sets (page 2 of one under page 1 of the other).
+          if (page > 1 && prev && (prev.query !== q || JSON.stringify(prev.filters) !== JSON.stringify(f))) {
             return prev;
           }
           const base = page > 1 && prev ? prev.cards : [];
@@ -302,6 +306,7 @@ export function SearchScreen({
             cards: [...base, ...next],
             variant,
             query: q,
+            filters: f,
             page,
             // Same as the home row (PluginHome loadMore): a plugin answering
             // with a plain array repeats its results with hasMore true, and a
@@ -635,9 +640,10 @@ export function SearchScreen({
                   ? {
                       loading: results.loadingMore,
                       failed: results.moreFailed,
-                      // The query the loaded cards came from, not the typed
-                      // one: the row pages through what is on screen.
-                      onLoad: () => runSearch(results.query, active, results.page + 1),
+                      // The query and the filters the loaded cards came from,
+                      // not the typed and selected ones: the row pages through
+                      // what is on screen.
+                      onLoad: () => runSearch(results.query, results.filters, results.page + 1),
                     }
                   : undefined
               }
