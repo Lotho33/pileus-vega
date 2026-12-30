@@ -152,7 +152,7 @@ export function PluginsPage({onOpen}: {onOpen: (p: PluginInfo) => void}) {
           onPress={() => onOpen(p)}
         />
       ))}
-      {list && !list.length ? <Note text="Nessun plugin disponibile" /> : null}
+      {list && !list.length ? <Note text="Nessun plugin installato: si installano dalla dashboard di Mycelium, nel browser." /> : null}
     </Page>
     {reorder ? (
       <ReorderDialog

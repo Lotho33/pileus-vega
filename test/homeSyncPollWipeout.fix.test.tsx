@@ -235,3 +235,65 @@ describe('the silent re-read of a not-ready plugin', () => {
     expect(text(r)).toContain('home:alpha');
   });
 });
+
+// A new server has no plugin: that page offered only "Riprova" and "Cambia
+// profilo", said nothing of where plugins come from, and never re-read the
+// list on its own. Same for a server that doesn't answer at the first start.
+describe('la home senza plugin', () => {
+  beforeEach(() => {
+    mockListPlugins.mockReset();
+    jest.useFakeTimers({doNotFake: ['setImmediate']});
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const wait = (ms: number) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+
+  it('dice cosa fare, apre Impostazioni e lascia cambiare profilo', async () => {
+    answer();
+    const r = await mount();
+    expect(text(r)).toContain('dashboard di Mycelium');
+    const focused = r.root.findAll(x => x.props.hasTVPreferredFocus === true && !!x.props.label);
+    expect(focused.map(x => x.props.label)).toEqual(['Riprova']);
+    await press(r, 'Cambia profilo');
+    expect(mockExitProfile).toHaveBeenCalled();
+    await press(r, 'Impostazioni');
+    expect(text(r)).toContain('settings-open');
+  });
+
+  it('il primo plugin installato fa comparire la home da solo', async () => {
+    answer();
+    const r = await mount();
+    await wait(16000);
+    expect(text(r)).toContain('dashboard di Mycelium');
+    answer(ready);
+    await wait(16000);
+    expect(text(r)).toContain('home:alpha');
+  });
+
+  it('con le Impostazioni aperte la lista non cambia sotto', async () => {
+    answer();
+    const r = await mount();
+    await press(r, 'Impostazioni');
+    answer(ready);
+    await wait(60000);
+    expect(text(r)).toContain('settings-open');
+    expect(mockListPlugins).toHaveBeenCalledTimes(1);
+  });
+
+  it('server giù: Impostazioni raggiungibili, l errore resta, e poi torna da sé', async () => {
+    mockListPlugins.mockRejectedValue(down);
+    const r = await mount();
+    expect(text(r)).toContain('Impossibile raggiungere il server');
+    expect(text(r)).toContain('Impostazioni');
+    await wait(16000);
+    expect(mockListPlugins).toHaveBeenCalledTimes(2);
+    expect(text(r)).toContain('Impossibile raggiungere il server');
+    expect(text(r)).not.toContain('dashboard di Mycelium');
+    answer(ready);
+    await wait(16000);
+    expect(text(r)).toContain('home:alpha');
+  });
+});

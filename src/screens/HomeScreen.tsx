@@ -54,6 +54,8 @@ const EXIT_CONFIRM_MS = 2000;
 const PLUGIN_SYNC_MS = 15000;
 /** The same, for a plugin in error or still to configure. */
 const PLUGIN_DOWN_MS = 60000;
+/** The same, with no plugin at all or a server that didn't answer. */
+const NO_PLUGIN_MS = 15000;
 // A panel closing unmounts first, then focus goes back to the row: an
 // explicit focus can't leave a still-mounted focus trap. The card the native
 // engine picks meanwhile is ignored by the row (useFocusGate).
@@ -199,12 +201,14 @@ export function HomeScreen() {
   // whole home, as saving prefs used to).
   const load = useCallback(
     async (keepList = false) => {
-      setError('');
+      // A silent re-read leaves the error up until the server does answer.
       if (!keepList) {
+        setError('');
         setRawPlugins(null);
       }
       try {
         const [list, items] = await Promise.all([mycelium.listPlugins(), fetchContinueWatching(cwRef.current)]);
+        setError('');
         setRawPlugins(list);
         prefetchPluginIcons(list.map(p => p.pluginId));
         setCw(items);
@@ -694,6 +698,20 @@ export function HomeScreen() {
     return () => clearTimeout(t);
   }, [plugin, ready, retryTick, load]);
 
+  // No plugin at all (a new server) or a server that didn't answer: the list
+  // is read again on its own, so the home comes up as soon as there is one.
+  // Not under the settings page or the player opened from there: the home
+  // replacing the no-plugin page would unmount them. Not when the prefs hide
+  // every plugin either: the server has nothing new to say.
+  const noPlugins = !!rawPlugins && !rawPlugins.length;
+  useEffect(() => {
+    if (!noPlugins || settingsOpen || player) {
+      return;
+    }
+    const t = setTimeout(() => load(true), NO_PLUGIN_MS);
+    return () => clearTimeout(t);
+  }, [noPlugins, rawPlugins, settingsOpen, player, retryTick, load]);
+
   // Back closes search or the nav when open; otherwise the first press only shows
   // "Premi di nuovo per uscire" and a second one within the window exits.
   // Settings and full search handle their own Back (this listener may be
@@ -794,6 +812,20 @@ export function HomeScreen() {
   };
   useTVEventHandler(useCallback(evt => keyHandler.current(evt), []));
 
+  const playerView = player ? (
+    <ErrorBoundary key={`eb${player.streamId}`} name="player" onReset={closePlayer}>
+      <PlayerScreen
+        key={player.streamId}
+        request={player}
+        onExit={closePlayer}
+        onOpenEpisode={target => {
+          setPlayer(null);
+          setStack(st => [...st, target]);
+        }}
+      />
+    </ErrorBoundary>
+  ) : null;
+
   if (plugins === null) {
     return (
       <View style={styles.center}>
@@ -807,22 +839,43 @@ export function HomeScreen() {
     // device of the profile: the empty state must still reach Settings, or
     // hiding the last plugin leaves no way to bring it back.
     if (settingsOpen) {
-      return <SettingsScreen onPlay={setPlayer} refocus={settingsRefocus} onClose={() => setSettingsOpen(false)} />;
+      return (
+        <View style={styles.root}>
+          <SettingsScreen
+            onPlay={setPlayer}
+            refocus={settingsRefocus}
+            covered={!!player}
+            onClose={() => setSettingsOpen(false)}
+          />
+          {playerView}
+        </View>
+      );
     }
     // The server answered with plugins the prefs hide: "Riprova" would fetch
     // the same list, so the way out is the settings page.
     const hiddenByPrefs = !!rawPlugins?.length;
+    const title = error
+      ? 'Impossibile raggiungere il server'
+      : hiddenByPrefs
+      ? 'Tutti i plugin sono nascosti'
+      : 'Nessun plugin installato';
     const message =
-      error || (hiddenByPrefs ? 'Tutti i plugin sono nascosti.' : 'Nessun plugin disponibile su questo server.');
+      error ||
+      (hiddenByPrefs
+        ? 'Questo profilo li ha nascosti tutti: per rivederli, riattivali da Impostazioni → Plugin.'
+        : "I plugin si installano dalla dashboard di Mycelium, nel browser. Appena ce n'è uno, la home compare da sola.");
     return (
       <View style={styles.center}>
+        <Text style={styles.title}>{title}</Text>
         <Text style={styles.message}>{message}</Text>
         <View style={styles.actions}>
-          {hiddenByPrefs ? (
-            <FocusButton label="Impostazioni" primary onPress={() => setSettingsOpen(true)} hasTVPreferredFocus />
-          ) : (
-            <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />
-          )}
+          {hiddenByPrefs ? null : <FocusButton label="Riprova" primary onPress={() => load()} hasTVPreferredFocus />}
+          <FocusButton
+            label="Impostazioni"
+            primary={hiddenByPrefs}
+            onPress={() => setSettingsOpen(true)}
+            hasTVPreferredFocus={hiddenByPrefs}
+          />
           <FocusButton label="Cambia profilo" onPress={exitProfile} />
         </View>
       </View>
@@ -1062,19 +1115,7 @@ export function HomeScreen() {
           />
         ) : null}
       </Presence>
-      {player ? (
-        <ErrorBoundary key={`eb${player.streamId}`} name="player" onReset={closePlayer}>
-          <PlayerScreen
-            key={player.streamId}
-            request={player}
-            onExit={closePlayer}
-            onOpenEpisode={target => {
-              setPlayer(null);
-              setStack(st => [...st, target]);
-            }}
-          />
-        </ErrorBoundary>
-      ) : null}
+      {playerView}
       {toast && !settingsOpen ? (
         <View style={styles.toast} pointerEvents="none">
           <Text style={styles.toastText}>{toast}</Text>
